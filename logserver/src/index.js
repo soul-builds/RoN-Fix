@@ -3,7 +3,8 @@
 // Receives RoN-Fix's own log files from players who said yes in the setup (proxy/update.c, upload_logs; what is
 // sent: PRIVACY.md). Before ANYTHING is stored, every player name and id is replaced with a code:
 //   - the names/ids the client listed ("id ..." lines, from the core's ronfix-ids.txt),
-//   - anything shaped like a Steam ID64 (7656119 + 10 digits) or a PlayFab entity id (16 hex digits),
+//   - anything shaped like a Steam ID64 (7656119 + 10 digits) or a PlayFab entity id (12 to 16 upper-case hex
+//     digits: PlayFab writes them without leading zeros, and most in real logs have 14 or 15),
 //   - values of name=... properties.
 // A code is "P-" + 10 hex digits of HMAC-SHA256(ID_KEY, value): the same player gets the same code in every
 // upload, so problems can be followed per player, but the value cannot be recovered without ID_KEY, a secret
@@ -11,6 +12,9 @@
 //
 //   POST /v1/upload   body: see update.c ("ronfix-upload 1" format), at most MAX_BODY bytes
 //   GET  /v1/logs?after=<row id>&limit=<n>   Authorization: Bearer <READ_TOKEN>   -> JSON rows
+//   POST /v1/rescrub?after=<row id>&limit=<n>   same token: applies today's replacement to rows already stored
+//        (after a rule was widened) -> {"seen", "changed", "last"}; call again with after=last until seen is 0.
+//        It can only replace more, never bring anything back, so the read token is enough for it.
 //
 // Secrets (wrangler secret put): ID_KEY, READ_TOKEN.  Bindings: DB (D1).  Vars: KEEP_DAYS (default 180).
 
@@ -25,6 +29,7 @@ export default {
     try {
       if (req.method === 'POST' && url.pathname === '/v1/upload') return await upload(req, env);
       if (req.method === 'GET' && url.pathname === '/v1/logs') return await list(req, env, url);
+      if (req.method === 'POST' && url.pathname === '/v1/rescrub') return await rescrub(req, env, url);
     } catch (e) {
       return text(e instanceof Refused ? e.status : 500, e instanceof Refused ? e.message : 'server error');
     }
@@ -83,8 +88,9 @@ export function parseUpload(bytes) {
 
 // ---------------------------------------------------------------- the replacement of names and ids
 const STEAM_ID = /7656119\d{10}/g;
-const PLAYFAB_ID = /\b[0-9A-F]{16}\b/g;
+const PLAYFAB_ID = /\b[0-9A-F]{12,16}\b/g;
 const NAME_VALUE = /\bname=([^,}\s|]+)/gi;
+const CODE = /^P-[0-9a-f]{10}$/;
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function codeMaker(secret) {
@@ -104,7 +110,8 @@ export async function scrub(textIn, ids, secret) {
   for (const m of textIn.matchAll(STEAM_ID)) found.add(m[0]);
   for (const m of textIn.matchAll(PLAYFAB_ID)) found.add(m[0]);
   for (const m of textIn.matchAll(NAME_VALUE)) if (m[1].length >= 1) found.add(m[1]);
-  const values = [...found].filter((v) => v.length >= 1 && v.length <= 80).sort((a, b) => b.length - a.length);
+  // a value that is already a code stays (rows cleaned again by /v1/rescrub keep their codes)
+  const values = [...found].filter((v) => v.length >= 1 && v.length <= 80 && !CODE.test(v)).sort((a, b) => b.length - a.length);
   if (!values.length) return textIn;
   const code = await codeMaker(secret);
   const codes = new Map();
@@ -137,9 +144,29 @@ async function upload(req, env) {
   return text(200, `ok ${rows.length}`);
 }
 
-async function list(req, env, url) {
+function authorize(req, env) {
   const auth = req.headers.get('authorization') || '';
   if (!env.READ_TOKEN || auth !== `Bearer ${env.READ_TOKEN}`) throw new Refused(401, 'no');
+}
+
+async function rescrub(req, env, url) {
+  authorize(req, env);
+  const after = parseInt(url.searchParams.get('after') || '0', 10) || 0;
+  const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '5', 10) || 5, 1), 20);
+  const r = await env.DB.prepare('SELECT id, body FROM uploads WHERE id > ? ORDER BY id LIMIT ?').bind(after, limit).all();
+  const updates = [];
+  let last = after;
+  for (const row of r.results) {
+    const clean = await scrub(row.body, [], env.ID_KEY);
+    if (clean !== row.body) updates.push(env.DB.prepare('UPDATE uploads SET body = ?, bytes = ? WHERE id = ?').bind(clean, clean.length, row.id));
+    last = row.id;
+  }
+  if (updates.length) await env.DB.batch(updates);
+  return new Response(JSON.stringify({ seen: r.results.length, changed: updates.length, last }), { headers: { 'content-type': 'application/json' } });
+}
+
+async function list(req, env, url) {
+  authorize(req, env);
   const after = parseInt(url.searchParams.get('after') || '0', 10) || 0;
   const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '50', 10) || 50, 1), 200);
   const r = await env.DB.prepare('SELECT id, received, install, release, file, offset, bytes, body FROM uploads WHERE id > ? ORDER BY id LIMIT ?')

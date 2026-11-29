@@ -12,6 +12,12 @@ export function fakeD1() {
       return {};
     }
     if (sql.startsWith('SELECT id, received')) return { all: rows.filter((r) => r.id > a[0]).slice(0, a[1]) };
+    if (sql.startsWith('SELECT id, body')) return { all: rows.filter((r) => r.id > a[0]).slice(0, a[1]).map(({ id, body }) => ({ id, body })) };
+    if (sql.startsWith('UPDATE uploads SET body')) {
+      const r = rows.find((x) => x.id === a[2]);
+      if (r) (r.body = a[0]), (r.bytes = a[1]);
+      return {};
+    }
     if (sql.startsWith('DELETE FROM uploads')) {
       const days = -parseInt(a[0], 10);
       for (let i = rows.length - 1; i >= 0; i--) if (ago(rows[i].received) > days) rows.splice(i, 1);

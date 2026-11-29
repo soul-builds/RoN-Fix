@@ -45,6 +45,22 @@ test('scrub: listed names, Steam IDs, PlayFab ids and name= values become stable
   assert.notEqual(await scrub('Soul', ['Soul'], 'other key'), again, 'codes depend on the secret');
 });
 
+test('scrub: PlayFab ids without leading zeros (12 to 15 digits) too; pointers, statuses and codes stay', async () => {
+  const t = 'PF lobby #4: member added F00DFACE1234567 (title_player_account)\n' +
+    'PF lobby #1: member added BADC0DE1234567 (title_player_account)\n' +
+    'PF lobby #2 updated: | member 1A2B3C4D5E6F: name,platform\n' +
+    'netsys object 09223774 hooked; status 0x00000000; pulse 1234567890 ms ago; crash at 0x00700D68\n' +
+    'NET + player joined: P-aaaaaaaaaa | id P-bbbbbbbbbb | Steam\n' +
+    'PF post to lobby #2: lobby {} member {name=P-aaaaaaaaaa,versionId=2,platform=Steam}\n';
+  const out = await scrub(t, [], 'k');
+  assert.ok(!out.includes('F00DFACE1234567') && !out.includes('BADC0DE1234567') && !out.includes('1A2B3C4D5E6F'));
+  assert.equal((out.match(/member added P-[0-9a-f]{10} \(title_player_account\)/g) || []).length, 2);
+  assert.ok(out.includes('netsys object 09223774 hooked; status 0x00000000; pulse 1234567890 ms ago; crash at 0x00700D68'));
+  assert.ok(out.includes('P-aaaaaaaaaa | id P-bbbbbbbbbb'), 'codes already there are not coded again');
+  assert.ok(out.includes('member {name=P-aaaaaaaaaa,versionId=2'), 'also not as a name= value');
+  assert.equal(await scrub(out, [], 'k'), out, 'a second pass changes nothing');
+});
+
 test('upload: stored scrubbed, readable with the token only', async () => {
   const e = env();
   const r = await post(e, body([['ronfix-net.log', 'joined: Soul 76561198000000042\n']], ['Soul']));
@@ -67,6 +83,29 @@ test('upload: limits (size, uploads per day), nothing stored when refused', asyn
   assert.equal((await post(e, body([['ronfix-net.log', 'one too many']]))).status, 429);
   assert.equal(e.DB.rows.length, 60);
   assert.equal((await post(e, 'garbage\n')).status, 400);
+});
+
+test('rescrub: rows stored under an older rule get today\'s codes, page by page, with the token only', async () => {
+  const e = env();
+  const raw = 'PF lobby #4: member added F00DFACE1234567 (title_player_account)\n';
+  await post(e, body([['ronfix-net.log', 'clean line\n']]));
+  e.DB.rows.push({ id: 2, received: e.DB.rows[0].received, install: INSTALL, release: 7, file: 'ronfix-net.log', offset: 0, bytes: raw.length, body: raw });
+  e.DB.rows.push({ id: 3, received: e.DB.rows[0].received, install: INSTALL, release: 7, file: 'ronfix-net.log', offset: 0, bytes: raw.length, body: raw });
+  const call = (q, auth = 'Bearer test-token') =>
+    worker.fetch(new Request('https://x/v1/rescrub' + q, { method: 'POST', headers: { authorization: auth } }), e);
+  assert.equal((await call('?after=0', 'Bearer wrong')).status, 401);
+  assert.equal(e.DB.rows[1].body, raw, 'nothing changed without the token');
+  const first = await (await call('?after=0&limit=2')).json();
+  assert.deepEqual(first, { seen: 2, changed: 1, last: 2 });
+  const second = await (await call('?after=2&limit=2')).json();
+  assert.deepEqual(second, { seen: 1, changed: 1, last: 3 });
+  assert.deepEqual(await (await call('?after=3')).json(), { seen: 0, changed: 0, last: 3 });
+  const today = await scrub(raw, [], 'test-key');
+  assert.ok(!e.DB.rows[1].body.includes('F00DFACE1234567'));
+  assert.equal(e.DB.rows[1].body, today, 'the same code a new upload would get');
+  assert.equal(e.DB.rows[1].bytes, today.length);
+  assert.equal(e.DB.rows[0].body, 'clean line\n');
+  assert.deepEqual(await (await call('?after=0&limit=20')).json(), { seen: 3, changed: 0, last: 3 }, 'a second run changes nothing');
 });
 
 test('scheduled: rows older than KEEP_DAYS are deleted', async () => {
