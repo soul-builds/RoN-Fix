@@ -190,6 +190,7 @@ static void test_g3(void)
 #include "lobbytag_tests.c"
 #include "lobbyline_tests.c"
 #include "gameswitch_tests.c"
+#include "exefix_tests.c"
 
 __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 {
@@ -207,6 +208,7 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_lobbytag();
 	test_lobbyline();
 	test_gameswitch();
+	test_exefix();
 	char b[80]; wsprintfA(b, "%d passed, %d failed\r\n", passes, fails); say(b);
 	return fails;
 }

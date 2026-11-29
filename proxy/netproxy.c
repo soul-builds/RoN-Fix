@@ -32,6 +32,8 @@
  *        has it ready; the original game otherwise. [gamefix] Switch=1, off by default.
  *   v20: lobby lines (lobbyline.c): the lobby tags are drawn in the lobby's chat list on this PC, with the game's
  *        own method for local notices. [lobby] TagLines=1.
+ *   v21: fix I, no crash when a group order about a building finds an empty object slot or a building without its
+ *        type data (the crash of 2026-11-28 22:27): that one order is skipped. Under [exefix] Enabled.
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -504,6 +506,74 @@ static int THISCALL c_tile_data_value_impl(int *map, int *px, int *py)
 	return (short)t[2];
 }
 
+/* fix I: simulation crash of 2026-11-28 22:27 (reverse/crash-dssl.md), a 6-player match on the user's PC. A group's
+ * order about one of its owner's buildings (exe FUN_00700b90: thiscall group, int object id, int arg, ret 8; called at
+ * 0x0070e800 from the group order queue, 0x009489ee and 0x00996d01) looks the object up in the owner's object table,
+ * (*PTR_DAT_00c0618c)[owner * 0x1c + 0x14][id], owner = the group's byte +0x4a, and reads, without checking either,
+ *   - the object's position at +0x10 (crash when the slot is empty), and
+ *   - when it is a building (vtable slot 0xb8 = FUN_00653790), its type data at +0x18, through which it asks the
+ *     building's kind: the dump has a building whose +0x18 was NULL -> read of 0 at 0x00700d68 -> crash.
+ * The three calls now go through here. In exactly those two cases the order is skipped; anything else goes to the
+ * original unchanged. Both cases crash every player who lacks this fix at the same turn (lockstep), so the skip only
+ * changes what happens to players who would otherwise have crashed. The check only reads, through safe_read. */
+#define RVA_GROUP_BUILDING_ORDERS 0x300b90
+static const unsigned rva_group_building_calls[3] = { 0x30e800, 0x5489ee, 0x596d01 };
+#define RVA_OBJ_ROWS_PTR 0x80618c     /* PTR_DAT_00c0618c: per-player rows of 0x1c bytes; +0x14 = object table */
+#define RVA_BUILD_TYPE_QUERY 0x253790 /* FUN_00653790: a building's vtable slot 0xb8; asks the type data at +0x18 */
+#define GROUP_OWNER_OFF 0x4a
+#define OBJ_ROW_STRIDE 0x1c
+#define OBJ_ROW_TABLE_OFF 0x14
+#define OBJ_VT_TYPE_QUERY 0xb8
+#define OBJ_TYPE_DATA_OFF 0x18
+static int safe_read(const void *p, void *out, int n);
+typedef void(THISCALL *group_orders_fn)(void *, int, int);
+static void *group_orders_orig;
+static unsigned group_orders_skipped;
+/* 0 = the original's reads are fine (or this is not a case we know): call it; 1 = the object slot is empty;
+ * 2 = a building without its type data. *owner_out = the group owner's player number. */
+static int fi_broken_target(const unsigned char *group, int id, unsigned *owner_out)
+{
+	unsigned char owner;
+	unsigned char *rows, *table, *obj, *vt, *data;
+	void *query;
+	*owner_out = 0;
+	if (id < 0 || !safe_read(group + GROUP_OWNER_OFF, &owner, 1) || owner >= 8)
+		return 0;
+	*owner_out = owner;
+	if (!safe_read(exe_base + RVA_OBJ_ROWS_PTR, &rows, 4) || !rows ||
+	    !safe_read(rows + owner * OBJ_ROW_STRIDE + OBJ_ROW_TABLE_OFF, &table, 4) || !table ||
+	    !safe_read(table + id * 4, &obj, 4))
+		return 0;
+	if (!obj)
+		return 1;
+	if (!safe_read(obj, &vt, 4) || !safe_read(vt + OBJ_VT_TYPE_QUERY, &query, 4) || query != exe_base + RVA_BUILD_TYPE_QUERY)
+		return 0;
+	if (!safe_read(obj + OBJ_TYPE_DATA_OFF, &data, 4))
+		return 0;
+	return data ? 0 : 2;
+}
+static void THISCALL c_group_building_orders(void *group, int id, int arg)
+{
+	unsigned owner;
+	int why = fi_broken_target(group, id, &owner);
+	if (why) {
+		if (++group_orders_skipped <= 20)
+			logline("fix I: a group order about player %u's object %d found %s: order skipped instead of crashing%s", owner, id,
+			        why == 1 ? "an empty object slot" : "a building without its type data",
+			        group_orders_skipped == 20 ? " (further ones not logged)" : "");
+		return;
+	}
+	((group_orders_fn)group_orders_orig)(group, id, arg);
+}
+/* the three calls, each only if it is exactly "CALL FUN_00700b90"; returns how many were redirected */
+static int fi_apply(void)
+{
+	int n = 0;
+	for (int i = 0; i < 3; i++)
+		n += patch_call(rva_group_building_calls[i], RVA_GROUP_BUILDING_ORDERS, (void *)c_group_building_orders, &group_orders_orig);
+	return n;
+}
+
 static void apply_exe_patches(int selftest)
 {
 	static int done; /* once per process: a second pass would copy already-patched bytes */
@@ -539,6 +609,11 @@ static void apply_exe_patches(int selftest)
 		logline("fix E (off-map path point crash) applied");
 	else
 		logline("fix E (off-map path point crash) NOT applied: code is not what was expected");
+	int fi = fi_apply();
+	if (fi == 3)
+		logline("fix I (building order crash) applied");
+	else
+		logline("fix I (building order crash): %d of 3 calls redirected (code at the others is not what was expected)", fi);
 }
 
 /* ------------------------------------------------------------------ fix A */
@@ -1624,7 +1699,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v20, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v21, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
