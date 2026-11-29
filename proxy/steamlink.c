@@ -96,6 +96,9 @@ struct sl_peer {
 	int ready, hellos, gave_up, release;
 	DWORD hello_at, ping_at, log_at;
 	unsigned seq, sent, got, rtt_sum, rtt_min, rtt_max;
+	unsigned answered;              /* bit i: ping number seq - i got its pong (the carry decision's health check) */
+	unsigned srtt;                  /* smoothed round trip, ms (valid once pong_at is set) */
+	DWORD pong_at;                  /* the last pong, 0 = none yet */
 	DWORD heard_at;                 /* any message from this player, 0 = never */
 	unsigned w_sent, w_got, w_rtt_max; /* pings during the current wait for this player */
 	int their_wait;                 /* from their last pong: the player THEY wait for, -1 none */
@@ -463,6 +466,10 @@ static void sl_receive(DWORD now)
 		case SL_PONG:
 			if (len >= 13 && a <= p->seq && now - b < 10000) {
 				unsigned rtt = now - b;
+				if (p->seq - a < 32)
+					p->answered |= 1u << (p->seq - a);
+				p->srtt = p->pong_at ? (p->srtt * 7 + rtt) / 8 : rtt;
+				p->pong_at = now ? now : 1;
 				p->got++;
 				p->rtt_sum += rtt;
 				if (rtt < p->rtt_min)
@@ -530,6 +537,7 @@ static void steam_tick(void *self)
 		}
 		if (now - p->ping_at >= (p == sl_wpeer ? SL_WAIT_PING_EVERY : SL_PING_EVERY)) {
 			unsigned pl[2] = { ++p->seq, now };
+			p->answered <<= 1; /* bit 0 = this new ping, not answered yet */
 			sl_send(p->sid, SL_PING, pl, 8, SL_SEND_UNRELIABLE_NONAGLE | SL_SEND_AUTORESTART);
 			p->sent++;
 			if (p == sl_wpeer)

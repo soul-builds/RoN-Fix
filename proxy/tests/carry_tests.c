@@ -381,6 +381,58 @@ static void test_carry(void)
 	tick_at(9100);
 	check(still_open && fk_closed == closed_before + 1, "carry: a carried player who left keeps his Steam session 5 s, then it closes");
 
+	/* he comes back for another match in the same game run: Steam fell back with him (above), so PlayFab only */
+	ct_list3(peerA, peerB, 0);
+	tick_at(12000);
+	p = sc_by_ptr(peerB);
+	fk_push_hello(SID_B, SL_HELLO, 17, SL_CAP_STREAM, EB);
+	tick_at(12100);
+	cap_clear();
+	sl_test_now = 12200;
+	sc_lobby(ns, 1, 1, 0, 1);
+	check(p && p->ready && !p->tx_stream && sc_decided &&
+	          count_of("CARRY with Bravo: not in this match (Steam fell back to PlayFab with that player earlier since the game started)") == 1 &&
+	          count_of("CARRY not used in this match (start countdown): no other player has IRoN with the Steam transport and a healthy Steam link") == 1,
+	      "carry: a player Steam fell back with is not carried again in this game run, and the log says why");
+
+	/* the health check, from what the pings recorded (bit i = ping seq - i answered; the newest does not count) */
+	p->heard_at = 12150;
+	p->seq = 9, p->answered = 0x1F0, p->pong_at = 12150, p->srtt = 60; /* of pings 1..8, the three newest unanswered */
+	char why[96];
+	const char *r1 = sc_link_bad(p, 12200, why);
+	int lossy = r1 && lstrcmpA(r1, "3 of its last 8 pings over Steam went unanswered") == 0;
+	p->answered = 0x1FE, p->srtt = 450;
+	const char *r2 = sc_link_bad(p, 12200, why);
+	int slow = r2 && lstrcmpA(r2, "Steam's round trip to that player is 450 ms (PlayFab is likely no worse)") == 0;
+	p->srtt = 60, p->pong_at = 4000;
+	const char *r3 = sc_link_bad(p, 12200, why);
+	int silent = r3 && lstrcmpA(r3, "no answer over Steam for 8 s") == 0;
+	p->pong_at = 12150;
+	int fine = !sc_link_bad(p, 12200, why);
+	p->seq = 3, p->answered = 0, p->pong_at = 0;
+	int young = !sc_link_bad(p, 12200, why);
+	p->seq = 5, p->answered = 0x1C, p->pong_at = 12150; /* of pings 1..4, the newest unanswered: a quarter is still fine */
+	int quarter = !sc_link_bad(p, 12200, why);
+	check(lossy && slow && silent && fine && young && quarter,
+	      "carry: health check: 3 of 8 pings lost, a 450 ms round trip or no pong for 8 s -> PlayFab; a quarter lost, or under 4 pings so far -> Steam");
+
+	/* the same through the decision: a new game run (the memory is cleared), pings lost -> PlayFab, with the reason */
+	for (int i = 0; i < SL_PEERS; i++)
+		sc_fell[i] = 0;
+	p->seq = 9, p->answered = 0x1F0, p->pong_at = 12150, p->srtt = 60;
+	cap_clear();
+	sc_lobby(ns, 1, 1, 0, 1);
+	check(!p->tx_stream && count_of("CARRY with Bravo: not in this match (3 of its last 8 pings over Steam went unanswered)") == 1,
+	      "carry: at the countdown a player whose Steam pings go unanswered is not carried; the log says why");
+	p->answered = 0x1FE;
+	cap_clear();
+	sc_lobby(ns, 1, 1, 0, 1);
+	check(p->tx_stream && count_of("CARRY on for this match (start countdown): 1 of 1 players over Steam") == 1,
+	      "carry: with his pings answered he is carried in the next lobby");
+	sc_reset(p);
+	for (int i = 0; i < SL_PEERS; i++)
+		sc_fell[i] = 0;
+
 	/* stage 3: B can, C cannot (no IRoN: never answers) */
 	for (int k = 0; k < SL_PEERS; k++)
 		slp[k].ptr = 0;

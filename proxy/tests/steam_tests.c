@@ -175,6 +175,8 @@ static void test_steam(void)
 	fk_push(SID_B, SL_PONG, seq, t, 16);
 	tick_at(3450);
 	check(slp[0].got == 1 && slp[0].rtt_min == 50, "steam: his pong gives the round trip (50 ms)");
+	check((slp[0].answered & 1) && slp[0].pong_at == 3450 && slp[0].srtt == 50,
+	      "steam: the pong marks its ping answered and starts the smoothed round trip (the carry decision's health check)");
 
 	fk_push(SID_B, SL_PING, 77, 123456, 16);
 	tick_at(3500);

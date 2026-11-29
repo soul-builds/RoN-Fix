@@ -36,6 +36,10 @@
  *        type data (the crash of 2026-11-28 22:27): that one order is skipped. Under [exefix] Enabled.
  *   v22: carry (steamcarry.c, stages 2 and 3): the game's traffic between IRoN players over Steam, PlayFab as the
  *        fallback. [steam] Transport=1 (off by default), Mixed=1 also with players who do not have it.
+ *   v23: carry on by default, and each match decides by itself (no setting for players to change): Steam only with
+ *        players whose IRoN takes it and whose Steam path answers its pings (a quarter lost or none for 6 s, or a
+ *        round trip over 400 ms: PlayFab), and never again in this game run with a player Steam fell back with.
+ *        [steam] Transport=0 switches it off.
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -1689,7 +1693,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		lstrcatA(lf_ban_path, "ronfix-bans.txt");
 		sl_enabled = (int)GetPrivateProfileIntA("steam", "Shadow", 1, ini);
 		sl_mirror = (int)GetPrivateProfileIntA("steam", "Mirror", 0, ini);
-		sl_transport = (int)GetPrivateProfileIntA("steam", "Transport", 0, ini); /* stage 2: carry over Steam */
+		sl_transport = (int)GetPrivateProfileIntA("steam", "Transport", 1, ini); /* stage 2: carry over Steam (on since release 18; each match decides by itself) */
 		sl_mixed = sl_transport && (int)GetPrivateProfileIntA("steam", "Mixed", 0, ini); /* stage 3: also with players without it */
 		sl_selftest = (sl_mirror || sl_transport) && (int)GetPrivateProfileIntA("steam", "SelfTest", 0, ini); /* one-PC testing only */
 		sc_carry_now = sl_selftest && sl_transport && (int)GetPrivateProfileIntA("steam", "CarryNow", 0, ini);
@@ -1715,7 +1719,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v22, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v23, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
@@ -1793,8 +1797,8 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		orig_vt_addr = vt;
 		vt_ready = 1;
 		if (sl_transport && exe_ok && sc_init((unsigned char *)orig))
-			logline("STEAM carry possible ([steam] Transport=1%s%s): from the host's start countdown on, the game's messages to every player who "
-			        "has it on too go over Steam, with PlayFab as the fallback",
+			logline("STEAM carry possible ([steam] Transport=1%s%s): at the host's start countdown each match decides by itself; the game's "
+			        "messages go over Steam when every other player has it too and Steam's path to them is healthy, with PlayFab as the fallback",
 			        sl_mixed ? ", Mixed=1: also when some players do not" : "", sc_carry_now ? ", CarryNow test: at once in the lobby" : "");
 	}
 	if (vt == orig_vt_addr) {

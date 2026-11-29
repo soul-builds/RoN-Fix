@@ -1,6 +1,7 @@
 /* ------------------------------------------------------------------ carry (stages 2 and 3, core v22)
  * Included at the end of steamlink.c. The game's traffic between IRoN players goes over Steam instead of PlayFab
- * Party ([steam] Transport=1; plan and reasons in reverse/steam-transport.md, "The port"). Off by default.
+ * Party (plan and reasons in reverse/steam-transport.md, "The port"). On by default since core v23 ([steam]
+ * Transport=0 switches it off); each match decides by itself, per player, in sc_why_not (no setting for players).
  *
  * Send side (w_broadcast / w_send_to_peer in netproxy.c call sc_out first):
  *   - At the host's start countdown (sc_lobby), this PC switches each player whose hello announced SL_CAP_STREAM and
@@ -35,6 +36,9 @@
 #define SC_LINGER_MS 5000         /* a carried player who left: his session stays open this long (his goodbye) */
 #define SC_ENV_ACK_EVERY 300
 #define SC_HEARD_MS 10000         /* a player not heard on the link for this long is not switched */
+#define SC_MIN_PINGS 4            /* the health check needs this many answered-or-not pings to judge */
+#define SC_PONG_MS 6000           /* ... the last pong at most this old */
+#define SC_MAX_RTT 400            /* ... and Steam's smoothed round trip at most this (ms) */
 
 /* The network DLL, CrossplayNetLib_orig.dll of 2024-06-20: C_dispatch_network_message (thiscall: network object,
  * std::wstring sender by value = 6 dwords, data, len; ret 0x20), the five `call` instructions to it (the receive
@@ -132,10 +136,63 @@ static int sc_session_state(const struct sl_peer *p)
 	sl_ident_of(&id, p->sid);
 	return ((sl_info_fn)(*(void ***)sl_msgs)[5])(sl_msgs, &id, NULL, st);
 }
-/* healthy enough to switch to: hello with the capability, heard lately, Steam session connected */
-static int sc_ready(const struct sl_peer *p, DWORD now)
+/* players Steam fell back to PlayFab with: not carried again until the game is restarted (one stall per game run is
+ * enough to learn that this pair's Steam path does not hold) */
+static unsigned long long sc_fell[SL_PEERS];
+static void sc_remember_fall(unsigned long long sid)
 {
-	return sc_reads(p) && p->heard_at && now - p->heard_at < SC_HEARD_MS && (p->self || sc_session_state(p) == 3);
+	for (int i = 0; i < SL_PEERS; i++)
+		if (sc_fell[i] == sid)
+			return;
+	for (int i = 0; i < SL_PEERS; i++)
+		if (!sc_fell[i]) {
+			sc_fell[i] = sid;
+			return;
+		}
+	sc_fell[SL_PEERS - 1] = sid;
+}
+static int sc_fell_with(unsigned long long sid)
+{
+	for (int i = 0; i < SL_PEERS; i++)
+		if (sid && sc_fell[i] == sid)
+			return 1;
+	return 0;
+}
+/* What Steam's path to this player looked like lately, from the Steam link's pings (one every 2 s): NULL = fine, or
+ * too few pings to tell (a link that just came up: the 1.5 s fallback covers a bad one). The last 16 pings count,
+ * not the newest (it may still be under way). */
+static const char *sc_link_bad(const struct sl_peer *p, DWORD now, char why[96])
+{
+	unsigned n = p->seq > 1 ? p->seq - 1 : 0, got = 0;
+	if (p->self || n < SC_MIN_PINGS)
+		return NULL;
+	if (n > 16)
+		n = 16;
+	for (unsigned i = 1; i <= n; i++)
+		got += p->answered >> i & 1;
+	if ((n - got) * 4 > n)
+		wsprintfA(why, "%u of its last %u pings over Steam went unanswered", n - got, n);
+	else if (!p->pong_at || now - p->pong_at > SC_PONG_MS)
+		wsprintfA(why, "no answer over Steam for %u s", p->pong_at ? (unsigned)(now - p->pong_at) / 1000 : SC_PONG_MS / 1000);
+	else if (p->srtt > SC_MAX_RTT)
+		wsprintfA(why, "Steam's round trip to that player is %u ms (PlayFab is likely no worse)", p->srtt);
+	else
+		return NULL;
+	return why;
+}
+/* healthy enough to switch to: hello with the capability, heard lately, Steam session connected, pings answered,
+ * and no fallback with this player earlier in this game run. NULL = yes; otherwise why not. */
+static const char *sc_why_not(const struct sl_peer *p, DWORD now, char why[96])
+{
+	if (!sc_reads(p))
+		return "that player's IRoN does not take the Steam transport (an older release, or Transport=0 there)";
+	if (!p->heard_at || now - p->heard_at >= SC_HEARD_MS)
+		return "nothing heard from that player over Steam for 10 s";
+	if (!p->self && sc_session_state(p) != 3)
+		return "the Steam session to that player is not connected";
+	if (sc_fell_with(p->sid))
+		return "Steam fell back to PlayFab with that player earlier since the game started";
+	return sc_link_bad(p, now, why);
 }
 
 /* ---- memory (heap, only while carrying) */
@@ -315,8 +372,10 @@ static void sc_fall_back(struct sl_peer *p, const char *why, DWORD now)
 	if (p->tx_party)
 		return;
 	p->tx_party = 1;
-	logline("CARRY to %s: %s: what is not confirmed yet (%u frames) goes again by PlayFab, and every later frame goes both ways",
-	        p->name, why, p->sq ? p->sq->en : 0);
+	if (!p->self)
+		sc_remember_fall(p->sid);
+	logline("CARRY to %s: %s: what is not confirmed yet (%u frames) goes again by PlayFab, and every later frame goes both ways%s",
+	        p->name, why, p->sq ? p->sq->en : 0, p->self ? "" : " (PlayFab only with this player until the game is restarted)");
 	sc_resend_all(p, now);
 }
 /* the message is at sl_frame + RFX_HDR */
@@ -442,7 +501,7 @@ static int sc_start(struct sl_peer *p, int mixed, DWORD now)
 	p->tx_stream = 1, p->tx_mixed = mixed;
 	p->state_at = p->resend_at = now;
 	logline("CARRY to %s: on, from frame %u%s", p->name, p->tx_first,
-	        mixed ? " (PlayFab copies of broadcasts still go to everyone: some players have no IRoN with Transport=1)" : "");
+	        mixed ? " (PlayFab copies of broadcasts still go to everyone: some players are not carried)" : "");
 	return 1;
 }
 /* 1 = decided (switched, or logged why not); 0 = a player's link is still being set up (hello sent, no answer yet,
@@ -451,9 +510,11 @@ static int sc_start(struct sl_peer *p, int mixed, DWORD now)
  * again.) A player who can never take part (no Steam ID, no answer to 8 hellos) does not hold it up. */
 static int sc_switch(void *ns, DWORD now, const char *why, int last)
 {
-	int n = *(int *)((char *)ns + 4), remote = 0, nc = 0, started = 0, pending = 0;
+	int n = *(int *)((char *)ns + 4), remote = 0, nc = 0, started = 0, pending = 0, nr = 0;
 	unsigned char **list = (unsigned char **)((char *)ns + 8);
-	struct sl_peer *cand[SL_PEERS];
+	struct sl_peer *cand[SL_PEERS], *refused[SL_PEERS];
+	const char *reason[SL_PEERS];
+	static char whys[SL_PEERS][96];
 	for (int i = 0; i < n && i < 8; i++) {
 		unsigned flags = 0;
 		if (!list[i] || !safe_read(list[i] + PEER_FLAGS, &flags, 4))
@@ -462,23 +523,32 @@ static int sc_switch(void *ns, DWORD now, const char *why, int last)
 			continue;
 		remote++;
 		struct sl_peer *p = sc_by_ptr(list[i]);
-		if (p && sc_ready(p, now) && nc < SL_PEERS)
-			cand[nc++] = p;
-		else if (p ? !p->ready && !p->gave_up : 0)
-			pending++; /* hello out, no answer yet */
-		else if (!p) {
+		if (!p) {
 			char sid[40];
 			unsigned long long v;
 			read_wstring(list[i] + 0x5c, sid, sizeof sid);
 			pending += sl_parse_sid(sid, &v); /* a Steam ID but no link entry yet: the next sync makes it */
+			continue;
 		}
+		if (!p->ready) {
+			pending += !p->gave_up; /* hello out, no answer yet; one who never answered has no IRoN */
+			continue;
+		}
+		const char *r = sc_why_not(p, now, whys[nr < SL_PEERS ? nr : SL_PEERS - 1]);
+		if (!r) {
+			if (nc < SL_PEERS)
+				cand[nc++] = p;
+		} else if (nr < SL_PEERS && (p->caps & SL_CAP_STREAM))
+			refused[nr] = p, reason[nr++] = r; /* has it, but not now: said in the log */
 	}
 	if (!remote)
 		return last;
 	if (pending && !last)
 		return 0;
+	for (int i = 0; i < nr; i++)
+		logline("CARRY with %s: not in this match (%s)", refused[i]->name, reason[i]);
 	if (!nc) {
-		logline("CARRY not used in this match (%s): no other player has IRoN with [steam] Transport=1 and a working Steam link", why);
+		logline("CARRY not used in this match (%s): no other player has IRoN with the Steam transport and a healthy Steam link", why);
 		return 1;
 	}
 	int mixed = nc < remote;
