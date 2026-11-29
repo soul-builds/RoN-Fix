@@ -30,6 +30,7 @@ static ls_ctor_fn ls_ctor;
 static ls_free_fn ls_free;
 static const void *ls_empty;
 static int ls_enabled = 1; /* [lobby] TagLines */
+static int ms_enabled = 1; /* [match] WaitLines: who the game waits for, in the match's message area */
 static DWORD ls_thread;    /* the thread lobby_tick runs on = the game's main thread */
 static unsigned ls_shown;
 
@@ -74,6 +75,41 @@ static void ls_show(const char *line)
 	ls_shown++;
 }
 
+/* ---- in a match: the message window (core v24). MessageWin::add, exe 0x007E9FB0, void thiscall(MessageWin *this,
+ * const refstr *text, int, int, int, void *, int, int, int, int, int), ret 0x28, this = *(void **)0x00C06208; it
+ * does nothing unless byte this+0x604 is set. Called with the arguments the game's own chat handler passes
+ * (-1, -1, 0, 0x00C8D248, -1, -8, -3, 0, -8), as the game's own local notice in a match (0x009516C0) does: the line
+ * appears at the top left on this PC only, in the default colour (reverse/lobby-indicator.md 2.4, seen live). */
+#define MS_VA_ADD 0x7e9fb0u
+#define MS_VA_WIN 0xc06208u
+#define MS_VA_ARG 0xc8d248u
+typedef void(THISCALL *ms_add_fn)(void *win, const void *text, int, int, int, const void *, int, int, int, int, int);
+static ms_add_fn ms_add;
+static const void *ms_arg;
+static void *const *ms_win_pp; /* exe 0x00C06208: -> the message window (tests point it at their own) */
+static unsigned ms_shown;
+static const struct ls_site ms_site = { { 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff, 0x68, 0, 0, 0, 0 }, 0x0fff };
+
+/* one line in the message area of a running match, on THIS PC only; anything not as it must be: no call */
+static void ms_show(const char *line)
+{
+	void *win = 0;
+	unsigned char on = 0, ref[LS_REF_SIZE];
+	wchar_t w[200];
+	if (!ms_add || !ls_ctor || !ls_free || !ls_thread || GetCurrentThreadId() != ls_thread)
+		return;
+	if (!ms_win_pp || !safe_read(ms_win_pp, &win, 4) || !win || !safe_read((unsigned char *)win + 0x604, &on, 1) || !on)
+		return; /* no match (or its message area is not active) */
+	int n = MultiByteToWideChar(CP_UTF8, 0, line, -1, w, 199);
+	if (n < 2)
+		return;
+	w[199] = 0;
+	ls_ctor(ref, w, 0);
+	ms_add(win, ref, -1, -1, 0, ms_arg, -1, -8, -3, 0, -8); /* the window copies the text */
+	ls_free(ref);
+	ms_shown++;
+}
+
 /* at start-up, on the exact exe build only: are the three functions the ones this was written against? */
 static int ls_check(const unsigned char *add, const unsigned char *ctor, const unsigned char *fr)
 {
@@ -82,6 +118,15 @@ static int ls_check(const unsigned char *add, const unsigned char *ctor, const u
 static void ls_init(unsigned char *exe)
 {
 	unsigned char *add = exe + (LS_VA_ADD_LINE - 0x400000u), *ctor = exe + (LS_VA_REF_CTOR - 0x400000u), *fr = exe + (LS_VA_REF_FREE - 0x400000u);
+	unsigned char *madd = exe + (MS_VA_ADD - 0x400000u);
+	if (ms_enabled && ls_site_ok(ctor, &ls_sites[1]) && ls_site_ok(fr, &ls_sites[2]) && ls_site_ok(madd, &ms_site)) {
+		ms_add = (ms_add_fn)madd, ms_arg = exe + (MS_VA_ARG - 0x400000u), ms_win_pp = (void *const *)(void *)(exe + (MS_VA_WIN - 0x400000u));
+		ls_ctor = (ls_ctor_fn)ctor, ls_free = (ls_free_fn)fr;
+		logline("MATCH lines: who the game waits for is shown in the match's message area on this PC only ([match] WaitLines=1)");
+	} else
+		logline(ms_enabled ? "MATCH lines: in the log only: the game's message window code is not what was expected" : "MATCH lines: in the log only ([match] WaitLines=0)");
+	if (!lt_enabled)
+		return; /* no lobby tags at all ([lobby] Tags=0): nothing to show in the lobby */
 	if (!ls_enabled) {
 		logline("LOBBY tag lines: in the log only ([lobby] TagLines=0)");
 		return;

@@ -307,7 +307,7 @@ static void test_carry(void)
 	/* the host's start countdown: B is switched */
 	sl_test_now = 1200;
 	sc_lobby(ns, 1, 0, 0, 1);
-	check(ct_env_is(0, RFX_SWITCH, peerB, &f) && f.seq == 1 && f.flags == 0 && f.my_epoch == me && f.your_epoch == EB && fd_n == 1 &&
+	check(ct_env_is(0, RFX_SWITCH, peerB, &f) && f.seq == 1 && f.flags == RFX_SW_ALL && f.my_epoch == me && f.your_epoch == EB && fd_n == 1 &&
 	          rfx_parse(fd_buf[0], (unsigned)fd_len[0], &f) && f.type == RFX_SWITCH && p->tx_stream &&
 	          count_of("CARRY to Bravo: on, from frame 1") == 1 && count_of("CARRY on for this match (start countdown): 1 of 1 players over Steam") == 1,
 	      "carry: at the start countdown the SWITCH goes to him by PlayFab and by Steam, and our stream to him is on");
@@ -597,4 +597,126 @@ static void test_carry(void)
 	sl_msgs = 0, sl_started = 0, sl_broken = 0, sl_ns = 0;
 	zero(ns, sizeof ns);
 	set_list(2, peerA, peerB);
+}
+
+/* ---------------------------------------------------------------- stage 4 (core v24) */
+int s4_t_orig __asm__("s4_t_orig");
+int s4_t_ecx __asm__("s4_t_ecx");
+void *s4_stub_t __asm__("s4_stub_t");
+/* CrossplayProxy's call through the leave functor: ECX = the functor's netsys pointer, stack (record, flag); the
+ * game's handler returns with ret 8 */
+__attribute__((naked, used)) static void s4_t_call(void *ecx, const void *dto, unsigned flag)
+{
+	__asm__ volatile(
+		"pushl %ebx\n\t"
+		"movl 8(%esp), %ecx\n\t"
+		"pushl 16(%esp)\n\t"
+		"pushl 16(%esp)\n\t"
+		"call *s4_stub_t\n\t"
+		"popl %ebx\n\t"
+		"ret\n");
+}
+__attribute__((naked, used)) static void s4_t_handler(void)
+{
+	__asm__ volatile("movl $1, s4_t_orig\n\tmovl %ecx, s4_t_ecx\n\tret $8\n");
+}
+static void test_stage4(void)
+{
+	static unsigned short bid[17];
+	static unsigned char dto[0xd0], svc[0x300], fake_cp[16], fakens[0x100];
+	static unsigned char *vt[64];
+	static const char B[] = "BBBB2222BBBB2222";
+	zero(slp, sizeof slp);
+	for (int i = 0; i < 16; i++)
+		bid[i] = (unsigned char)B[i];
+	struct sl_peer *p = &slp[0];
+	p->ptr = (unsigned char *)0x7000, p->id_len = 16;
+	for (int i = 0; i < 16; i++)
+		p->id[i] = bid[i];
+	lstrcpyA(p->name, "Bravo");
+	sl_transport = 1, sl_carry_ok = 1, sl_broken = 0, s4_on = 1, s4_all_mine = 1;
+	p->tx_stream = 1, p->rx_started = 1;
+
+	/* his SWITCH says he carries everyone: then (and only then) stage 4 is on */
+	int a0 = !s4_active();
+	sc_rx_switch(p, 1, RFX_SW_ALL, 0);
+	p->rx_all = 1, p->rx_started = 1;
+	int a1 = s4_active();
+	p->tx_mixed = 1;
+	int a2 = !s4_active();
+	p->tx_mixed = 0, s4_all_mine = 0;
+	int a3 = !s4_active();
+	s4_all_mine = 1, slp[1].ptr = (unsigned char *)0x7100; /* a second player who is not carried */
+	int a4 = !s4_active();
+	slp[1].ptr = 0;
+	check(a0 && a1 && a2 && a3 && a4,
+	      "stage 4: on only when every other player is carried both ways, said he carries everyone, and our own SWITCH said so too");
+
+	/* the proxy hands the game his removal: kept while his game still reaches us over Steam */
+	*(unsigned short **)dto = bid, *(unsigned *)(dto + 0x10) = 16, *(unsigned *)(dto + 0x14) = 31;
+	sl_test_now = 100000;
+	p->heard_at = 99500;
+	cap_clear();
+	int h1 = s4_hold_leave(0, dto) == 1 && p->s4_held && count_of("STAGE4 PlayFab lost Bravo: kept") == 1;
+	p->heard_at = 95000;
+	int h2 = s4_hold_leave(0, dto) == 0 && count_of("STAGE4 PlayFab lost Bravo: passed on to the game") == 1;
+	p->heard_at = 99500, p->rx_all = 0;
+	int h3 = s4_hold_leave(0, dto) == 0;
+	p->rx_all = 1;
+	*(unsigned short **)dto = (unsigned short *)L"CCCC3333CCCC3333";
+	int h4 = s4_hold_leave(0, dto) == 0;
+	*(unsigned short **)dto = bid;
+	check(h1 && h2 && h3 && h4,
+	      "stage 4: PlayFab's removal is held back while his Steam frames are fresh; passed on when they are not, when stage 4 is off, or for anyone else");
+
+	/* the leave functor's jump, as the proxy's call arrives */
+	s4_stub_t = (void *)s4_leave_stub, s4_leave_orig = (void *)s4_t_handler;
+	s4_t_orig = 0;
+	s4_t_call((void *)0x4242, dto, 1);
+	int j1 = s4_t_orig == 0;
+	p->heard_at = 1000;
+	s4_t_call((void *)0x4242, dto, 1);
+	check(j1 && s4_t_orig == 1 && s4_t_ecx == 0x4242,
+	      "stage 4: held -> the handler is not entered and the call returns as the handler would; otherwise on into it with its ECX");
+	p->heard_at = 99500;
+
+	/* this PC lost Party: the proxy's rejoin window, only in its own service object and only from the expected value */
+	rf_s4_cp_base = fake_cp;
+	vt[0xBC / 4] = fake_cp + S4_CP_WINDOW_SET;
+	*(unsigned char ***)svc = vt;
+	*(long long *)(svc + 0x278) = S4_WINDOW_GAME;
+	int w1 = s4_window(svc, S4_WINDOW_HELD, S4_WINDOW_GAME) && *(long long *)(svc + 0x278) == S4_WINDOW_HELD;
+	int w2 = !s4_window(svc, S4_WINDOW_HELD, S4_WINDOW_GAME); /* not the value expected there */
+	vt[0xBC / 4] = fake_cp + S4_CP_WINDOW_SET + 1;
+	int w3 = !s4_window(svc, S4_WINDOW_GAME, S4_WINDOW_HELD);
+	vt[0xBC / 4] = fake_cp + S4_CP_WINDOW_SET;
+	int w4 = s4_window(svc, S4_WINDOW_GAME, S4_WINDOW_HELD) && *(long long *)(svc + 0x278) == S4_WINDOW_GAME;
+	check(w1 && w2 && w3 && w4, "stage 4: the rejoin window is written only in the proxy's own service object, and only over the value expected there");
+
+	/* each tick: held open while carried frames arrive, back to 20 s 10 s after the last one, and at the match's end */
+	*(unsigned char **)(fakens + 0xCC) = svc;
+	sl_ns = fakens, s4_service = 0, s4_was = 0, s4_window_odd = 0;
+	s4_frame_at = 100000;
+	cap_clear();
+	s4_tick(101000);
+	int t1 = s4_service == svc && *(long long *)(svc + 0x278) == S4_WINDOW_HELD && count_of("STAGE4 on for this match") == 1 &&
+	         count_of("rejoin window held open") == 1;
+	s4_tick(111000);
+	int t2 = !s4_service && *(long long *)(svc + 0x278) == S4_WINDOW_GAME && count_of("back to the game's 20 s (no carried frame for 10 s)") == 1;
+	s4_frame_at = 111500;
+	s4_tick(112000);
+	int t3 = s4_service == svc;
+	s4_match_end();
+	check(t1 && t2 && t3 && !s4_service && !s4_all_mine && *(long long *)(svc + 0x278) == S4_WINDOW_GAME && count_of("(the match ended)") == 1,
+	      "stage 4: the window is held open while carried frames arrive, given back 10 s after the last one and when the match ends");
+
+	/* a player who is not carried joins after the switch: stage 4 ends for the match (self: no PlayFab call here) */
+	s4_all_mine = 1, p->tx_mixed = 0, p->self = 1;
+	sc_mixed_notice();
+	check(!s4_all_mine && !s4_active(), "stage 4: a late player who is not carried ends it for the rest of the match");
+
+	sc_reset(p);
+	zero(slp, sizeof slp);
+	sl_transport = sl_carry_ok = 0, s4_all_mine = 0, s4_service = 0, s4_was = 0, s4_frame_at = 0, sl_ns = 0;
+	rf_s4_cp_base = 0, s4_leave_orig = 0;
 }

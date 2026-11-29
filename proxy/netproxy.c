@@ -40,6 +40,13 @@
  *        players whose IRoN takes it and whose Steam path answers its pings (a quarter lost or none for 6 s, or a
  *        round trip over 400 ms: PlayFab), and never again in this game run with a player Steam fell back with.
  *        [steam] Transport=0 switches it off.
+ *   v24: IRoN's gameplay fixes per match without the pack (gameswitch.c, "rules"): fix F, the code fixes and one
+ *        collector per resource (M1-M3, user bugs #3/#4), with the game's own data, in every match whose players all
+ *        have them; the original game otherwise. [gamefix] Rules=1 (default), Solo=1 also alone.
+ *        Stage 4 (steamcarry.c): in a match where every player carries every other, a player PlayFab loses stays
+ *        while his game still reaches us over Steam. [steam] Survive=1.
+ *        Who the game waits for, in the match's message area (lobbyline.c, [match] WaitLines=1); Steam pings in the
+ *        lobby's countdown summary; one line per crash with where it happened ([crash] Lines=1).
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -119,6 +126,7 @@ static int td_capable, td_host_wants; /* shorter command delay (turndelay.c, v13
 static unsigned td_min, td_max;
 static void td_init(unsigned char *exe);
 static int gs_switch, gs_solo, gs_ready; /* gameplay pack per match (gameswitch.c, v19) */
+static int gs_rules_on = 1, gs_rules_ready; /* IRoN's gameplay fixes per match, without the pack (gameswitch.c, v24) */
 static void gs_init(unsigned char *exe, const char *gamedir);
 static void gs_log_start(void);
 static void bar_ours(DWORD now);
@@ -296,9 +304,11 @@ static int THISCALL w_send_to_peer(void *self, int data, int len, int peer, int 
 	return r;
 }
 
+static void s4_match_end(void); /* steamcarry.c: stage 4's rejoin window back to the game's own */
 static int THISCALL w_disconnect(void *self, int flag)
 {
 	logline("disconnect %d", flag & 0xff);
+	s4_match_end();
 	return ((m1)orig_vt[31])(self, flag);
 }
 
@@ -666,6 +676,11 @@ static void sl_wait_pass(int player, unsigned ms);
 static void sl_wait_text(char *out, int final);
 static void sl_wait_over(void);
 static void sl_player_label(int player, char *out);
+static void sl_wait_line(int player, unsigned ms, char *out);
+static void sl_wait_back_line(char *out);
+static void ms_show(const char *line); /* lobbyline.c: a line in the match's message area, this PC only */
+static int wait_shown;                 /* this wait's line is on the screen */
+static DWORD wait_line_at[8];          /* per player: when the last wait line was shown (at most one per 30 s) */
 
 /* slot 62: notify_waiting_on_player(player, ms_waited), every pass of the wait loop after 1 s */
 static int THISCALL w_waiting(void *self, int player, int ms)
@@ -679,10 +694,18 @@ static int THISCALL w_waiting(void *self, int player, int ms)
 		logline("WAIT START player=%d waited=%d ms: %s%s", player, ms, who, st);
 		wait_player = player;
 		wait_last_log = now;
+		wait_shown = 0;
 	} else if (now - wait_last_log >= 1000) {
 		sl_wait_text(st, 0);
 		logline("  still waiting player=%d waited=%d ms%s", player, ms, st);
 		wait_last_log = now;
+	}
+	if (!wait_shown && ms >= 3000 && player >= 0 && player < 8 && (!wait_line_at[player] || now - wait_line_at[player] >= 30000)) {
+		char line[200];
+		sl_wait_line(player, (unsigned)ms, line);
+		ms_show(line);
+		logline("MATCH line: %s", line);
+		wait_shown = 1, wait_line_at[player] = now ? now : 1;
 	}
 	wait_last_call = now;
 	int r = ((m2)orig_vt[62])(self, player, ms);
@@ -701,7 +724,7 @@ static int THISCALL w_check_pulse(void *self)
 {
 	snd_tick();
 	telemetry_tick(self);
-	if (lobby_log || lf_enabled || td_capable || gs_ready || sc_wants_lobby()) /* the lobby fixes and the negotiations reuse these scans */
+	if (lobby_log || lf_enabled || td_capable || gs_ready || gs_rules_ready || sc_wants_lobby()) /* the lobby fixes and the negotiations reuse these scans */
 		lobby_tick(self);
 	if (exe_ok) {
 		steam_tick(self);
@@ -711,6 +734,13 @@ static int THISCALL w_check_pulse(void *self)
 		char st[512];
 		sl_wait_text(st, 1);
 		logline("WAIT END player=%d (no wait call for 1.5 s)%s", wait_player, st);
+		if (wait_shown) {
+			char line[120];
+			sl_wait_back_line(line);
+			ms_show(line);
+			logline("MATCH line: %s", line);
+			wait_shown = 0;
+		}
 		sl_wait_over();
 		if (wait_player >= 0 && wait_player < 8)
 			reported[wait_player] = 0;
@@ -1045,6 +1075,8 @@ static void lt_tick(int setup_open, int setup_opened_now, DWORD now);
 static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, DWORD now);
 /* lobby lines (lobbyline.c): the lobby tags in the lobby's own chat list, on this PC only */
 static int ls_enabled;
+static int ms_enabled; /* [match] WaitLines (lobbyline.c) */
+static int cr_init(unsigned char *exe); /* crash lines (below) */
 static DWORD ls_thread;
 static void ls_init(unsigned char *exe);
 #ifdef RONFIX_TEST
@@ -1684,11 +1716,13 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		gr_enabled = (int)GetPrivateProfileIntA("lobby", "GhostRoom", 1, ini);
 		lt_enabled = (int)GetPrivateProfileIntA("lobby", "Tags", 1, ini);
 		ls_enabled = (int)GetPrivateProfileIntA("lobby", "TagLines", 1, ini);
+		ms_enabled = (int)GetPrivateProfileIntA("match", "WaitLines", 1, ini);
 		td_host_wants = (int)GetPrivateProfileIntA("netfix", "ShortDelay", 0, ini);
 		td_min = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMin", 200, ini);
 		td_max = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMax", 300, ini);
 		gs_switch = (int)GetPrivateProfileIntA("gamefix", "Switch", 0, ini);
 		gs_solo = (int)GetPrivateProfileIntA("gamefix", "Solo", 0, ini);
+		gs_rules_on = (int)GetPrivateProfileIntA("gamefix", "Rules", 1, ini);
 		lstrcpyA(lf_ban_path, dir);
 		lstrcatA(lf_ban_path, "ronfix-bans.txt");
 		sl_enabled = (int)GetPrivateProfileIntA("steam", "Shadow", 1, ini);
@@ -1697,6 +1731,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		sl_mixed = sl_transport && (int)GetPrivateProfileIntA("steam", "Mixed", 0, ini); /* stage 3: also with players without it */
 		sl_selftest = (sl_mirror || sl_transport) && (int)GetPrivateProfileIntA("steam", "SelfTest", 0, ini); /* one-PC testing only */
 		sc_carry_now = sl_selftest && sl_transport && (int)GetPrivateProfileIntA("steam", "CarryNow", 0, ini);
+		s4_on = sl_transport && (int)GetPrivateProfileIntA("steam", "Survive", 1, ini); /* stage 4: keep players PlayFab lost */
 		{ /* our release number for the Steam link's hello: ronfix\version.txt, first number */
 			char vp[MAX_PATH], vb[16];
 			DWORD got = 0;
@@ -1719,7 +1754,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v23, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v24, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
@@ -1750,16 +1785,19 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			apply_exe_patches(GetPrivateProfileIntA("exefix", "SelfTest", 0, ini));
 		else
 			logline("exe crash fixes off (ronfix.ini [exefix] Enabled=0)");
+		if (exe_ok && GetPrivateProfileIntA("crash", "Lines", 1, ini))
+			logline(cr_init(exe_base) ? "CRASH lines: a crash of the game is logged with where it happened (module + offset, nothing else)"
+			                          : "CRASH lines: off (the game's crash handler is not what was expected)");
 		if (exe_ok)
 			td_init(exe_base);
 		logline("short command delay: %s; %s, turn floor %u-%u ms", td_capable ? "this PC can take part" : "NOT possible (unexpected code at turn start)",
 		        td_host_wants ? "on when hosting ([netfix] ShortDelay=1)" : "off when hosting ([netfix] ShortDelay=0)", td_min, td_max);
-		if (exe_ok && lt_enabled)
+		if (exe_ok)
 			ls_init(exe_base); /* the lobby tags on screen, if the game's chat line code is as expected */
 		if (exe_ok)
 			gs_init(exe_base, dir); /* after lt_set_release: it adds its part to our lobby tag */
 		gs_log_start();
-		if ((lobby_log || lf_enabled || td_capable || gs_ready) && exe_ok)
+		if ((lobby_log || lf_enabled || td_capable || gs_ready || gs_rules_ready) && exe_ok)
 			pf_hooks_install();
 		else
 			logline("lobby logging and fixes off (%s)", exe_ok ? "ronfix.ini [lobby] Log=0, Fixes=0" : "unknown exe build");
@@ -1796,10 +1834,15 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		our_vt[62] = (void *)w_waiting;
 		orig_vt_addr = vt;
 		vt_ready = 1;
-		if (sl_transport && exe_ok && sc_init((unsigned char *)orig))
+		if (sl_transport && exe_ok && sc_init((unsigned char *)orig)) {
 			logline("STEAM carry possible ([steam] Transport=1%s%s): at the host's start countdown each match decides by itself; the game's "
 			        "messages go over Steam when every other player has it too and Steam's path to them is healthy, with PlayFab as the fallback",
 			        sl_mixed ? ", Mixed=1: also when some players do not" : "", sc_carry_now ? ", CarryNow test: at once in the lobby" : "");
+			if (s4_on)
+				logline(s4_init(exe_base) ? "STAGE4 ready: in a match where every player carries every other, a player PlayFab loses stays while "
+				                            "his game still reaches us over Steam ([steam] Survive=1)"
+				                          : "STAGE4 off: the game's leave handler call is not the expected code");
+		}
 	}
 	if (vt == orig_vt_addr) {
 		obj[0] = (void *)our_vt;
@@ -2041,6 +2084,97 @@ static int write_jmp(unsigned char *p, void *to, int total)
 	unsigned char b[8] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
 	*(int *)(b + 1) = (int)((unsigned char *)to - (p + 5));
 	return write_code(p, b, total);
+}
+
+/* ------------------------------------------------------------------ crash lines (core v24)
+ * Players' crashes never reached us: the game catches a crash itself (C_crash_handler_report_and_throw, exe
+ * 0x00A38AE0, (exception code, EXCEPTION_POINTERS *): Steam's minidump, its own in Logs\Phoenix, a message box,
+ * then it ends), so nothing outside it sees one. A jump at its entry writes ONE line to ronfix-net.log first: the
+ * exception, where it happened as module + offset, and up to six callers from the frame chain, the same way. No
+ * memory, no names, nothing else; the line travels only with the logs a player chose to send. Then the handler's
+ * own first instructions (push ebp / mov ebp, esp / and esp, -8) and on into it, as if nothing had happened. */
+#define CR_VA 0xA38AE0u
+void *cr_back __asm__("cr_back");
+static int cr_lines;
+static void cr_where(const void *a, char *out)
+{
+	HMODULE m = 0;
+	char path[MAX_PATH];
+	const char *base = 0;
+	if (a && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && m &&
+	    GetModuleFileNameA(m, path, sizeof path)) {
+		base = path;
+		for (const char *s = path; *s; s++)
+			if (*s == '\\' || *s == '/')
+				base = s + 1;
+	}
+	if (base && lstrlenA(base) < 40)
+		wsprintfA(out, "%s+0x%x", base, (unsigned)((const unsigned char *)a - (const unsigned char *)m));
+	else
+		wsprintfA(out, "%08x", (unsigned)(UINT_PTR)a);
+}
+void cr_log(DWORD code, const EXCEPTION_POINTERS *ep) __asm__("cr_log");
+void cr_log(DWORD code, const EXCEPTION_POINTERS *ep)
+{
+	static char line[700];
+	char at[64];
+	EXCEPTION_RECORD er;
+	CONTEXT ctx;
+	int n;
+	const EXCEPTION_RECORD *rp = 0;
+	const CONTEXT *cp = 0;
+	if (cr_lines++ >= 3) /* one crash ends the game; a handler entered again and again must not fill the log */
+		return;
+	if (!ep || !safe_read(&ep->ExceptionRecord, &rp, 4) || !rp || !safe_read(rp, &er, sizeof er)) {
+		logline("CRASH exception %08lx (no details)", (unsigned long)code);
+		return;
+	}
+	safe_read(&ep->ContextRecord, &cp, 4);
+	cr_where(er.ExceptionAddress, at);
+	n = wsprintfA(line, "CRASH exception %08lx at %s", (unsigned long)er.ExceptionCode, at);
+	if (er.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er.NumberParameters >= 2)
+		n += wsprintfA(line + n, " (%s %08lx)", er.ExceptionInformation[0] == 1 ? "write to" : er.ExceptionInformation[0] == 8 ? "execute at" : "read of",
+		               (unsigned long)er.ExceptionInformation[1]);
+	if (cp && safe_read(cp, &ctx, sizeof ctx)) {
+		DWORD fp = ctx.Ebp;
+		n += wsprintfA(line + n, "; callers:");
+		for (int i = 0; i < 6 && fp; i++) {
+			DWORD fr[2] = { 0, 0 }; /* saved ebp, return address */
+			if (!safe_read((const void *)(UINT_PTR)fp, fr, 8) || !fr[1])
+				break;
+			cr_where((const void *)(UINT_PTR)fr[1], at);
+			n += wsprintfA(line + n, " %s", at);
+			if (fr[0] <= fp) /* the chain only goes up the stack */
+				break;
+			fp = fr[0];
+		}
+	}
+	logline("%s", line);
+}
+__attribute__((naked)) static void cr_stub(void)
+{
+	__asm__ volatile(
+		"pushal\n\t"
+		"pushfl\n\t"
+		"cld\n\t"
+		"pushl 44(%esp)\n\t" /* the exception pointers: [esp+8] when the game called */
+		"pushl 44(%esp)\n\t" /* the exception code: [esp+4] when the game called */
+		"call cr_log\n\t"
+		"addl $8, %esp\n\t"
+		"popfl\n\t"
+		"popal\n\t"
+		"pushl %ebp\n\t" /* the six bytes the jump replaced */
+		"movl %esp, %ebp\n\t"
+		"andl $-8, %esp\n\t"
+		"jmp *cr_back\n");
+}
+static int cr_init(unsigned char *exe)
+{
+	unsigned char *p = VA(CR_VA);
+	if (!readable(p, 16) || !bytes_are(p, "558bec83e4f881ec14010000a1"))
+		return 0;
+	cr_back = p + 6;
+	return write_jmp(p, (void *)cr_stub, 6);
 }
 static void apply_cbp_exe_fixes(void)
 {

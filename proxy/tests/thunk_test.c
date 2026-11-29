@@ -209,9 +209,13 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_lobbytag();
 	test_lobbyline();
 	test_gameswitch();
+	test_gamerules();
+	test_slotfix();
+	test_crashlines();
 	test_exefix();
 	test_carry_core();
 	test_carry();
+	test_stage4();
 	char b[80]; wsprintfA(b, "%d passed, %d failed\r\n", passes, fails); say(b);
 	return fails;
 }

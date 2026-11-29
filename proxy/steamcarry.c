@@ -58,6 +58,11 @@ static struct {
 	DWORD until;
 } sc_lingering[SL_PEERS];
 
+/* stage 4 (below, core v24): set by the switch, used by the late-joiner notice */
+static int s4_on = 1;   /* [steam] Survive */
+static int s4_all_mine; /* this match: our SWITCH told every other player that we carry them all */
+static DWORD s4_frame_at; /* the last carried frame from anyone */
+
 /* ---- who */
 static int sc_wants_lobby(void) { return sl_transport && sl_carry_ok; }
 static int sc_reads(const struct sl_peer *p)
@@ -226,7 +231,7 @@ static void sc_reset(struct sl_peer *p)
 	if (p->iq)
 		HeapFree(GetProcessHeap(), 0, p->iq);
 	p->sq = 0, p->iq = 0;
-	p->tx_stream = p->tx_mixed = p->tx_party = p->rx_started = p->rx_drop_raw = 0;
+	p->tx_stream = p->tx_mixed = p->tx_party = p->rx_started = p->rx_drop_raw = p->rx_all = p->s4_held = 0;
 	p->tx_first = 0;
 	p->state_at = p->resend_at = p->env_heard_at = p->env_ack_at = 0;
 	p->env_ack_sent = 0;
@@ -277,6 +282,10 @@ static void sc_rx_switch(struct sl_peer *p, unsigned first, int flags, int via_p
 		        via_party ? "PlayFab" : "Steam");
 		sc_deliver_due(p);
 	}
+	if ((flags & RFX_SW_ALL) && !p->rx_all) {
+		p->rx_all = 1;
+		logline("CARRY from %s: he carries every other player and keeps players PlayFab loses (stage 4)", p->name);
+	}
 	/* Only PlayFab's copy of the SWITCH decides about PlayFab copies: PlayFab keeps the order of his messages, so
 	 * every raw message he sent before it has arrived already. */
 	if (via_party) {
@@ -290,7 +299,8 @@ static void sc_rx_switch(struct sl_peer *p, unsigned first, int flags, int via_p
 /* steamlink.c, sl_frame_in: a carried frame (or a SWITCH) over Steam, epochs already checked */
 static void sc_frame_in(struct sl_peer *p, const struct rfx_frame *f, DWORD now)
 {
-	(void)now;
+	if (!p->self)
+		s4_frame_at = now ? now : 1;
 	if (f->type == RFX_SWITCH)
 		sc_rx_switch(p, f->seq, f->flags, 0);
 	else if (f->type == RFX_DATA)
@@ -432,6 +442,7 @@ static void sc_mixed_notice(void)
 		if (!p->ptr || !p->tx_stream || p->tx_mixed)
 			continue;
 		p->tx_mixed = 1;
+		s4_all_mine = 0; /* not every player is carried any more: stage 4 ends for this match */
 		sc_send_switch(p, RFX_SW_MIXED);
 		logline("CARRY to %s: a player who is not carried to joined: PlayFab copies of broadcasts go out again (he leaves them out)",
 		        p->name);
@@ -485,7 +496,7 @@ static int sc_out(void *ns, const unsigned char *peer, const void *data, int len
 }
 
 /* ---- the switch (netproxy.c, lobby_tick) */
-static int sc_start(struct sl_peer *p, int mixed, DWORD now)
+static int sc_start(struct sl_peer *p, int mixed, int all, DWORD now)
 {
 	if (p->tx_stream)
 		return 1;
@@ -494,7 +505,7 @@ static int sc_start(struct sl_peer *p, int mixed, DWORD now)
 		return 0;
 	}
 	p->tx_first = p->tx.next_seq;
-	if (!sc_send_switch(p, mixed ? RFX_SW_MIXED : 0) && mixed) {
+	if (!sc_send_switch(p, (mixed ? RFX_SW_MIXED : 0) | (all ? RFX_SW_ALL : 0)) && mixed) {
 		logline("CARRY to %s: not used (PlayFab did not take the switch marker)", p->name);
 		return 0;
 	}
@@ -557,8 +568,10 @@ static int sc_switch(void *ns, DWORD now, const char *why, int last)
 		        remote);
 		return 1;
 	}
+	int all = !mixed && s4_on; /* stage 4: we tell every player that we carry them all */
 	for (int i = 0; i < nc; i++)
-		started += sc_start(cand[i], mixed, now);
+		started += sc_start(cand[i], mixed, all, now);
+	s4_all_mine = all && started == remote;
 	logline("CARRY on for this match (%s): %d of %d players over Steam%s", why, started, remote,
 	        started < remote ? "; the others stay on PlayFab" : "");
 	return 1;
@@ -736,6 +749,185 @@ static void dw_tick(DWORD now)
 			dw[i].sent++, dw[i].ping_at = now;
 		}
 	}
+}
+
+/* ---- stage 4 (core v24): keeping a player PlayFab lost while his game still reaches us over Steam
+ * (reverse/stage4-map.md: read in the code, not yet run in the game). Only in a match where EVERY pair of players is
+ * carried, and every player said so in his SWITCH (RFX_SW_ALL): one player of an older release keeps the whole match
+ * on the game's own rules, so no two PCs ever judge a loss by different rules.
+ *   - A remote player PlayFab lost: in a match CrossplayProxy ignores a Party endpoint that went for any reason but
+ *     "requested", and the network DLL drops a player only when his pulses stop for 20 s. Carried pulses feed that
+ *     timer through the dispatcher, so he simply stays; if his game is really gone, his Steam frames stop too and the
+ *     game's own 20 s timeout drops him, with its report and vote, as for any silent player. Guard for the case that
+ *     the proxy does pass the loss on in a match: its call of the game's leave handler (exe 0x00455F20, the functor's
+ *     `jmp C_handle_lobby_member_leave` 0x0044A8A0) goes through s4_leave_stub, which holds that removal back while
+ *     his Steam frames are fresh (under 3 s). His 0x85 goodbye removes him through the dispatcher as always.
+ *   - This PC lost its own Party network: the proxy retries every 10 s for 20 s (service+0x278, int64 ns, set through
+ *     the service's slot 47 = CrossplayProxy 0x1001DC30 with the exe's 20), then tears the match down. While stage 4
+ *     is on and carried frames arrive, that window is held open (one hour); it is put back to 20 s as soon as no
+ *     carried frame has come for 10 s or the match ends, and the next retry then runs the game's own teardown. */
+#define S4_FRESH_MS 3000
+#define S4_STEAM_GONE_MS 10000
+#define S4_WINDOW_GAME 20000000000LL   /* the exe's 20 s, in ns */
+#define S4_WINDOW_HELD 3600000000000LL /* one hour */
+#define S4_VA_LEAVE_FN 0x455F10u       /* the leave functor's do_call */
+#define S4_VA_LEAVE_JMP 0x455F20u      /* ... its jmp 0x0044A8A0 */
+#define S4_VA_LEAVE 0x44A8A0u          /* C_handle_lobby_member_leave */
+#define S4_CP_WINDOW_SET 0x1DC30u      /* CrossplayProxy: the setter of service+0x278 (service vtable slot 47) */
+static unsigned char *s4_service;      /* CrossplayProxy's service object whose rejoin window is held open; 0 = none */
+static int s4_was, s4_window_odd;
+static unsigned s4_holds;
+static unsigned char *rf_s4_cp_base;   /* CrossplayProxy.dll (tests set their own) */
+void *s4_leave_orig __asm__("s4_leave_orig");
+int s4_hit __asm__("s4_hit");
+static int bytes_are(const unsigned char *p, const char *hex); /* netproxy.c */
+static int write_code(unsigned char *p, const unsigned char *src, int n);
+
+/* on for this match: every other player is carried both ways and said that he carries everyone too */
+static int s4_active(void)
+{
+	int n = 0;
+	if (!s4_on || !s4_all_mine || !sl_transport || !sl_carry_ok || sl_broken)
+		return 0;
+	for (int k = 0; k < SL_PEERS; k++) {
+		const struct sl_peer *p = &slp[k];
+		if (!p->ptr || p->self)
+			continue;
+		if (!p->tx_stream || p->tx_mixed || !p->rx_started || !p->rx_all)
+			return 0;
+		n++;
+	}
+	return n > 0;
+}
+
+/* his PlayFab id (wide, from his player object) is this narrow one */
+static int s4_id_is(const struct sl_peer *p, const char *id)
+{
+	int i = 0;
+	if (p->id_len <= 0)
+		return 0;
+	for (; i < p->id_len && id[i] && p->id[i] == (unsigned char)id[i]; i++)
+		;
+	return i == p->id_len && !id[i];
+}
+
+/* the proxy hands the game a player's removal: 1 = hold it back (stage 4 keeps him), 0 = the game's own handler */
+int s4_hold_leave(void *const *pns, const unsigned char *dto) __asm__("s4_hold_leave");
+int s4_hold_leave(void *const *pns, const unsigned char *dto)
+{
+	char id[40];
+	DWORD now = SL_NOW();
+	(void)pns;
+	if (!dto || !s4_active())
+		return 0;
+	read_wstring(dto, id, sizeof id); /* the member record starts with his entity id (std::wstring) */
+	if (!id[0])
+		return 0;
+	for (int k = 0; k < SL_PEERS; k++) {
+		struct sl_peer *p = &slp[k];
+		if (!p->ptr || p->self || !s4_id_is(p, id))
+			continue;
+		if (!p->heard_at || now - p->heard_at >= S4_FRESH_MS) {
+			logline("STAGE4 PlayFab lost %s: passed on to the game (nothing from his game over Steam for %lu ms either)", p->name,
+			        (unsigned long)(p->heard_at ? now - p->heard_at : 0));
+			return 0;
+		}
+		p->s4_held = 1, s4_holds++;
+		logline("STAGE4 PlayFab lost %s: kept: his game still reaches us over Steam (if that stops too, the game's own 20 s timeout drops him)",
+		        p->name);
+		return 1;
+	}
+	return 0; /* our own record, or nobody we carry: the game's own handling */
+}
+
+/* entered by the leave functor's jmp, with its ECX and stack (return address, member record, flag); ret 8 when held */
+__attribute__((naked)) static void s4_leave_stub(void)
+{
+	__asm__ volatile(
+		"pushal\n\t"
+		"pushfl\n\t"
+		"cld\n\t"
+		"pushl 40(%esp)\n\t" /* the member record: [esp+4] when the functor jumped here */
+		"pushl %ecx\n\t"     /* the functor's netsys pointer, as the handler gets it */
+		"call s4_hold_leave\n\t"
+		"addl $8, %esp\n\t"
+		"movl %eax, s4_hit\n\t"
+		"popfl\n\t"
+		"popal\n\t"
+		"cmpl $0, s4_hit\n\t"
+		"jne 1f\n\t"
+		"jmp *s4_leave_orig\n"
+		"1:\n\t"
+		"ret $8\n");
+}
+
+/* CrossplayProxy's rejoin window: only in its own service object (slot 47 is the setter of this field) and only from
+ * the value we expect there; 1 = written */
+static int s4_window(unsigned char *svc, long long want, long long expect)
+{
+	unsigned char *vt = 0, *slot = 0;
+	long long cur = 0;
+	if (!svc || !rf_s4_cp_base || !safe_read(svc, &vt, 4) || !vt || !safe_read(vt + 0xBC, &slot, 4) || slot != rf_s4_cp_base + S4_CP_WINDOW_SET)
+		return 0;
+	if (!safe_read(svc + 0x278, &cur, 8) || cur != expect)
+		return 0;
+	*(volatile long long *)(void *)(svc + 0x278) = want;
+	return 1;
+}
+static void s4_release_window(const char *why)
+{
+	if (!s4_service)
+		return;
+	if (s4_window(s4_service, S4_WINDOW_GAME, S4_WINDOW_HELD))
+		logline("STAGE4 this PC's PlayFab rejoin window back to the game's 20 s (%s)", why);
+	s4_service = 0;
+}
+
+/* every Steam tick: the log when stage 4 comes and goes, and the rejoin window */
+static void s4_tick(DWORD now)
+{
+	int on = s4_active();
+	if (on != s4_was) {
+		if (on)
+			logline("STAGE4 on for this match: every player carries every other over Steam; a player PlayFab loses stays while his game "
+			        "still reaches us, and this PC keeps trying to rejoin PlayFab while Steam carries the match");
+		else
+			logline("STAGE4 off for the rest of this match%s", s4_all_mine ? " (a player stopped carrying or left the carried set)" : "");
+		s4_was = on;
+	}
+	int hold = on && s4_frame_at && now - s4_frame_at < S4_STEAM_GONE_MS;
+	if (hold && !s4_service && sl_ns && !s4_window_odd) {
+		unsigned char *svc = 0;
+		if (safe_read((unsigned char *)sl_ns + 0xCC, &svc, 4) && s4_window(svc, S4_WINDOW_HELD, S4_WINDOW_GAME)) {
+			s4_service = svc;
+			logline("STAGE4 this PC's PlayFab rejoin window held open while Steam carries the match (the game's own: 20 s)");
+		} else {
+			s4_window_odd = 1; /* once per game start: another proxy build, or the field holds something else */
+			logline("STAGE4 the PlayFab rejoin window is left as it is: the proxy's service object is not the one this was written against");
+		}
+	} else if (!hold && s4_service)
+		s4_release_window(on ? "no carried frame for 10 s" : "stage 4 is off");
+}
+
+/* netproxy.c, w_disconnect: the match ends (every player is freed by the game) */
+static void s4_match_end(void)
+{
+	s4_release_window("the match ended");
+	s4_all_mine = 0, s4_was = 0, s4_frame_at = 0;
+}
+
+/* at start-up, with the carry hook in: the leave functor's jump is redirected only when it is exactly the expected code */
+static int s4_init(unsigned char *exe)
+{
+	unsigned char *f = exe + (S4_VA_LEAVE_FN - 0x400000u), *j = exe + (S4_VA_LEAVE_JMP - 0x400000u);
+	rf_s4_cp_base = (unsigned char *)GetModuleHandleA("CrossplayProxy.dll");
+	if (!s4_on || !readable(f, 21) || !bytes_are(f, "558bec8b450c0fb60089450c83c1045d") || j[0] != 0xE9 ||
+	    j + 5 + *(int *)(j + 1) != exe + (S4_VA_LEAVE - 0x400000u))
+		return 0;
+	s4_leave_orig = j + 5 + *(int *)(j + 1);
+	unsigned char b[5] = { 0xE9, 0, 0, 0, 0 };
+	*(int *)(b + 1) = (int)((unsigned char *)(void *)s4_leave_stub - (j + 5));
+	return write_code(j, b, 5);
 }
 
 /* ---- set-up (netproxy.c, when the network object is hooked): the five calls into the dispatcher, all or none */

@@ -38,7 +38,15 @@
  *      decision; anything else with other players connected = the original; alone (single-player, also a saved
  *      game or a recording opened from the menu) = the pack when [gamefix] Solo=1, else the original.
  * Not covered, see the write-up: saved games and recordings do not remember their mode; a scenario mod reloading
- * the rules while the pack is loaded; the pack's two animation edits (anim_graphics.xml is never read again). */
+ * the rules while the pack is loaded; the pack's two animation edits (anim_graphics.xml is never read again).
+ *
+ * IRoN's gameplay fixes without the pack ("rules", core v24, [gamefix] Rules=1 by default): the same machinery for
+ * the code fixes alone, with the game's own data files. Nothing to install: every IRoN player whose game has the
+ * original data and code takes part and says so with a fourth part in ronfix_ver ("<release>:<name>:<g1 or
+ * empty>:r1"). A match uses the rules when every player says r1 and not all of them have the pack ready; the
+ * session set-up then writes the code fixes (fix F among them) and runs the same rules reload without the file
+ * redirect, so the damage grid is rebuilt from the original balance.xml with the object masks working. Modes:
+ * 0 = the original game, 1 = the pack, 2 = the rules (the pack's numbers are kept as they were). */
 
 #define GS_PACK 1                 /* the pack this core carries the code fixes for */
 #define GS_DIR "ronfix\\gameplay1\\Data\\"
@@ -48,6 +56,15 @@
 #define GS_ORIG_HASH 0xc2aa5921u  /* the game's own 13 files (Steam build of 2024-06-20) */
 #define GS_GRID_ORIG 0x1e664726u  /* damage grid, FNV-1a 32: a fresh original start (sha256 501b47ed...) */
 #define GS_GRID_PACK 0x42d62a29u  /* ... a start with pack 1 and fix F (sha256 bc3a34a4...) */
+#define GS_RULES 1                /* the rules (code fixes with the game's own data) this core carries */
+#define GS_GRID_RULES 0x7b911a0au /* ... the game's own data and fix F: measured live 2026-11-29 (tools/frida/gameplay_switch.py
+                                   * rulesgrid on the Steam install: fresh 1e664726, own files + F 7b911a0a, back 1e664726) */
+#define GS_NRFILES 6
+#define GS_RULES_DATA 0xb05193f9u /* the six files the simulation is built from, Steam build of 2024-06-20: each one checked
+                                   * against Steam's own checksum (gameplay pack files.tsv) on 2026-11-29. Not the other
+                                   * seven of the 13: tooltips, interface, sound and graphics differ by language and by
+                                   * harmless edits (help.xml did on the user's PC) and change nothing in a match. */
+enum { GS_M_ORIG = 0, GS_M_PACK = 1, GS_M_RULES = 2 };
 #define GS_VA_GRID 0xC12BF4u
 #define GS_GRID_BYTES 486098
 #define GS_VA_SETTINGS 0xC061E8u  /* -> the game-settings record */
@@ -60,11 +77,13 @@
 #define GS_PENDING_MS 30000       /* a session set-up this long after the last countdown tick is not that match */
 
 static int gs_switch, gs_solo;        /* [gamefix] Switch / Solo */
+static int gs_rules_on, gs_rules_ready; /* [gamefix] Rules; this PC can play the rules (code, hooks and data as they must be) */
 static int gs_ready;                  /* this PC takes part: files, code and hooks are as they must be */
 static char gs_not[160];              /* why not */
-static volatile int gs_loaded;        /* the rules in memory: 0 the original game, 1 the pack */
+static char gs_rnot[160];             /* why this PC cannot play the rules */
+static volatile int gs_loaded;        /* the rules in memory: GS_M_ORIG, GS_M_PACK or GS_M_RULES */
 static volatile int gs_redirect;      /* the XML loader gets the pack's file names */
-static int gs_decided = -1;           /* decision in this lobby window: 1 pack, 0 original, -1 not taken yet */
+static int gs_decided = -1;           /* decision in this lobby window: a GS_M_* mode, -1 not taken yet */
 static int gs_frozen;                 /* start countdown running: the decision no longer changes */
 static char gs_why[128];              /* why the current decision is the original game */
 static DWORD gs_last_read;
@@ -77,7 +96,8 @@ static int gs_setups, gs_reloads;     /* set-ups seen, rule reloads done (for th
 static unsigned gs_swapped;           /* bit i: file i was read from the pack during the last reload */
 static unsigned gs_grid_seen;         /* the damage grid's fingerprint after the last reload */
 static unsigned gs_want_pack = GS_PACK_HASH, gs_want_orig = GS_ORIG_HASH; /* tests use their own files */
-static unsigned gs_grid_want[2] = { GS_GRID_ORIG, GS_GRID_PACK };
+static unsigned gs_want_rdata = GS_RULES_DATA;
+static unsigned gs_grid_want[3] = { GS_GRID_ORIG, GS_GRID_PACK, GS_GRID_RULES };
 static unsigned char *gs_exe;         /* exe base (tests point it at a buffer laid out like the exe) */
 
 typedef void(__fastcall *gs_reload_fn)(int flag);
@@ -151,6 +171,24 @@ void gs_xml_name(void **slot)
 	}
 }
 
+/* FNV-1a 32 over the rules' six simulation files in folder (with trailing backslash) */
+static const char *const gs_rfiles[GS_NRFILES] = { "balance.xml", "unitrules.xml", "buildingrules.xml", "craftrules.xml", "resourcerules.xml", "rules.xml" };
+static int gs_rfingerprint(const char *folder, unsigned *all)
+{
+	char path[MAX_PATH];
+	unsigned h = 2166136261u;
+	int ok = 1;
+	if (lstrlenA(folder) + 24 >= MAX_PATH)
+		return 0;
+	for (int i = 0; i < GS_NRFILES && ok; i++) {
+		lstrcpyA(path, folder);
+		lstrcatA(path, gs_rfiles[i]);
+		h = fnv1a_file(path, h, &ok);
+	}
+	*all = h;
+	return ok;
+}
+
 /* FNV-1a 32 over the 13 files in folder (with trailing backslash); *two = the value after the first two */
 static int gs_fingerprint(const char *folder, unsigned *all, unsigned *two)
 {
@@ -171,8 +209,87 @@ static int gs_fingerprint(const char *folder, unsigned *all, unsigned *two)
 	return ok;
 }
 
+/* ---------------------------------------------------------------- M: one collector per resource (user bugs #3 and #4)
+ * A rare resource (Merchants) or a fishing spot (Fishing Boats) may be worked by one collector of a nation. The game
+ * checks it in C_find_valid_location_tile 0x609180 (placement at a click, the start and the end of setting up, the
+ * AI's own set-up, and the income of every deployed collector) by counting the nation's other deployed collectors
+ * of the same kind whose DISTANCE is under the sum of both reaches: (4 + 4) tiles for two Merchants. The search ring
+ * that finds the resource is round, so two Merchants on opposite sides of one resource can stand 8 tiles apart (seen
+ * live 2026-11-29: (194,117) and (194,125), "dist 1536, thr 1536, counted 0") or up to about 9 on a diagonal, and
+ * then neither counts the other: both deploy and both earn the full income. The fix counts a collector also when it
+ * works the SAME resource object as the one being checked, whatever the distance:
+ *   M1, M2: the two calls of C_find_tile_chain_player 0x65BEC0 (stdcall: tile x, tile y, owner, 0, 0 -> the kind) in
+ *           0x609180 go through sm_lookup, which also asks the same function for the resource's index (4th argument
+ *           1) and keeps it for the count below;
+ *   M3:     at 0x609822 (cmp esi, eax / jge / inc edx: esi = distance, eax = threshold, edx = count, [ebp-0x20] = the
+ *           other collector) a collector beyond the threshold is counted when its own resource (its ring index
+ *           +0x94 from its position) is that same index.
+ * The game's own consequences follow: a second Merchant is refused where it would set up ("You already have a ..."),
+ * and two already standing share the income as the game shares it between neighbours. */
+static volatile int sm_good = -1;   /* the resource index of the last lookup in 0x609180: what the checked collector works */
+int sm_hit __asm__("sm_hit");
+typedef int(__stdcall *sm_lookup_fn)(int, int, int, int, int);
+static sm_lookup_fn rf_sm_lookup;   /* 0x65BEC0 */
+static const int *rf_sm_cells_ptr;  /* 0xCAE5FC: -> world coordinate / 64 -> map cell */
+static const signed char *rf_sm_dx, *rf_sm_dy; /* 0xCB7E90 / 0xCBB0E0: the ring offsets */
+static const int *rf_sm_rings;      /* 0xCBE330: ring offsets within radius r, r = 0..64 */
+static unsigned char *const *rf_sm_map; /* 0xC061D0: -> the map (+0x18 / +0x1C: width / height in cells) */
+void *rf_sm_count __asm__("rf_sm_count"); /* 0x609827: mov [ebp+0x10], edx (the counted path) */
+void *rf_sm_skip __asm__("rf_sm_skip");   /* 0x60982F: the next collector on the tile */
+
+int __stdcall sm_lookup(int x, int y, int owner, int want_index, int any)
+{
+	int r = rf_sm_lookup(x, y, owner, want_index, any);
+	if (!want_index && !any)
+		sm_good = r >= 0 ? rf_sm_lookup(x, y, owner, 1, 0) : -1;
+	return r;
+}
+
+/* does the collector n work the resource sm_good? (its ring index, from its own position, names its resource cell) */
+int sm_same_good(const unsigned char *n) __asm__("sm_same_good");
+int sm_same_good(const unsigned char *n)
+{
+	if (sm_good < 0 || !n)
+		return 0;
+	int ring = *(const short *)(n + 0x94), max = rf_sm_rings[64];
+	const int *cells = *(const int *const *)rf_sm_cells_ptr;
+	const unsigned char *map = *rf_sm_map;
+	if (ring < 0 || ring >= max || !cells || !map)
+		return 0;
+	int x = (int)(*(const unsigned *)(n + 0x10) ^ 0x63637u), y = (int)(*(const unsigned *)(n + 0x14) ^ 0x63637u);
+	if (x < 0 || y < 0)
+		return 0;
+	int cx = cells[x >> 6] + rf_sm_dx[ring], cy = cells[y >> 6] + rf_sm_dy[ring];
+	if (cx < 0 || cy < 0 || cx >= *(const int *)(map + 0x18) || cy >= *(const int *)(map + 0x1c))
+		return 0;
+	return rf_sm_lookup(cx >> 2, cy >> 2, n[9], 1, 0) == sm_good;
+}
+
+/* M3: entered by a jump in place of `cmp esi, eax / jge +9 / inc edx` */
+__attribute__((naked)) static void sm_count_thunk(void)
+{
+	__asm__ volatile(
+		"cmpl %eax, %esi\n\t"
+		"jl 1f\n\t" /* within the summed reach: counted, as the game counts it */
+		"pushal\n\t"
+		"pushfl\n\t"
+		"cld\n\t"
+		"pushl -0x20(%ebp)\n\t"
+		"call sm_same_good\n\t"
+		"addl $4, %esp\n\t"
+		"movl %eax, sm_hit\n\t"
+		"popfl\n\t"
+		"popal\n\t"
+		"cmpl $0, sm_hit\n\t"
+		"jne 1f\n\t"
+		"jmp *rf_sm_skip\n"
+		"1:\n\t"
+		"incl %edx\n\t"
+		"jmp *rf_sm_count\n");
+}
+
 /* ---------------------------------------------------------------- the code fixes: written for the pack, restored after */
-enum { GS_F, GS_G1, GS_G2, GS_G3, GS_G4, GS_G5, GS_G7, GS_H1, GS_NSITES };
+enum { GS_F, GS_G1, GS_G2, GS_G3, GS_G4, GS_G5, GS_G7, GS_H1, GS_M1, GS_M2, GS_M3, GS_NSITES };
 struct gs_site {
 	unsigned va;
 	int n;
@@ -190,12 +307,16 @@ static const struct gs_site gs_sites[GS_NSITES] = {
 	{ 0x624A9E, 1, "d0", 0x624A9D, "05d0160000", "G5 capital notice" },
 	{ 0x5AD603, 5, "e8f8801000", 0, 0, "G7 start borders" },
 	{ 0x627DBF, 10, "57ff75ac53e8b7b51000", 0, 0, "H1 ally returns a moved capital" },
+	{ 0x6093B3, 5, "e8082b0500", 0x6093A6, "6a006a0052c1fe0256c1ff0257e8082b05008945e8", "M1 one collector per resource (lookup at the saved spot)" },
+	{ 0x6094CC, 5, "e8ef290500", 0x6094BB, "6a006a008bc68bcf52c1f802c1f9025051e8ef2905008945e8", "M2 one collector per resource (lookup in the search)" },
+	{ 0x609822, 5, "3bf07d0942", 0x609816, "0345ec8b55108d0440c1e0063bf07d0942895510eb03", "M3 one collector per resource (count)" },
 };
 static unsigned char gs_offb[GS_NSITES][10], gs_onb[GS_NSITES][10];
 
 static void gs_site_bytes(void)
 {
-	void *thunk[GS_NSITES] = { 0, 0, (void *)g2_thunk, (void *)g3_thunk, (void *)g4_thunk, 0, (void *)g7_thunk, (void *)h1_thunk };
+	void *thunk[GS_NSITES] = { 0, 0, (void *)g2_thunk, (void *)g3_thunk, (void *)g4_thunk, 0, (void *)g7_thunk, (void *)h1_thunk,
+		                       (void *)sm_lookup, (void *)sm_lookup, (void *)sm_count_thunk };
 	for (int i = 0; i < GS_NSITES; i++) {
 		const char *h = gs_sites[i].off;
 		for (int k = 0; k < gs_sites[i].n; k++, h += 2) {
@@ -204,10 +325,16 @@ static void gs_site_bytes(void)
 			gs_onb[i][k] = 0x90; /* a jump to the thunk, the rest of the replaced instructions as NOPs */
 		}
 		if (thunk[i]) {
-			gs_onb[i][0] = 0xE9;
+			gs_onb[i][0] = i == GS_M1 || i == GS_M2 ? 0xE8 : 0xE9; /* M1/M2 stay calls: sm_lookup returns like the game's function */
 			*(int *)(gs_onb[i] + 1) = (int)((unsigned char *)thunk[i] - (gs_at(gs_sites[i].va) + 5));
 		}
 	}
+	rf_sm_lookup = (sm_lookup_fn)(void *)gs_at(0x65BEC0);
+	rf_sm_cells_ptr = (const int *)(void *)gs_at(0xCAE5FC);
+	rf_sm_dx = (const signed char *)gs_at(0xCB7E90), rf_sm_dy = (const signed char *)gs_at(0xCBB0E0);
+	rf_sm_rings = (const int *)(void *)gs_at(0xCBE330);
+	rf_sm_map = (unsigned char *const *)(void *)gs_at(0xC061D0);
+	rf_sm_count = gs_at(0x609827), rf_sm_skip = gs_at(0x60982F);
 	gs_onb[GS_F][0] = 0x94, gs_onb[GS_F][1] = 0x48, gs_onb[GS_F][2] = 0, gs_onb[GS_F][3] = 0; /* add eax, 0x4894 */
 	gs_onb[GS_G1][0] = 0xEB;                                                                  /* je -> jmp */
 	gs_onb[GS_G5][0] = 0xBC;                                                                  /* notice 0x16BC */
@@ -344,7 +471,8 @@ static int gs_hooks_install(void)
 }
 
 /* ---------------------------------------------------------------- what this PC says, and what the others say */
-/* our ronfix_ver value: "<release>:<name>" plus ":g<pack>" while this PC takes part */
+/* our ronfix_ver value: "<release>:<name>", then ":g<pack>" while this PC can load the pack and ":r<rules>" while it
+ * can play the rules (an empty third part when only the rules: "24:1.2::r1") */
 static void gs_tag(void)
 {
 	int i = 0, colons = 0;
@@ -354,11 +482,13 @@ static void gs_tag(void)
 		if (lt_val[i] == ':' && ++colons == 2)
 			break;
 	lt_val[i] = 0;
-	if (!gs_ready)
+	if (!gs_ready && !gs_rules_ready)
 		return;
 	if (!colons)
 		lt_val[i++] = ':'; /* no release name: an empty second part keeps the third in its place */
-	wsprintfA(lt_val + i, ":g%d", GS_PACK);
+	i += gs_ready ? wsprintfA(lt_val + i, ":g%d", GS_PACK) : wsprintfA(lt_val + i, ":");
+	if (gs_rules_ready)
+		wsprintfA(lt_val + i, ":r%d", GS_RULES);
 }
 
 /* a member's ronfix_ver -> the pack it has ready (1..99), 0 = none */
@@ -377,70 +507,114 @@ static int gs_parse(const char *v)
 	return d && n >= 1 && (!v[i] || v[i] == ':') ? n : 0; /* a later release may add a fourth part */
 }
 
-static int gs_member(void *lobby, const void *key)
+/* a member's ronfix_ver -> the rules it can play (1..99, the fourth part "r<N>"), 0 = none */
+static int gs_rparse(const char *v)
+{
+	char name[16];
+	int i = 0, colons = 0, n = 0, d = 0;
+	if (lt_parse(v, name, sizeof name) < 1)
+		return 0;
+	for (; v[i] && colons < 3; i++)
+		colons += v[i] == ':';
+	if (colons < 3 || v[i] != 'r')
+		return 0;
+	for (i++; v[i] >= '0' && v[i] <= '9' && d < 2; i++, d++)
+		n = n * 10 + (v[i] - '0');
+	return d && n >= 1 && (!v[i] || v[i] == ':') ? n : 0; /* a later release may add a fifth part */
+}
+
+/* a member's pack (return value) and rules (*rules), 0 = none */
+static int gs_member(void *lobby, const void *key, int *rules)
 {
 	const char *v = 0;
 	char b[40];
+	*rules = 0;
 	if (td_get_member_prop(lobby, key, LT_KEY, &v) < 0 || !v)
 		return 0;
 	read_cstr(v, b, sizeof b);
+	*rules = gs_rparse(b);
 	return gs_parse(b);
 }
 
 static void gs_fail(const char *why)
 {
-	gs_ready = 0;
+	gs_ready = gs_rules_ready = 0;
 	lf_strcpy(gs_not, why, sizeof gs_not);
-	gs_tag(); /* the lobby no longer hears "g1" from this PC */
+	lf_strcpy(gs_rnot, why, sizeof gs_rnot);
+	gs_tag(); /* the lobby no longer hears "g1" or "r1" from this PC */
 }
 
-/* the decision every client takes on its own, from data all of them see. why: at least 128 bytes. */
+/* the decision every client takes on its own, from data all of them see: GS_M_PACK when every player has the pack
+ * ready, else GS_M_RULES when every player can play the rules, else GS_M_ORIG. why (at least 128 bytes): why not
+ * the pack (GS_M_RULES) or why neither (GS_M_ORIG). */
 static int gs_decide(void *lobby, char *why, int cap)
 {
 	unsigned n = 0;
 	const unsigned char *members = 0; /* PFEntityKey { const char *id, *type } */
 	const char *p = 0;
-	char id[40];
-	why[0] = 0;
-	if (!gs_ready) {
-		lf_strcpy(why, gs_not, cap);
-		return 0;
+	char id[40], rwhy[128];
+	int pack = gs_ready, rules = gs_rules_ready, r = 0;
+	why[0] = rwhy[0] = 0;
+	if (!pack && !rules) {
+		lf_strcpy(why, gs_switch ? gs_not : gs_rnot, cap);
+		return GS_M_ORIG;
 	}
+	if (!pack)
+		lf_strcpy(why, gs_switch ? gs_not : "", cap);
+	if (!rules)
+		lf_strcpy(rwhy, gs_rnot, sizeof rwhy);
+	int rules_asked = rules;
 	if (!lobby || !td_api()) {
 		lf_strcpy(why, "game lobby not known yet", cap);
-		return 0;
+		return GS_M_ORIG;
 	}
 	if (!slots_valid) {
 		lf_strcpy(why, "slot table not read yet", cap);
-		return 0;
+		return GS_M_ORIG;
 	}
 	if (td_get_members(lobby, &n, (const void **)&members) < 0 || !members || n == 0 || n > 16) {
 		lf_strcpy(why, "member list not readable", cap);
-		return 0;
+		return GS_M_ORIG;
 	}
-	for (unsigned i = 0; i < n; i++) {
+	for (unsigned i = 0; i < n && (pack || rules); i++) {
 		const unsigned char *key = members + 8 * i;
 		p = 0;
 		safe_read(key, &p, 4);
 		read_cstr(p, id, sizeof id);
-		if (gs_member(lobby, key) != GS_PACK) {
+		int g = gs_member(lobby, key, &r);
+		if (pack && g != GS_PACK) {
+			pack = 0;
 			wsprintfA(why, "%s has no gameplay pack %d ready (or has not said so yet)", id, GS_PACK);
-			return 0;
+		}
+		if (rules && r != GS_RULES) {
+			rules = 0;
+			wsprintfA(rwhy, "%s has no IRoN gameplay fixes %d (or has not said so yet)", id, GS_RULES);
 		}
 	}
 	/* every human in the game's own slot table must be one of those members (AI and open slots are empty) */
-	for (int s = 0; s < 8; s++) {
+	for (int s = 0; s < 8 && (pack || rules); s++) {
 		if (!slots[s].a[0] && !slots[s].b[0])
 			continue;
 		struct {
 			const char *id, *type;
 		} k = { slots[s].a, "title_player_account" };
-		if (!slots[s].a[0] || gs_member(lobby, &k) != GS_PACK) {
+		int g = slots[s].a[0] ? gs_member(lobby, &k, &r) : (r = 0);
+		if (pack && g != GS_PACK) {
+			pack = 0;
 			wsprintfA(why, "slot %d (%s) is not a lobby member with gameplay pack %d", s, slots[s].a[0] ? slots[s].a : slots[s].b, GS_PACK);
-			return 0;
+		}
+		if (rules && r != GS_RULES) {
+			rules = 0;
+			wsprintfA(rwhy, "slot %d (%s) is not a lobby member with IRoN gameplay fixes %d", s, slots[s].a[0] ? slots[s].a : slots[s].b, GS_RULES);
 		}
 	}
-	return 1;
+	if (pack)
+		return GS_M_PACK;
+	if (rules)
+		return GS_M_RULES;
+	if (rules_asked)
+		lf_strcpy(why, rwhy, cap); /* the wider of the two: why not even the rules */
+	return GS_M_ORIG;
 }
 
 /* ---------------------------------------------------------------- the switch */
@@ -455,13 +629,15 @@ static unsigned gs_grid_hash(void)
 	return h;
 }
 
-/* the game's own rules reload, with the pack's files or the game's. 1 = the rules in memory are that mode's. */
-static int gs_load(int pack)
+/* the game's own rules reload for a mode: the pack's files (GS_M_PACK) or the game's. 1 = the rules in memory are
+ * that mode's (damage grid and files read as they must be). */
+static int gs_load(int mode)
 {
 	static const int off[4] = { 0x2A, 0x34, 0x35, 0x36 };
 	static const unsigned char first[4] = { 0, 0, 0, 7 }; /* the record as it is at the game's first load */
 	volatile unsigned char *rec = 0;
 	unsigned char saved[4];
+	int pack = mode == GS_M_PACK;
 	if (!safe_read(gs_at(GS_VA_SETTINGS), &rec, 4) || !rec || !readable((const void *)rec, 0x38))
 		return 0;
 	for (int k = 0; k < 4; k++)
@@ -476,7 +652,7 @@ static int gs_load(int pack)
 		for (int k = 0; k < 4; k++)
 			rec[off[k]] = saved[k];
 	gs_grid_seen = gs_grid_hash();
-	return gs_grid_seen == gs_grid_want[pack] && gs_swapped == (pack ? (1u << GS_NFILES) - 1 : 0);
+	return gs_grid_want[mode] && gs_grid_seen == gs_grid_want[mode] && gs_swapped == (pack ? (1u << GS_NFILES) - 1 : 0);
 }
 
 static int gs_bits(unsigned m)
@@ -491,13 +667,14 @@ static void gs_do_switch(int want)
 {
 	int bad = -1, st = gs_sites_state(&bad);
 	DWORD t0 = GetTickCount();
-	if (want && st != 0) { /* never write the pack's code over something unknown */
+	const char *what = want == GS_M_PACK ? "the pack" : "the rules";
+	if (want && st != 0 && st != 1) { /* never write the fixes' code over something unknown */
 		gs_fail("the game's code at the fix sites was no longer the original");
 		logline("GAMEPLAY switch REFUSED: unexpected code at a fix site (%s). Nothing was changed: this session runs the ORIGINAL rules on this PC. "
-		        "If the lobby agreed on the pack, expect out of sync.", bad >= 0 ? gs_sites[bad].name : "some hold the pack's code, some the game's");
+		        "If the lobby agreed on %s, expect out of sync.", bad >= 0 ? gs_sites[bad].name : "some hold the fixes' code, some the game's", what);
 		return;
 	}
-	if (!gs_write_sites(want) && want) {
+	if (!gs_write_sites(want != GS_M_ORIG) && want) {
 		gs_write_sites(0);
 		gs_fail("the code fixes could not be written");
 		logline("GAMEPLAY switch FAILED: the code fixes could not be written. This session runs the ORIGINAL rules on this PC.");
@@ -505,9 +682,12 @@ static void gs_do_switch(int want)
 	}
 	if (gs_load(want)) {
 		gs_loaded = want;
-		if (want)
+		if (want == GS_M_PACK)
 			logline("GAMEPLAY pack %d loaded for this session in %lu ms: %d data files from ronfix\\gameplay%d, %d code fixes, damage grid %08x",
 			        GS_PACK, (unsigned long)(GetTickCount() - t0), gs_bits(gs_swapped), GS_PACK, GS_NSITES, gs_grid_seen);
+		else if (want == GS_M_RULES)
+			logline("GAMEPLAY IRoN gameplay fixes %d loaded for this session in %lu ms: the game's own data files, %d code fixes, damage grid %08x",
+			        GS_RULES, (unsigned long)(GetTickCount() - t0), GS_NSITES, gs_grid_seen);
 		else
 			logline("GAMEPLAY original rules loaded again in %lu ms: code fixes taken out, damage grid %08x", (unsigned long)(GetTickCount() - t0), gs_grid_seen);
 		return;
@@ -517,12 +697,18 @@ static void gs_do_switch(int want)
 	gs_fail("a switch went wrong earlier in this game start");
 	if (want) {
 		gs_write_sites(0);
-		int back = gs_load(0);
-		gs_loaded = 0;
-		logline("GAMEPLAY switch FAILED: pack %d did not load as expected (%d of %d data files read from the pack, mask %04x; damage grid %08x, expected %08x). %s",
-		        GS_PACK, gs_bits(files), GS_NFILES, files, got, gs_grid_want[1],
-		        back ? "The original rules are loaded again and this session uses them. If the lobby agreed on the pack, expect out of sync."
-		             : "The original rules could NOT be verified either: restart the game before playing with others.");
+		int back = gs_load(GS_M_ORIG);
+		gs_loaded = GS_M_ORIG;
+		if (want == GS_M_PACK)
+			logline("GAMEPLAY switch FAILED: pack %d did not load as expected (%d of %d data files read from the pack, mask %04x; damage grid %08x, expected %08x). %s",
+			        GS_PACK, gs_bits(files), GS_NFILES, files, got, gs_grid_want[GS_M_PACK],
+			        back ? "The original rules are loaded again and this session uses them. If the lobby agreed on the pack, expect out of sync."
+			             : "The original rules could NOT be verified either: restart the game before playing with others.");
+		else
+			logline("GAMEPLAY switch FAILED: IRoN gameplay fixes %d did not load as expected (damage grid %08x, expected %08x; %d files read from the pack). %s",
+			        GS_RULES, got, gs_grid_want[GS_M_RULES], gs_bits(files),
+			        back ? "The original rules are loaded again and this session uses them. If the lobby agreed on the fixes, expect out of sync."
+			             : "The original rules could NOT be verified either: restart the game before playing with others.");
 	} else {
 		gs_loaded = 0;
 		logline("GAMEPLAY switch FAILED: the original rules did not load as expected (damage grid %08x, expected %08x; %d files still read from the pack). "
@@ -549,37 +735,42 @@ static int gs_needed(const char **why)
 	gs_pending = 0;
 	if (pending) {
 		gs_used_gen = gs_gen, gs_await = 0; /* one lobby window starts one match */
-		if (gs_decided == 1) {
-			*why = "multiplayer: every player in the lobby has it ready";
-			return gs_ready;
+		if (gs_decided == GS_M_PACK) {
+			*why = "multiplayer: every player in the lobby has the pack ready";
+			return gs_ready ? GS_M_PACK : GS_M_ORIG;
+		}
+		if (gs_decided == GS_M_RULES) {
+			*why = "multiplayer: every player in the lobby has the IRoN gameplay fixes";
+			return gs_rules_ready ? GS_M_RULES : GS_M_ORIG;
 		}
 		wsprintfA(buf, "multiplayer: %s", gs_decided < 0 ? "no decision was taken in the lobby" : gs_why);
 		*why = buf;
-		return 0;
+		return GS_M_ORIG;
 	}
-	if (!gs_ready) {
-		*why = gs_not;
-		return 0;
+	if (!gs_ready && !gs_rules_ready) {
+		*why = gs_switch ? gs_not : gs_rnot;
+		return GS_M_ORIG;
 	}
 	if (gs_others()) {
 		*why = "other players are connected, but no start countdown was seen in a lobby";
-		return 0;
+		return GS_M_ORIG;
 	}
 	*why = gs_solo ? "no other player: [gamefix] Solo=1" : "no other player: [gamefix] Solo=0";
-	return gs_solo != 0;
+	return !gs_solo ? GS_M_ORIG : gs_ready ? GS_M_PACK : GS_M_RULES;
 }
 
 /* called by both set-up stubs, on the game's main thread, before the session's map exists */
 void gs_at_setup(void)
 {
+	static const char *const names[3] = { "the original game", "the gameplay pack", "the IRoN gameplay fixes" };
 	const char *why = "";
 	int want = gs_needed(&why);
 	gs_setups++;
 	if (want == gs_loaded) {
-		logline("GAMEPLAY session set-up: %s, already loaded (%s)", want ? "the gameplay pack" : "the original game", why);
+		logline("GAMEPLAY session set-up: %s, already loaded (%s)", names[want], why);
 		return;
 	}
-	logline("GAMEPLAY session set-up: loading %s (%s)", want ? "the gameplay pack" : "the original game", why);
+	logline("GAMEPLAY session set-up: loading %s (%s)", names[want], why);
 	gs_do_switch(want);
 }
 
@@ -591,55 +782,81 @@ static void gs_init(unsigned char *exe, const char *gamedir)
 	unsigned h = 0, two = 0;
 	int bad = -1;
 	const char *odd;
-	gs_exe = exe, gs_ready = 0, gs_loaded = 0, gs_redirect = 0, gs_not[0] = 0;
-	if (!gs_switch) {
+	int pack_ok = 0;
+	gs_exe = exe, gs_ready = gs_rules_ready = 0, gs_loaded = GS_M_ORIG, gs_redirect = 0, gs_not[0] = gs_rnot[0] = 0;
+	if (!gs_switch)
 		lf_strcpy(gs_not, "switched off ([gamefix] Switch=0)", sizeof gs_not);
+	if (!gs_rules_on)
+		lf_strcpy(gs_rnot, "switched off ([gamefix] Rules=0)", sizeof gs_rnot);
+	if (!gs_switch && !gs_rules_on)
 		return;
-	}
+	/* what both need; a reason found here holds for both (gs_both) */
+#define gs_both(...) (wsprintfA(gs_not, __VA_ARGS__), lf_strcpy(gs_rnot, gs_not, sizeof gs_rnot))
 	if (gamefix_version != 0) { /* the classic pack: its files are in Data, its code is patched in, its guard is up */
-		wsprintfA(gs_not, "the classic gameplay pack is installed ([gamefix] Version=%d) and stays in charge", gamefix_version < 0 ? -gamefix_version : gamefix_version);
+		gs_both("the classic gameplay pack is installed ([gamefix] Version=%d) and stays in charge", gamefix_version < 0 ? -gamefix_version : gamefix_version);
 		return;
 	}
 	gs_site_bytes();
 	if (gs_sites_state(&bad) != 0) {
-		wsprintfA(gs_not, "unexpected code at a fix site (%s)", bad >= 0 ? gs_sites[bad].name : "mixed");
+		gs_both("unexpected code at a fix site (%s)", bad >= 0 ? gs_sites[bad].name : "mixed");
 		return;
 	}
 	if ((odd = gs_code_odd())[0]) {
-		wsprintfA(gs_not, "unexpected code in %s", odd);
+		gs_both("unexpected code in %s", odd);
 		return;
 	}
 	if (lstrlenA(gamedir) + 64 >= MAX_PATH) {
-		lf_strcpy(gs_not, "the game folder's path is too long", sizeof gs_not);
+		gs_both("the game folder's path is too long");
 		return;
 	}
+#undef gs_both
+	int rules_ok = 0;
 	lstrcpyA(path, gamedir);
 	lstrcatA(path, "Data\\");
-	if (!gs_fingerprint(path, &h, &two) || h != gs_want_orig) {
-		wsprintfA(gs_not, "the game's own data files are not the original ones (fingerprint %08x, expected %08x): another mod, or the classic pack's files", h, gs_want_orig);
-		return;
+	if (gs_rules_on) { /* the rules: the six files the simulation is built from must be the game's own */
+		if (!gs_rfingerprint(path, &h) || h != gs_want_rdata)
+			wsprintfA(gs_rnot, "the game's own rules files are not the original ones (fingerprint %08x, expected %08x): another mod changed them", h, gs_want_rdata);
+		else
+			rules_ok = 1;
 	}
-	lstrcpyA(path, gamedir);
-	lstrcatA(path, GS_DIR);
-	if (!gs_fingerprint(path, &h, &two)) {
-		wsprintfA(gs_not, "the pack's files are not (all) in ronfix\\gameplay%d\\Data: run the gameplay pack's INSTALL-SWITCH.bat", GS_PACK);
-		return;
+	if (gs_switch) { /* the pack: all 13 of the game's own files original, and the pack's 13 staged */
+		if (!gs_fingerprint(path, &h, &two) || h != gs_want_orig)
+			wsprintfA(gs_not, "the game's own data files are not the original ones (fingerprint %08x, expected %08x): another mod, or the classic pack's files", h, gs_want_orig);
+		else {
+			lstrcpyA(path, gamedir);
+			lstrcatA(path, GS_DIR);
+			if (!gs_fingerprint(path, &h, &two))
+				wsprintfA(gs_not, "the pack's files are not (all) in ronfix\\gameplay%d\\Data: run the gameplay pack's INSTALL-SWITCH.bat", GS_PACK);
+			else if (h != gs_want_pack)
+				wsprintfA(gs_not, "the files in ronfix\\gameplay%d\\Data are not pack %d (fingerprint %08x, expected %08x): run INSTALL-SWITCH.bat again", GS_PACK, GS_PACK, h, gs_want_pack);
+			else
+				pack_ok = 1;
+		}
 	}
-	if (h != gs_want_pack) {
-		wsprintfA(gs_not, "the files in ronfix\\gameplay%d\\Data are not pack %d (fingerprint %08x, expected %08x): run INSTALL-SWITCH.bat again", GS_PACK, GS_PACK, h, gs_want_pack);
+	if (!pack_ok && !rules_ok)
 		return;
-	}
 	gs_build_names();
 	if (!gs_hooks_install()) {
 		lf_strcpy(gs_not, "the hooks could not be written", sizeof gs_not);
+		lf_strcpy(gs_rnot, gs_not, sizeof gs_rnot);
 		return;
 	}
-	gs_ready = 1;
+	gs_ready = pack_ok;
+	gs_rules_ready = rules_ok;
 	gs_tag();
 }
 
 static void gs_log_start(void)
 {
+	if (gs_rules_ready)
+		logline("GAMEPLAY IRoN gameplay fixes %d: ready. This PC tells every lobby it has them (r%d); a match uses them when every player says the same "
+		        "(and not every player has the gameplay pack), otherwise the original game. Alone: %s.%s", GS_RULES, GS_RULES,
+		        gs_solo ? "the fixes ([gamefix] Solo=1)" : "the original game ([gamefix] Solo=0)",
+		        lt_enabled && lt_val[0] ? "" : " BUT nothing is posted to lobbies ([lobby] Tags=0, or no release number): multiplayer stays original.");
+	else if (gs_rules_on)
+		logline("GAMEPLAY IRoN gameplay fixes: NOT possible on this PC: %s. Every match is the original game.", gs_rnot);
+	else
+		logline("GAMEPLAY IRoN gameplay fixes: off ([gamefix] Rules=0)");
 	if (gs_ready)
 		logline("GAMEPLAY switch: ready. This PC tells every lobby it has gameplay pack %d (g%d); a match uses the pack when every player says the same, "
 		        "otherwise the original game. Alone: %s.%s", GS_PACK, GS_PACK, gs_solo ? "the pack ([gamefix] Solo=1)" : "the original game ([gamefix] Solo=0)",
@@ -650,21 +867,30 @@ static void gs_log_start(void)
 		logline("GAMEPLAY switch: off ([gamefix] Switch=0)");
 }
 
+/* the countdown froze the decision: the log, and for the fixes a line in the lobby (this PC only, like the tags) */
+static void gs_final(const char *what)
+{
+	logline("GAMEPLAY start countdown: %s for this match (final)", what);
+	if (gs_decided == GS_M_RULES && lt_show)
+		lt_show(LT_PRODUCT " gameplay fixes are on for this match: every player has them");
+}
+
 /* every lobby tick (lobby_tick, after lt_tick) */
 static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, DWORD now)
 {
-	if (!gs_switch)
+	static const char *const final[3] = { "the original game", "the gameplay pack", "the IRoN gameplay fixes" };
+	if (!gs_switch && !gs_rules_on)
 		return;
 	if (gs_await && now - gs_await_at >= 20000) {
 		gs_await = 0;
 		logline("GAMEPLAY note: a lobby closed during its start countdown and no session set-up followed. If a match did start, this PC is playing "
-		        "the rules that were loaded before (%s): please report this.", gs_loaded ? "the pack" : "the original game");
+		        "the rules that were loaded before (%s): please report this.", final[gs_loaded]);
 	}
 	if (setup_opened_now) {
 		int bad = -1;
 		gs_gen++, gs_decided = -1, gs_frozen = 0, gs_pending = 0, gs_await = 0, gs_why[0] = 0;
 		gs_last_read = now - 1000;
-		if (gs_ready && gs_sites_state(&bad) != gs_loaded) {
+		if ((gs_ready || gs_rules_ready) && gs_sites_state(&bad) != (gs_loaded != GS_M_ORIG)) {
 			gs_fail("the game's code at the fix sites changed");
 			logline("GAMEPLAY switch: off from now on: unexpected code at a fix site (%s)", bad >= 0 ? gs_sites[bad].name : "mixed");
 		}
@@ -673,8 +899,10 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 		gs_frozen = 0;
 		if (gs_pending && gs_used_gen != gs_gen) {
 			gs_await = 1, gs_await_at = now;
-			if (gs_decided == 1)
+			if (gs_decided == GS_M_PACK)
 				logline("GAMEPLAY for this match: gameplay pack %d (every player has it ready)", GS_PACK);
+			else if (gs_decided == GS_M_RULES)
+				logline("GAMEPLAY for this match: IRoN gameplay fixes %d (every player has them)", GS_RULES);
 			else
 				logline("GAMEPLAY for this match: the original game: %s", gs_decided < 0 ? "no decision was taken" : gs_why);
 		}
@@ -692,7 +920,7 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 	if (countdown != gs_frozen) {
 		gs_frozen = countdown;
 		if (countdown && gs_decided >= 0)
-			logline("GAMEPLAY start countdown: %s for this match (final)", gs_decided ? "the gameplay pack" : "the original game");
+			gs_final(final[gs_decided]);
 	}
 	if (gs_frozen && gs_decided >= 0)
 		return;
@@ -701,14 +929,16 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 	gs_last_read = now;
 	char why[128];
 	int want = gs_decide(td_lobby ? td_lobby : lf_game_lobby, why, sizeof why);
-	if (want != gs_decided || (!want && lstrcmpA(why, gs_why))) {
-		if (want)
+	if (want != gs_decided || (want != GS_M_PACK && lstrcmpA(why, gs_why))) {
+		if (want == GS_M_PACK)
 			logline("GAMEPLAY pack %d ON for this lobby: every player has it ready (loaded when the match starts)", GS_PACK);
-		else
-			logline("GAMEPLAY pack off for this lobby: %s", why);
+		else if (want == GS_M_RULES && want != gs_decided)
+			logline("GAMEPLAY IRoN gameplay fixes %d ON for this lobby: every player has them (loaded when the match starts)", GS_RULES);
+		else if (want == GS_M_ORIG)
+			logline(gs_rules_ready ? "GAMEPLAY gameplay fixes off for this lobby: %s" : "GAMEPLAY pack off for this lobby: %s", why);
 		gs_decided = want;
 		lf_strcpy(gs_why, why, sizeof gs_why);
 	}
 	if (gs_frozen && gs_decided >= 0)
-		logline("GAMEPLAY start countdown: %s for this match (final)", gs_decided ? "the gameplay pack" : "the original game");
+		gs_final(final[gs_decided]);
 }

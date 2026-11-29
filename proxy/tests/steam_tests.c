@@ -218,6 +218,10 @@ static void test_steam(void)
 	      "freeze watch: WAIT line text: last heard, pings answered, and who the awaited player waits for");
 	sl_wait_text(st, 1);
 	check(has(st, "-> Steam link UP during the freeze"), "freeze watch: WAIT END verdict: Steam link up");
+	char wl[200];
+	sl_wait_line(1, 3500, wl);
+	check(!lstrcmpA(wl, "IRoN: waiting for Bravo (3 s): their game still answers over Steam"),
+	      "wait lines: who the game waits for, how long, and that his game still answers over Steam");
 	/* our own pong says whom WE wait for (player 1), for anyone who asks */
 	fk_push(SID_B, SL_PING, 5, 777, 16);
 	tick_at(32600);
@@ -241,11 +245,17 @@ static void test_steam(void)
 	tick_at(36030);
 	sl_wait_text(st, 1);
 	check(has(st, "0 of 3 pings answered") && has(st, "-> Steam link SILENT too"), "freeze watch: no answers during the wait -> SILENT verdict");
+	sl_wait_line(1, 4200, wl);
+	int silent_line = !lstrcmpA(wl, "IRoN: waiting for Bravo (4 s): no answer from their game over Steam either");
+	sl_wait_back_line(wl);
+	check(silent_line && !lstrcmpA(wl, "IRoN: Bravo is back"), "wait lines: no answers over Steam either is said so; the end of the wait names him again");
 	sl_wait_over();
 	/* waiting for a player the Steam link has no entry for (no RoN-Fix 0.8+ there) */
 	sl_wait_pass(2, 1000);
 	sl_wait_text(st, 0);
 	check(has(st, "no link to this player"), "freeze watch: a player without the Steam link is said so");
+	sl_wait_line(2, 3000, wl);
+	check(!lstrcmpA(wl, "IRoN: waiting for Charlie (3 s)"), "wait lines: a player without the Steam link: just who and how long");
 	sl_wait_over();
 	exe_base = save_base;
 

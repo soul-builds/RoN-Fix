@@ -22,6 +22,8 @@ enum { RFX_F_MIRROR = 1, RFX_F_DIRECT = 2 }; /* mirror: do not deliver; direct: 
 /* A frame carried by PlayFab instead of Steam (stage 2's fallback, and the SWITCH marker): one byte the game's
  * message dispatcher has no case for, then the frame. Only ever sent to a player whose hello announced stage 2. */
 #define RFX_ENV 0x3F
+enum { RFX_SW_ALL = 2 }; /* SWITCH flag (core v24): I carry EVERY other player of this match and keep a player PlayFab
+                          * lost while his game still reaches me over Steam (stage 4). Older cores ignore it. */
 enum { RFX_SW_MIXED = 1 }; /* SWITCH flag: PlayFab copies of my broadcasts follow too (players without IRoN are in the
                             * lobby): drop the raw ones from me, my stream has every message */
 #define RFX_STALL_MS 1500   /* a frame unconfirmed this long: stage 2 would move the pair to PlayFab */

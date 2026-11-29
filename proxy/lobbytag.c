@@ -188,6 +188,44 @@ static void lt_summary(void)
 	lt_say(line);
 }
 
+/* the Steam round trip to the member with this PlayFab id, ms (0 = not measured: no IRoN there, or no pong yet) */
+static unsigned lt_ping(const char *id)
+{
+	for (int k = 0; k < SL_PEERS; k++) {
+		const struct sl_peer *p = &slp[k];
+		int i = 0;
+		if (!p->ptr || p->self || !p->pong_at || p->id_len <= 0)
+			continue;
+		for (; i < p->id_len && id[i] && p->id[i] == (unsigned char)id[i]; i++)
+			;
+		if (i == p->id_len && !id[i])
+			return p->srtt ? p->srtt : 1;
+	}
+	return 0;
+}
+
+/* at the countdown, after the summary: the Steam pings to the other IRoN players (core v24), so a slow connection
+ * is seen before the match runs at its pace */
+static void lt_pings(void)
+{
+	char line[240];
+	int n = 0, listed = 0;
+	for (int i = 0; i < LT_MEMBERS && listed < 6; i++) {
+		if (!ltm[i].id[0] || !ltm[i].here || !lstrcmpA(ltm[i].id, lt_self))
+			continue;
+		unsigned ms = lt_ping(ltm[i].id);
+		const char *nm = lt_name(ltm[i].id);
+		if (!ms || !nm)
+			continue;
+		if (n + 80 >= (int)sizeof line)
+			break; /* a name is at most 47 characters: room for one more entry is kept */
+		n += wsprintfA(line + n, listed ? ", %s %u ms%s" : LT_PRODUCT ": Steam ping %s %u ms%s", nm, ms, ms >= 300 ? " (slow)" : "");
+		listed++;
+	}
+	if (listed)
+		lt_say(line);
+}
+
 /* every lobby tick (lobby_tick, after td_tick) */
 static void lt_tick(int setup_open, int setup_opened_now, DWORD now)
 {
@@ -245,7 +283,9 @@ static void lt_tick(int setup_open, int setup_opened_now, DWORD now)
 	int countdown = 0;
 	for (int i = 0; i < 8; i++)
 		countdown |= slots[i].v[10] >= 2 && (slots[i].a[0] || slots[i].b[0]);
-	if (countdown && !lt_summed)
+	if (countdown && !lt_summed) {
 		lt_summary();
+		lt_pings();
+	}
 	lt_summed = countdown;
 }

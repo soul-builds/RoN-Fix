@@ -120,6 +120,8 @@ struct sl_peer {
 	int tx_party;         /* fell back: frames also go by PlayFab envelope, for the rest of this match */
 	int rx_started;       /* his SWITCH arrived: his stream goes to the game */
 	int rx_drop_raw;      /* his SWITCH by PlayFab said PlayFab copies follow: raw messages from him are dropped */
+	int rx_all;           /* his SWITCH said he carries every other player and keeps players PlayFab lost (stage 4) */
+	int s4_held;          /* stage 4: a PlayFab removal of him was held back (his game still reached us over Steam) */
 	unsigned tx_first;    /* the number our stream to him started at (said again in a later SWITCH) */
 	struct rfx_sq *sq;    /* our frames he has not confirmed (heap, while carrying) */
 	struct rfx_iq *iq;    /* his frames for the game (heap) */
@@ -153,6 +155,7 @@ static void sc_log(struct sl_peer *p, const char *why);
 static void dw_start(const struct sl_peer *p, DWORD now); /* drop watch (stage 4's evidence) */
 static int dw_heard(unsigned long long sid);
 static void dw_tick(DWORD now);
+static void s4_tick(DWORD now); /* stage 4 (steamcarry.c) */
 static unsigned sl_release_no; /* our RoN-Fix release, sent in HELLO */
 static DWORD sl_next;
 static struct sl_peer *sl_wpeer;    /* the player the game waits for right now, if we have a link entry */
@@ -520,6 +523,7 @@ static void steam_tick(void *self)
 	if (sl_broken)
 		return;
 	dw_tick(now);
+	s4_tick(now);
 	for (int k = 0; k < SL_PEERS; k++) {
 		struct sl_peer *p = &slp[k];
 		if (!p->ptr)
@@ -753,6 +757,28 @@ static void sl_player_label(int player, char *out)
 		wsprintfA(out, "player %d (%s)", player, name);
 	else
 		wsprintfA(out, "player %d", player);
+}
+
+/* the lines for the match's message area (core v24): who the game waits for, and whether that player's game still
+ * answers over Steam (then it is alive and only its PlayFab path is stuck) */
+static char sl_wait_name[48];
+static void sl_wait_line(int player, unsigned ms, char *out)
+{
+	unsigned char *peer = sl_peer_of_player(player);
+	const struct sl_peer *p = sl_wpeer;
+	sl_wait_name[0] = 0;
+	if (peer)
+		read_refstr(peer + PEER_NAME, sl_wait_name, sizeof sl_wait_name);
+	if (!sl_wait_name[0])
+		wsprintfA(sl_wait_name, "player %d", player + 1);
+	const char *hint = "";
+	if (p && p->ptr && p->ptr == peer && p->ready)
+		hint = p->w_got ? ": their game still answers over Steam" : p->w_sent >= 3 ? ": no answer from their game over Steam either" : "";
+	wsprintfA(out, "IRoN: waiting for %s (%u s)%s", sl_wait_name, ms / 1000, hint);
+}
+static void sl_wait_back_line(char *out)
+{
+	wsprintfA(out, "IRoN: %s is back", sl_wait_name[0] ? sl_wait_name : "the player");
 }
 
 /* w_waiting, every pass of the game's wait loop (after 1 s): the game waits for `player` */

@@ -14,6 +14,9 @@ most 1 MB of each per game start:
 - match timing: command delay, and per player ping, waiting time, lag and frame time;
 - loading-screen timing: when each player finished each loading step;
 - problems IRoN caught (crashes it prevented, missing players), and update results;
+- if the game crashes (from IRoN 1.2): one line saying where, as a program file name and a position in it,
+  for example `riseofnations.exe+0x20f1a3`; nothing from the game's memory;
+- for IRoN players in your matches: the Steam ping to them and whether Steam carried the match;
 - IRoN's version, whether Windows' Smart App Control is on, and a random install code that groups uploads
   from the same installation.
 

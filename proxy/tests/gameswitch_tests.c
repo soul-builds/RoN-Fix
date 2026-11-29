@@ -109,7 +109,8 @@ static void __fastcall gs_t_load(int flag)
 		if (i != gs_t_skip_file)
 			gs_t_from_pack += gs_t_maps(gs_files[i], 0, i & 1) == i;
 	gs_t_maps("techrules.xml", 0, 0);
-	gs_t_grid(gs_t_break_grid && gs_redirect ? 0x33 : gs_t_from_pack && gs_t_f_seen == 0x4894 ? 0x22 : 0x11);
+	/* the pack's grid, the rules' grid (the game's own files with fix F), or the original's */
+	gs_t_grid(gs_t_break_grid && gs_redirect ? 0x33 : gs_t_f_seen != 0x4894 ? 0x11 : gs_t_from_pack ? 0x22 : 0x44);
 }
 
 /* ---------------------------------------------------------------- the stubs, entered as the game enters them */
@@ -286,6 +287,7 @@ static void test_gameswitch(void)
 	lt_enabled = 1, lt_show = 0;
 	zero(seen, sizeof seen);
 	gamefix_version = 0;
+	gs_rules_on = gs_rules_ready = 0; /* this test is the pack's; test_gamerules covers the rules */
 
 	/* 1. what this PC says about itself, and what it accepts from others */
 	lt_set_release(19, "0.19");
@@ -631,6 +633,351 @@ static void test_gameswitch(void)
 	gs_t_cleanup();
 	gs_switch = gs_solo = gs_ready = 0, gs_loaded = 0, gs_redirect = 0, gs_decided = -1, gs_frozen = 0, gs_pending = 0, gs_await = 0;
 	gs_want_orig = GS_ORIG_HASH, gs_want_pack = GS_PACK_HASH, gs_grid_want[0] = GS_GRID_ORIG, gs_grid_want[1] = GS_GRID_PACK;
+	lt_val[0] = 0, lf_game_lobby = 0, td_lobby = 0;
+	for (int i = 0; i < 4; i++)
+		td_lob[i].ver = 0;
+	zero(seen, sizeof seen);
+	zero(slots, sizeof slots);
+	slots_valid = 0;
+}
+
+/* ---------------------------------------------------------------- M1-M3: one collector per resource */
+/* the game's lookup, faked: a tile's resource is tile x + 10 * tile y when x < 8, else none; the kind is 25 */
+static int sm_t_lookups;
+static int __stdcall sm_t_lookup(int x, int y, int owner, int want_index, int any)
+{
+	(void)owner, (void)any;
+	sm_t_lookups++;
+	if (x < 0 || x >= 8)
+		return -1;
+	return want_index ? x + 10 * y : 25;
+}
+static int sm_t_cells[4096];       /* world coordinate / 64 -> cell: identity */
+static const int *sm_t_cells_ptr = sm_t_cells;
+static signed char sm_t_dx[8] = { 0, 2, -2, 0, 0, 1, 3, -4 }, sm_t_dy[8] = { 0, 0, 0, 2, -2, 1, 3, 4 };
+static int sm_t_rings[65];
+static unsigned char sm_t_mapobj[0x40];
+static unsigned char *sm_t_map = sm_t_mapobj;
+static unsigned char sm_t_unit[0xa0];
+static unsigned char sm_t_frame[0x40];
+int sm_t_path __asm__("sm_t_path");
+int sm_t_edx __asm__("sm_t_edx");
+int sm_t_esi __asm__("sm_t_esi");
+/* sm_count_thunk entered as the game enters it: ebp = a frame whose [ebp-0x20] is the other collector, esi = the
+ * distance, eax = the threshold, edx = the count; it leaves by a jump to one of the two landings, which return here */
+__attribute__((naked, used)) static int sm_t_run(void *ebp, int esi, int eax, int edx)
+{
+	__asm__ volatile(
+		"pushl %ebp\n\t"
+		"pushl %esi\n\t"
+		"pushl %ebx\n\t"
+		"pushl %edi\n\t"
+		"movl 20(%esp), %ebp\n\t"
+		"movl 24(%esp), %esi\n\t"
+		"movl 28(%esp), %eax\n\t"
+		"movl 32(%esp), %edx\n\t"
+		"call *sm_count_thunk_t\n\t"
+		"movl %edx, sm_t_edx\n\t"
+		"movl %esi, sm_t_esi\n\t"
+		"popl %edi\n\t"
+		"popl %ebx\n\t"
+		"popl %esi\n\t"
+		"popl %ebp\n\t"
+		"movl sm_t_path, %eax\n\t"
+		"ret\n");
+}
+__attribute__((naked, used)) static void sm_t_counted(void) { __asm__ volatile("movl $1, sm_t_path\n\tret\n"); }
+__attribute__((naked, used)) static void sm_t_skipped(void) { __asm__ volatile("movl $2, sm_t_path\n\tret\n"); }
+void *sm_count_thunk_t __asm__("sm_count_thunk_t");
+
+static void test_slotfix(void)
+{
+	char why[8];
+	(void)why;
+	rf_sm_lookup = sm_t_lookup;
+	for (int i = 0; i < 4096; i++)
+		sm_t_cells[i] = i;
+	rf_sm_cells_ptr = (const int *)(void *)&sm_t_cells_ptr;
+	rf_sm_dx = sm_t_dx, rf_sm_dy = sm_t_dy;
+	sm_t_rings[64] = 8, rf_sm_rings = sm_t_rings;
+	*(int *)(sm_t_mapobj + 0x18) = 200, *(int *)(sm_t_mapobj + 0x1c) = 200;
+	rf_sm_map = (unsigned char *const *)(void *)&sm_t_map;
+
+	/* the lookup: the game's answer unchanged, and the resource's index kept */
+	sm_good = -1, sm_t_lookups = 0;
+	int k = sm_lookup(3, 2, 1, 0, 0);
+	int l1 = k == 25 && sm_good == 23 && sm_t_lookups == 2;
+	k = sm_lookup(9, 2, 1, 0, 0);
+	int l2 = k == -1 && sm_good == -1;
+	sm_good = 23;
+	k = sm_lookup(4, 4, 1, 1, 0);
+	check(l1 && l2 && k == 44 && sm_good == 23, "slots: the game's lookup answers as before and notes which resource it found; other uses note nothing");
+
+	/* the other collector: its own resource from its ring index and position */
+	sm_good = 23;
+	*(unsigned *)(sm_t_unit + 0x10) = (10u * 64) ^ 0x63637u, *(unsigned *)(sm_t_unit + 0x14) = (8u * 64) ^ 0x63637u, sm_t_unit[9] = 1;
+	*(short *)(sm_t_unit + 0x94) = 1; /* +2, 0 -> cell (12, 8) -> tile (3, 2) -> resource 23 */
+	int s1 = sm_same_good(sm_t_unit) == 1;
+	*(short *)(sm_t_unit + 0x94) = 2; /* -2, 0 -> cell (8, 8) -> tile (2, 2) -> 22 */
+	int s2 = sm_same_good(sm_t_unit) == 0;
+	*(short *)(sm_t_unit + 0x94) = -1;
+	int s3 = sm_same_good(sm_t_unit) == 0;
+	*(short *)(sm_t_unit + 0x94) = 8;
+	int s4 = sm_same_good(sm_t_unit) == 0;
+	*(unsigned *)(sm_t_unit + 0x10) = (2u * 64) ^ 0x63637u, *(short *)(sm_t_unit + 0x94) = 7; /* -4 -> cell -2: off the map */
+	int s5 = sm_same_good(sm_t_unit) == 0;
+	sm_good = -1, *(unsigned *)(sm_t_unit + 0x10) = (10u * 64) ^ 0x63637u, *(short *)(sm_t_unit + 0x94) = 1;
+	int s6 = sm_same_good(sm_t_unit) == 0;
+	check(s1 && s2 && s3 && s4 && s5 && s6,
+	      "slots: another collector counts when its ring index leads to the same resource; another resource, no ring, a bad ring or off the map: no");
+
+	/* the count, entered as the game enters it */
+	sm_count_thunk_t = (void *)sm_count_thunk;
+	rf_sm_count = (void *)sm_t_counted, rf_sm_skip = (void *)sm_t_skipped;
+	*(unsigned char **)(sm_t_frame + 0x20) = sm_t_unit; /* ebp = frame + 0x40: [ebp-0x20] */
+	sm_good = 23, *(short *)(sm_t_unit + 0x94) = 1;
+	int c1 = sm_t_run(sm_t_frame + 0x40, 1000, 1536, 4) == 1 && sm_t_edx == 5 && sm_t_esi == 1000;
+	int c2 = sm_t_run(sm_t_frame + 0x40, 1536, 1536, 4) == 1 && sm_t_edx == 5 && sm_t_esi == 1536; /* the live case: same resource at the limit */
+	int c3 = sm_t_run(sm_t_frame + 0x40, 1700, 1536, 4) == 1 && sm_t_edx == 5;
+	*(short *)(sm_t_unit + 0x94) = 2;
+	int c4 = sm_t_run(sm_t_frame + 0x40, 1536, 1536, 4) == 2 && sm_t_edx == 4 && sm_t_esi == 1536;
+	check(c1 && c2 && c3 && c4,
+	      "slots: under the summed reach counted as before; at or beyond it counted only for the same resource (the live 8-tile case); else not, registers kept");
+	sm_good = -1;
+}
+
+/* ---------------------------------------------------------------- crash lines (core v24) */
+int cr_t_ret __asm__("cr_t_ret");
+int cr_t_esi __asm__("cr_t_esi");
+void *cr_stub_t __asm__("cr_stub_t");
+/* the game's call of its crash handler: cdecl (code, pointers), the handler's prologue and epilogue around it */
+__attribute__((naked, used)) static int cr_t_call(DWORD code, const EXCEPTION_POINTERS *ep)
+{
+	__asm__ volatile(
+		"pushl %esi\n\t"
+		"movl $0x5151, %esi\n\t"
+		"pushl 12(%esp)\n\t"
+		"pushl 12(%esp)\n\t"
+		"call *cr_stub_t\n\t"
+		"addl $8, %esp\n\t"
+		"movl %esi, cr_t_esi\n\t"
+		"popl %esi\n\t"
+		"ret\n");
+}
+/* stands for the rest of the game's handler: what the replaced prologue built is undone the way the handler's own
+ * epilogue does it (mov esp, ebp / pop ebp / ret) */
+__attribute__((naked, used)) static void cr_t_rest(void)
+{
+	__asm__ volatile(
+		"movl $1, cr_t_ret\n\t"
+		"movl %ebp, %esp\n\t"
+		"popl %ebp\n\t"
+		"ret\n");
+}
+static void cr_t_target(void) {}
+static void test_crashlines(void)
+{
+	static EXCEPTION_RECORD er;
+	static CONTEXT ctx;
+	static EXCEPTION_POINTERS ep;
+	static DWORD frames[8];
+	er.ExceptionCode = EXCEPTION_ACCESS_VIOLATION, er.ExceptionAddress = (void *)cr_t_target, er.NumberParameters = 2;
+	er.ExceptionInformation[0] = 0, er.ExceptionInformation[1] = 4;
+	frames[0] = (DWORD)(UINT_PTR)&frames[2], frames[1] = (DWORD)(UINT_PTR)(void *)cr_t_call; /* frame 1: caller, return address */
+	frames[2] = 0, frames[3] = (DWORD)(UINT_PTR)(void *)test_crashlines;
+	ctx.Ebp = (DWORD)(UINT_PTR)frames;
+	ep.ExceptionRecord = &er, ep.ContextRecord = &ctx;
+	cr_lines = 0;
+	cap_clear();
+	cr_log(0xC0000005, &ep);
+	check(count_of("CRASH exception c0000005 at ") == 1 && count_of(".dll+0x") >= 1 && count_of("(read of 00000004); callers: ") == 1,
+	      "crash: one line: the exception, where (module + offset), the access, and the callers from the frame chain");
+	cap_clear();
+	cr_log(0xC0000005, 0);
+	int nodet = count_of("CRASH exception c0000005 (no details)") == 1;
+	cr_log(1, &ep), cr_log(2, &ep);
+	check(nodet && count_of("CRASH") == 2, "crash: without details just the code; at most three lines per game start");
+
+	/* the hook: only over the handler's own first bytes; the stub keeps everything and goes on into the handler */
+	gs_t_fill();
+	gs_t_put(CR_VA, "558bec83e4f881ec14010000a1a460c000");
+	int on = cr_init(gs_t_exe());
+	unsigned char *p = gs_t(CR_VA);
+	int jumps = on && p[0] == 0xE9 && p + 5 + *(int *)(p + 1) == (unsigned char *)(void *)cr_stub && p[5] == 0x90 && cr_back == p + 6;
+	gs_t_put(CR_VA, "558bec83e4f881ec15010000a1");
+	int odd = !cr_init(gs_t_exe());
+	check(jumps && odd, "crash: the jump goes in only over the expected prologue; anything else is left alone");
+	cr_stub_t = (void *)cr_stub, cr_back = (void *)cr_t_rest;
+	cr_lines = 0, cr_t_ret = 0;
+	cap_clear();
+	int r = cr_t_call(0xC0000005, &ep);
+	(void)r;
+	check(cr_t_ret == 1 && cr_t_esi == 0x5151 && count_of("CRASH exception c0000005 at ") == 1,
+	      "crash: the stub logs, then the handler's own prologue runs and the handler returns normally, registers kept");
+	cr_lines = 0, cr_back = 0;
+}
+
+/* IRoN's gameplay fixes without the pack (core v24): the same switch with the game's own data files */
+static const char *gs_t_said;
+static void gs_t_show(const char *line) { gs_t_said = line; }
+static void test_gamerules(void)
+{
+	char why[128], p[MAX_PATH];
+	unsigned two = 0;
+	int bad = -1;
+	exe_base = (unsigned char *)&lf_setup_ptr - RVA_SETUPWIN_PTR;
+	lf_setup_ptr = (void *)0x1234;
+	td_get_members = td_fake_members, td_get_member_prop = td_fake_member_prop, td_get_owner = td_fake_owner;
+	lf_game_lobby = 0, td_lobby = (void *)0x9000;
+	lt_enabled = 1, lt_show = 0;
+	zero(seen, sizeof seen);
+	gamefix_version = 0, gs_switch = 0, gs_solo = 0;
+
+	/* 1. what this PC says, and what older cores make of it */
+	lt_set_release(24, "1.2");
+	gs_ready = 0, gs_rules_ready = 1, gs_tag();
+	int t1 = !lstrcmpA(lt_val, "24:1.2::r1");
+	gs_ready = 1, gs_tag();
+	int t2 = !lstrcmpA(lt_val, "24:1.2:g1:r1");
+	gs_ready = gs_rules_ready = 0, gs_tag();
+	int t3 = !lstrcmpA(lt_val, "24:1.2");
+	lt_set_release(24, "");
+	gs_rules_ready = 1, gs_tag();
+	int t4 = !lstrcmpA(lt_val, "24:::r1") && gs_rparse(lt_val) == 1;
+	lt_set_release(24, "1.2");
+	gs_tag();
+	check(t1 && t2 && t3 && t4, "rules: our lobby value gets a fourth part r1 (with an empty third part without the pack), and loses it when not ready");
+	check(gs_rparse("24:1.2::r1") == 1 && gs_rparse("24:1.2:g1:r1") == 1 && gs_rparse("25:1.3::r2:later") == 2 && gs_rparse("24:1.2::r12") == 12 &&
+	          !gs_rparse("24:1.2") && !gs_rparse("24:1.2:g1") && !gs_rparse("24:1.2:r1") && !gs_rparse("24:1.2::r") && !gs_rparse("24:1.2::r0") &&
+	          !gs_rparse("24:1.2::rx") && !gs_rparse("24:1.2::r123") && !gs_rparse("x:1.2::r1"),
+	      "rules: a member's fourth part names the rules it plays; anything else means none");
+	char nm[16];
+	check(gs_parse("24:1.2::r1") == 0 && lt_parse("24:1.2::r1", nm, sizeof nm) == 24 && !lstrcmpA(nm, "1.2") && gs_parse("24:1.2:g1:r1") == 1,
+	      "rules: older cores read our value as before: release and name, and no pack unless the third part says g1");
+	gs_rules_ready = 0, gs_tag();
+
+	/* 2. start-up: no pack needed, only the game's own data and code */
+	GetTempPathA(MAX_PATH - 80, gs_t_dir);
+	wsprintfA(gs_t_dir + lstrlenA(gs_t_dir), "ronfix-gr-test-%lu\\", GetCurrentProcessId());
+	for (int d = 0; d < 5; d++) {
+		gs_t_path(p, gs_t_dirs[d], "");
+		CreateDirectoryA(p, NULL);
+	}
+	gs_want_orig = gs_t_files("Data\\", "original", &two);
+	gs_t_path(p, "Data\\", "");
+	int rf = gs_rfingerprint(p, &gs_want_rdata);
+	gs_t_fill();
+	unsigned h0 = gs_t_code_hash();
+	gs_rules_on = 0;
+	gs_init(gs_t_exe(), gs_t_dir);
+	int r0 = !gs_rules_ready && !gs_ready && gs_t_code_hash() == h0 && !lstrcmpA(lt_val, "24:1.2") && has_ci(gs_rnot, "rules=0");
+	gs_rules_on = 1;
+	gs_want_rdata ^= 1;
+	gs_init(gs_t_exe(), gs_t_dir);
+	int r1 = rf && !gs_rules_ready && gs_t_code_hash() == h0 && has_ci(gs_rnot, "rules files are not the original ones");
+	gs_want_rdata ^= 1;
+	*gs_t(gs_sites[GS_G4].va) ^= 0x40;
+	gs_init(gs_t_exe(), gs_t_dir);
+	*gs_t(gs_sites[GS_G4].va) ^= 0x40;
+	int r2 = !gs_rules_ready && gs_t_code_hash() == h0 && has_ci(gs_rnot, "unexpected code at a fix site");
+	check(r0 && r1 && r2, "rules: Rules=0, other data files, or an unexpected byte at a fix site -> this PC does not play them, nothing written");
+	gs_want_orig ^= 1; /* the other seven of the 13 (tooltips, interface, sound, graphics) do not matter to the rules */
+	gs_init(gs_t_exe(), gs_t_dir);
+	int seven = gs_rules_ready;
+	gs_want_orig ^= 1;
+	gs_t_fill(); /* start-up runs once per game start: give the next one the game's own image again */
+	check(seven, "rules: the other seven data files (help.xml and the like) may differ: the rules only need the six the simulation is built from");
+	gs_init(gs_t_exe(), gs_t_dir);
+	unsigned char *sa = gs_t(GS_VA_SETUP_A);
+	check(gs_rules_ready && !gs_ready && !lstrcmpA(lt_val, "24:1.2::r1") && gs_sites_state(&bad) == 0 && gs_loaded == GS_M_ORIG &&
+	          sa + 5 + *(int *)(sa + 1) == (unsigned char *)(void *)gs_setup_a && has_ci(gs_not, "switch=0"),
+	      "rules: no pack, Switch=0, everything else as expected -> this PC plays the rules (r1); the hooks are in, the fix sites stay original");
+	unsigned h1 = gs_t_code_hash();
+
+	/* 3. the decision */
+	static const char R1[] = "24:1.2::r1", GR[] = "24:1.2:g1:r1";
+	gs_t_lobby(R1, R1);
+	int d1 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES;
+	gs_t_lobby(R1, "23:1.1");
+	int d2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 1 (or has not said so yet)");
+	gs_t_lobby(R1, 0);
+	int d3 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG;
+	gs_t_lobby(GR, GR);
+	int d4 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES; /* this PC has no pack ready */
+	gs_ready = 1;
+	int d5 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_PACK;
+	gs_t_lobby(GR, R1);
+	int d6 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES && has_ci(why, "has no gameplay pack 1");
+	gs_ready = 0;
+	gs_t_lobby(R1, R1);
+	lf_strcpy(slots[3].a, "CCCC3333CCCC3333", 48);
+	int d7 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with IRoN gameplay fixes 1");
+	gs_t_lobby(R1, R1);
+	check(d1 && d2 && d3 && d4 && d5 && d6 && d7,
+	      "rules: everyone r1 -> the rules; one player without them, or a human slot outside the lobby -> the original, and who; everyone with the pack -> the pack");
+
+	/* 4. in the lobby, and the match's set-up */
+	DWORD t = GetTickCount() - 20000;
+	gs_fn_unload = gs_t_unload, gs_fn_load = gs_t_load;
+	gs_setup_a_orig = gs_t_target, gs_setup_b_orig = gs_t_target;
+	gs_grid_want[0] = gs_t_grid_of(0x11), gs_grid_want[1] = gs_t_grid_of(0x22), gs_grid_want[2] = gs_t_grid_of(0x44);
+	gs_t_grid(0x11);
+	gs_t_rec[0x2A] = 5, gs_t_rec[0x34] = 1, gs_t_rec[0x35] = 2, gs_t_rec[0x36] = 0;
+	gs_t_peer[0][PEER_FLAGS] = 4, gs_t_peer[1][PEER_FLAGS] = 0;
+	seen[0].ptr = gs_t_peer[0], seen[1].ptr = gs_t_peer[1];
+	lt_show = gs_t_show, gs_t_said = 0;
+	gs_t_unloads = gs_t_loads = gs_t_order = 0;
+	cap_clear();
+	gs_tick(1, 0, 1, t);
+	gs_tick(1, 0, 0, t + 300);
+	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 1 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
+	slots[0].v[10] = 2;
+	gs_tick(1, 0, 0, t + 600);
+	check(l1 && gs_frozen && count_of("GAMEPLAY start countdown: the IRoN gameplay fixes for this match (final)") == 1 && gs_t_said &&
+	          has_ci(gs_t_said, "gameplay fixes are on for this match"),
+	      "rules: agreed in the lobby -> logged, nothing loaded yet; at the countdown final, and a line in the lobby on this PC");
+	gs_t_unloads = gs_t_loads = gs_t_order = 0;
+	int reg = gs_t_setup((void *)gs_setup_a);
+	check(reg && gs_loaded == GS_M_RULES && gs_t_order == 12 && gs_t_f_seen == 0x4894 && gs_t_redirect_seen == 0 && gs_t_from_pack == 0 &&
+	          gs_sites_state(&bad) == 1 && gs_grid_seen == gs_grid_want[2] && gs_t_rec_is(5, 1, 2, 0) &&
+	          count_of("GAMEPLAY IRoN gameplay fixes 1 loaded for this session") == 1,
+	      "rules: the match's set-up writes the code fixes, reloads the game's own files (no redirect) and checks the rules' damage grid");
+	gs_tick(0, 1, 0, t + 900);
+	slots[0].v[10] = 0;
+
+	/* 5. alone afterwards: Solo=0 -> the original again; Solo=1 -> the rules; the pack and the rules switch without restoring the code */
+	zero(seen, sizeof seen);
+	int again = gs_t_loads;
+	reg = gs_t_setup((void *)gs_setup_b);
+	int s0 = reg && gs_loaded == GS_M_ORIG && gs_t_loads == again + 1 && gs_sites_state(&bad) == 0 && gs_t_code_hash() == h1;
+	gs_solo = 1;
+	reg = gs_t_setup((void *)gs_setup_a);
+	int s1 = reg && gs_loaded == GS_M_RULES && gs_sites_state(&bad) == 1;
+	check(s0 && s1, "rules: alone with Solo=0 -> the original back, byte for byte; with Solo=1 -> the rules");
+	gs_solo = 0;
+	gs_t_setup((void *)gs_setup_a);
+
+	/* 6. the rules' grid is not what it must be -> back to the original, and this PC stops saying r1 */
+	gs_grid_want[2] = gs_t_grid_of(0x55);
+	gs_solo = 1;
+	cap_clear();
+	again = gs_t_loads;
+	reg = gs_t_setup((void *)gs_setup_a);
+	check(reg && gs_loaded == GS_M_ORIG && !gs_rules_ready && gs_t_loads == again + 2 && gs_t_code_hash() == h1 && !lstrcmpA(lt_val, "24:1.2") &&
+	          count_of("GAMEPLAY switch FAILED: IRoN gameplay fixes 1 did not load as expected") == 1 && count_of("The original rules are loaded again") == 1,
+	      "rules: the damage grid after loading is not the rules' -> the original loaded again, this PC stops announcing them, logged");
+	gs_grid_want[2] = 0;
+	gs_rules_ready = 1, gs_tag();
+	again = gs_t_loads;
+	reg = gs_t_setup((void *)gs_setup_a);
+	check(reg && gs_loaded == GS_M_ORIG && !gs_rules_ready && gs_t_loads == again + 2,
+	      "rules: with the rules' grid not known (0) the rules never count as loaded: they fail safe");
+
+	gs_t_cleanup();
+	gs_switch = gs_solo = gs_ready = gs_rules_ready = 0, gs_rules_on = 1, gs_loaded = 0, gs_redirect = 0, gs_decided = -1, gs_frozen = 0;
+	gs_pending = 0, gs_await = 0, lt_show = 0;
+	gs_want_orig = GS_ORIG_HASH, gs_want_pack = GS_PACK_HASH, gs_want_rdata = GS_RULES_DATA;
+	gs_grid_want[0] = GS_GRID_ORIG, gs_grid_want[1] = GS_GRID_PACK, gs_grid_want[2] = GS_GRID_RULES;
 	lt_val[0] = 0, lf_game_lobby = 0, td_lobby = 0;
 	for (int i = 0; i < 4; i++)
 		td_lob[i].ver = 0;
