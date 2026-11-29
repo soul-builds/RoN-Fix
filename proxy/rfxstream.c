@@ -14,9 +14,16 @@
 
 #define RFX_MAX_MSG 2056 /* the exe's receive buffer (NetDaemon +8 .. +0x810): nothing longer may ever reach the game */
 #define RFX_HDR 25       /* "RFX" 1 type | my_epoch your_epoch seq ack | flags 0 | len16 */
-#define RFX_ACK_LEN 21   /* "RFX" 1 type | my_epoch your_epoch ack highest_seen */
-enum { RFX_DATA = 5, RFX_ACK = 6 }; /* types 1-4 are the link's hello / ack / ping / pong (steamlink.c) */
-enum { RFX_F_MIRROR = 1, RFX_F_DIRECT = 2 }; /* mirror: do not deliver; direct: was sent to one player, not to all */
+#define RFX_ACK_LEN 21   /* "RFX" 1 type | my_epoch your_epoch ack highest_seen  (SWITCH: ... first_seq flags) */
+enum { RFX_DATA = 5, RFX_ACK = 6, RFX_SWITCH = 7 }; /* types 1-4 are the link's hello / ack / ping / pong (steamlink.c) */
+enum { RFX_F_MIRROR = 1, RFX_F_DIRECT = 2 }; /* mirror: do not deliver; direct: was sent to one player, not to all.
+                                              * A frame without MIRROR is carried (stage 2): the receiver hands it to
+                                              * the game, in order, exactly once. */
+/* A frame carried by PlayFab instead of Steam (stage 2's fallback, and the SWITCH marker): one byte the game's
+ * message dispatcher has no case for, then the frame. Only ever sent to a player whose hello announced stage 2. */
+#define RFX_ENV 0x3F
+enum { RFX_SW_MIXED = 1 }; /* SWITCH flag: PlayFab copies of my broadcasts follow too (players without IRoN are in the
+                            * lobby): drop the raw ones from me, my stream has every message */
 #define RFX_STALL_MS 1500   /* a frame unconfirmed this long: stage 2 would move the pair to PlayFab */
 #define RFX_GAP_MS 5000     /* an early frame has waited this long for the missing one: given up on */
 #define RFX_GIVEUP_MS 60000 /* a message seen on one path only for this long has no twin */
@@ -77,6 +84,13 @@ static unsigned rfx_put_ack(unsigned char *out, unsigned my_epoch, unsigned your
 	rfx_put32(out + 17, seen);
 	return RFX_ACK_LEN;
 }
+static unsigned rfx_put_switch(unsigned char *out, unsigned my_epoch, unsigned your_epoch, unsigned first_seq, unsigned flags)
+{
+	rfx_put_head(out, RFX_SWITCH, my_epoch, your_epoch);
+	rfx_put32(out + 13, first_seq);
+	rfx_put32(out + 17, flags);
+	return RFX_ACK_LEN;
+}
 /* 1 = d[0..n) is one whole, well-formed frame. Anything else is refused: never a partly believed frame. */
 static int rfx_parse(const unsigned char *d, unsigned n, struct rfx_frame *f)
 {
@@ -95,6 +109,13 @@ static int rfx_parse(const unsigned char *d, unsigned n, struct rfx_frame *f)
 		f->seen = rfx_get32(d + 17);
 		return 1;
 	}
+	if (f->type == RFX_SWITCH) { /* "my stream to you starts at seq" + flags */
+		if (n != RFX_ACK_LEN)
+			return 0;
+		f->seq = rfx_get32(d + 13);
+		f->flags = (int)rfx_get32(d + 17);
+		return f->seq != 0;
+	}
 	if (f->type != RFX_DATA || n <= RFX_HDR)
 		return 0;
 	f->seq = rfx_get32(d + 13);
@@ -103,6 +124,11 @@ static int rfx_parse(const unsigned char *d, unsigned n, struct rfx_frame *f)
 	f->len = (unsigned)d[23] | (unsigned)d[24] << 8;
 	f->payload = d + RFX_HDR;
 	return f->seq && d[22] == 0 && f->len && f->len <= RFX_MAX_MSG && n == RFX_HDR + f->len;
+}
+/* d[0..n) as PlayFab delivered it: 1 = an envelope (RFX_ENV + one whole frame), parsed into f */
+static int rfx_env_parse(const unsigned char *d, unsigned n, struct rfx_frame *f)
+{
+	return n > RFX_ACK_LEN && d[0] == RFX_ENV && rfx_parse(d + 1, n - 1, f);
 }
 
 /* ---- sender */
@@ -397,4 +423,155 @@ static void rfx_mirror_tick(struct rfx_mirror *m, unsigned now)
 			m->party_only++;
 	}
 	rfx_mirror_run(m);
+}
+
+/* ---- stage 2 (carry): the sender keeps every carried frame until the other side has it, so that it can send
+ * them again by PlayFab if Steam stalls. A byte ring and an entry ring in the caller's memory (cap: a power of 2);
+ * frames are stored and confirmed in number order, so both rings are plain FIFOs. */
+#define RFX_SQ_ENT 4096
+struct rfx_sqe {
+	unsigned seq, off;
+	unsigned short len;
+	unsigned char flags, pad;
+};
+struct rfx_sq {
+	volatile unsigned char *buf;
+	unsigned cap, head, used; /* oldest byte, bytes in use */
+	struct rfx_sqe e[RFX_SQ_ENT];
+	unsigned eh, en; /* oldest entry, entries in use */
+	unsigned full;   /* frames that did not fit (counted, never stored) */
+};
+static void rfx_sq_init(struct rfx_sq *q, unsigned char *buf, unsigned cap)
+{
+	rfx_clear(q, sizeof *q);
+	q->buf = buf, q->cap = cap;
+}
+static int rfx_sq_add(struct rfx_sq *q, unsigned seq, int flags, const unsigned char *p, unsigned len)
+{
+	if (q->en == RFX_SQ_ENT || len > q->cap - q->used) {
+		q->full++;
+		return 0;
+	}
+	unsigned off = (q->head + q->used) & (q->cap - 1);
+	for (unsigned i = 0; i < len; i++)
+		q->buf[(off + i) & (q->cap - 1)] = p[i];
+	struct rfx_sqe *e = &q->e[(q->eh + q->en) % RFX_SQ_ENT];
+	e->seq = seq, e->off = off, e->len = (unsigned short)len, e->flags = (unsigned char)flags;
+	q->en++, q->used += len;
+	return 1;
+}
+/* the other side has everything up to ack: forget those */
+static void rfx_sq_ack(struct rfx_sq *q, unsigned ack)
+{
+	while (q->en && q->e[q->eh].seq <= ack) {
+		q->used -= q->e[q->eh].len;
+		q->head = (q->head + q->e[q->eh].len) & (q->cap - 1);
+		q->eh = (q->eh + 1) % RFX_SQ_ENT, q->en--;
+	}
+}
+/* the i-th stored frame (0 = oldest): its number and flags, its message copied to out (RFX_MAX_MSG bytes);
+ * returns the length, 0 = no such frame */
+static unsigned rfx_sq_get(const struct rfx_sq *q, unsigned i, unsigned *seq, int *flags, unsigned char *out)
+{
+	if (i >= q->en)
+		return 0;
+	const struct rfx_sqe *e = &q->e[(q->eh + i) % RFX_SQ_ENT];
+	volatile unsigned char *o = out;
+	for (unsigned k = 0; k < e->len; k++)
+		o[k] = q->buf[(e->off + k) & (q->cap - 1)];
+	*seq = e->seq, *flags = e->flags;
+	return e->len;
+}
+
+/* ---- stage 2 (carry): the receiver hands each carried frame to the game exactly once and strictly in order. Unlike
+ * the mirror's receiver it never gives up on a missing number: it waits, because the sender still has that frame and
+ * sends it again by PlayFab. Early frames are held in an arena in the caller's memory (bump allocation, reset each
+ * time nothing is held). Until the sender's SWITCH says where its stream starts, every frame is held. */
+#define RFX_IQ_ENT 1024
+struct rfx_iqe {
+	unsigned seq, off;
+	unsigned short len, used;
+};
+struct rfx_iq {
+	unsigned next; /* next number due (valid once started) */
+	int started;
+	volatile unsigned char *buf;
+	unsigned cap, top;
+	struct rfx_iqe e[RFX_IQ_ENT];
+	int n;
+	unsigned highest;
+	unsigned delivered, held, repeated, no_room; /* since the last report */
+};
+static void rfx_iq_init(struct rfx_iq *q, unsigned char *buf, unsigned cap)
+{
+	rfx_clear(q, sizeof *q);
+	q->buf = buf, q->cap = cap;
+}
+static void rfx_iq_report_done(struct rfx_iq *q) { q->delivered = q->held = q->repeated = q->no_room = 0; }
+/* What arrived in order so far (for the ACK): 0 until the stream started */
+static unsigned rfx_iq_acked(const struct rfx_iq *q) { return q->started ? q->next - 1 : 0; }
+/* A carried frame arrived. 1 = it is the next one: the caller hands it to the game now, then takes the held ones
+ * that became due with rfx_iq_take. 0 = held (early, or the stream has not started). -1 = a repeat (already handed
+ * on, or already held). -2 = early but no room: dropped; the sender still has it and sends it again. */
+static int rfx_iq_offer(struct rfx_iq *q, unsigned seq, const unsigned char *p, unsigned len)
+{
+	if (!seq || !len || len > RFX_MAX_MSG)
+		return -1;
+	if (seq > q->highest)
+		q->highest = seq;
+	if (q->started && seq < q->next) {
+		q->repeated++;
+		return -1;
+	}
+	if (q->started && seq == q->next) {
+		q->next++, q->delivered++;
+		return 1;
+	}
+	int freek = -1;
+	for (int k = 0; k < RFX_IQ_ENT; k++) {
+		if (q->e[k].used && q->e[k].seq == seq) {
+			q->repeated++;
+			return -1;
+		}
+		if (!q->e[k].used && freek < 0)
+			freek = k;
+	}
+	if (freek < 0 || len > q->cap - q->top) {
+		q->no_room++;
+		return -2;
+	}
+	struct rfx_iqe *e = &q->e[freek];
+	e->seq = seq, e->off = q->top, e->len = (unsigned short)len, e->used = 1;
+	for (unsigned i = 0; i < len; i++)
+		q->buf[q->top + i] = p[i];
+	q->top += len, q->n++, q->held++;
+	return 0;
+}
+/* The next held frame that is due, if any: 1 with *p and *len (valid until the next offer or take) */
+static int rfx_iq_take(struct rfx_iq *q, const unsigned char **p, unsigned *len)
+{
+	if (!q->started || !q->n)
+		return 0;
+	for (int k = 0; k < RFX_IQ_ENT; k++)
+		if (q->e[k].used && q->e[k].seq == q->next) {
+			q->e[k].used = 0, q->n--;
+			q->next++, q->delivered++;
+			*p = (const unsigned char *)q->buf + q->e[k].off, *len = q->e[k].len;
+			if (!q->n)
+				q->top = 0; /* the bytes stay where they are until the next offer writes */
+			return 1;
+		}
+	return 0;
+}
+/* The sender's SWITCH: its stream starts at `first`. Held frames before that are not part of it. */
+static void rfx_iq_start(struct rfx_iq *q, unsigned first)
+{
+	if (q->started || !first)
+		return;
+	q->started = 1, q->next = first;
+	for (int k = 0; k < RFX_IQ_ENT; k++)
+		if (q->e[k].used && q->e[k].seq < first)
+			q->e[k].used = 0, q->n--;
+	if (!q->n)
+		q->top = 0;
 }

@@ -34,6 +34,8 @@
  *        own method for local notices. [lobby] TagLines=1.
  *   v21: fix I, no crash when a group order about a building finds an empty object slot or a building without its
  *        type data (the crash of 2026-11-28 22:27): that one order is skipped. Under [exefix] Enabled.
+ *   v22: carry (steamcarry.c, stages 2 and 3): the game's traffic between IRoN players over Steam, PlayFab as the
+ *        fallback. [steam] Transport=1 (off by default), Mixed=1 also with players who do not have it.
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -244,6 +246,8 @@ static int THISCALL w_set_allow_timeout(void *self, int on)
 static void sl_mirror_out(const unsigned char *peer, const void *data, int len, int direct);
 static void sl_mirror_party(const unsigned char *sender, const unsigned char *buf, unsigned len);
 static void sl_data_poll(void);
+/* carry (steamcarry.c, stages 2 and 3): 1 = sent over Steam here, *ret is the result, no PlayFab call */
+static int sc_out(void *ns, const unsigned char *peer, const void *data, int len, int *ret);
 
 /* slot 22: broadcast(buf, len, flag), ret 0xC (0x10017910; the DLL ignores flag). With our vtable copy in place
  * the network DLL's own packets (pulse, ready flag, desync ...) come through here too. */
@@ -266,7 +270,10 @@ static int THISCALL w_broadcast(void *self, int data, int len, int flag)
 			bc_last_report = now;
 		}
 	}
-	int r = ((m3)orig_vt[22])(self, data, len, flag);
+	int r;
+	if (sc_out(self, NULL, (const void *)(UINT_PTR)data, len, &r))
+		return r; /* every other player gets it over Steam, and we got our own copy back: no PlayFab */
+	r = ((m3)orig_vt[22])(self, data, len, flag);
 	sl_mirror_out(NULL, (const void *)(UINT_PTR)data, len, 0);
 	return r;
 }
@@ -276,7 +283,10 @@ static int THISCALL w_broadcast(void *self, int data, int len, int flag)
 typedef int(THISCALL *m4)(void *, int, int, int, int);
 static int THISCALL w_send_to_peer(void *self, int data, int len, int peer, int flag)
 {
-	int r = ((m4)orig_vt[21])(self, data, len, peer, flag);
+	int r;
+	if (peer && sc_out(self, (const unsigned char *)(UINT_PTR)peer, (const void *)(UINT_PTR)data, len, &r))
+		return r; /* that player is carried to: over Steam only */
+	r = ((m4)orig_vt[21])(self, data, len, peer, flag);
 	if (peer)
 		sl_mirror_out((const unsigned char *)(UINT_PTR)peer, (const void *)(UINT_PTR)data, len, 1);
 	return r;
@@ -682,11 +692,12 @@ static void telemetry_tick(void *self);
 static void snd_tick(void); /* quit-crash fix in memory (soundfix.c) */
 static void lobby_tick(void *self);
 static void steam_tick(void *self);
+static int sc_wants_lobby(void); /* steamcarry.c: the switch to Steam is decided in the lobby tick */
 static int THISCALL w_check_pulse(void *self)
 {
 	snd_tick();
 	telemetry_tick(self);
-	if (lobby_log || lf_enabled || td_capable || gs_ready) /* the lobby fixes and the negotiations reuse these scans */
+	if (lobby_log || lf_enabled || td_capable || gs_ready || sc_wants_lobby()) /* the lobby fixes and the negotiations reuse these scans */
 		lobby_tick(self);
 	if (exe_ok) {
 		steam_tick(self);
@@ -1020,6 +1031,7 @@ static void gr_tick(void *self, DWORD now, void *setup, unsigned flags);
 static void td_rewrite(void *lobby, const void **mu);
 static void td_on_lobby_gone(void *lobby);
 static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now);
+static int td_countdown(void); /* the host's start countdown runs (membership locked) */
 /* lobby tags (lobbytag.c, included at the end): who in the lobby has RoN-Fix */
 static int lt_enabled;
 static void lt_set_release(unsigned release, const char *name);
@@ -1633,6 +1645,7 @@ static void lobby_tick(void *self)
 	gr_tick(self, now, setup, flags);
 	lf_tick(self, now);
 	td_tick(setup != 0, closed_now, opened_now);
+	sc_lobby(self, setup != 0, opened_now, closed_now, td_countdown()); /* carry: switch at the start countdown */
 	lt_tick(setup != 0, opened_now, now);
 	gs_tick(setup != 0, closed_now, opened_now, now);
 }
@@ -1676,7 +1689,10 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		lstrcatA(lf_ban_path, "ronfix-bans.txt");
 		sl_enabled = (int)GetPrivateProfileIntA("steam", "Shadow", 1, ini);
 		sl_mirror = (int)GetPrivateProfileIntA("steam", "Mirror", 0, ini);
-		sl_selftest = sl_mirror && (int)GetPrivateProfileIntA("steam", "SelfTest", 0, ini); /* one-PC testing only */
+		sl_transport = (int)GetPrivateProfileIntA("steam", "Transport", 0, ini); /* stage 2: carry over Steam */
+		sl_mixed = sl_transport && (int)GetPrivateProfileIntA("steam", "Mixed", 0, ini); /* stage 3: also with players without it */
+		sl_selftest = (sl_mirror || sl_transport) && (int)GetPrivateProfileIntA("steam", "SelfTest", 0, ini); /* one-PC testing only */
+		sc_carry_now = sl_selftest && sl_transport && (int)GetPrivateProfileIntA("steam", "CarryNow", 0, ini);
 		{ /* our release number for the Steam link's hello: ronfix\version.txt, first number */
 			char vp[MAX_PATH], vb[16];
 			DWORD got = 0;
@@ -1699,7 +1715,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v21, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v22, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
@@ -1776,6 +1792,10 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		our_vt[62] = (void *)w_waiting;
 		orig_vt_addr = vt;
 		vt_ready = 1;
+		if (sl_transport && exe_ok && sc_init((unsigned char *)orig))
+			logline("STEAM carry possible ([steam] Transport=1%s%s): from the host's start countdown on, the game's messages to every player who "
+			        "has it on too go over Steam, with PlayFab as the fallback",
+			        sl_mixed ? ", Mixed=1: also when some players do not" : "", sc_carry_now ? ", CarryNow test: at once in the lobby" : "");
 	}
 	if (vt == orig_vt_addr) {
 		obj[0] = (void *)our_vt;

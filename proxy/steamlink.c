@@ -49,6 +49,7 @@ static DWORD sl_test_now;
 #define SL_WAIT_PING_EVERY 500 /* to the player the game waits for */
 #define SL_DATA_CHANNEL 8      /* numbered frames (rfxstream.c); only ever sent to a player who announced he reads them */
 #define SL_CAP_MIRROR 1        /* capability bits in HELLO/ACK */
+#define SL_CAP_STREAM 2        /* stage 2 (core v22): I hand carried frames to my game ([steam] Transport=1) */
 #define SL_ACK_EVERY 50
 #define SL_MIRROR_QUIET 30000  /* nothing confirmed for this long: stop sending frames to that player */
 enum { SL_HELLO = 1, SL_ACK = 2, SL_PING = 3, SL_PONG = 4 };
@@ -108,15 +109,45 @@ struct sl_peer {
 	struct rfx_tx tx;
 	struct rfx_rx rx;
 	struct rfx_mirror mir;
+	/* carry (stage 2, core v22, steamcarry.c) */
+	int tx_stream;        /* our messages to this player go over Steam (after our SWITCH) */
+	int tx_mixed;         /* ... and PlayFab copies of our broadcasts still go out (players without IRoN) */
+	int tx_party;         /* fell back: frames also go by PlayFab envelope, for the rest of this match */
+	int rx_started;       /* his SWITCH arrived: his stream goes to the game */
+	int rx_drop_raw;      /* his SWITCH by PlayFab said PlayFab copies follow: raw messages from him are dropped */
+	unsigned tx_first;    /* the number our stream to him started at (said again in a later SWITCH) */
+	struct rfx_sq *sq;    /* our frames he has not confirmed (heap, while carrying) */
+	struct rfx_iq *iq;    /* his frames for the game (heap) */
+	unsigned short id[64]; /* his PlayFab entity id (peer+0x2C): how PlayFab names the sender of a message */
+	int id_len;
+	DWORD state_at, resend_at, env_heard_at, env_ack_at;
+	unsigned env_ack_sent;
+	unsigned c_sent, c_env, c_resent, c_delivered, c_raw_dropped, c_failed, c_echo; /* since the last report */
 };
 static struct sl_peer slp[SL_PEERS];
 static void *sl_msgs, *sl_utils;
 static int sl_enabled = 1, sl_started, sl_broken;
 static int sl_mirror, sl_selftest; /* [steam] Mirror, SelfTest */
+static int sl_transport, sl_mixed;  /* [steam] Transport (stage 2), Mixed (stage 3) */
+static int sl_carry_ok;             /* the network DLL's receive entry is hooked (steamcarry.c): carrying is possible */
+static void *sl_ns;                 /* the network object (CrossplayNetLibSys), from check_pulse */
 #ifdef RONFIX_TEST
 static DWORD sl_data_last;
 #endif
 static unsigned char sl_frame[RFX_HDR + RFX_MAX_MSG]; /* main thread only, like everything here */
+/* carry (stage 2), steamcarry.c, included at the end of this file */
+static void sc_reset(struct sl_peer *p);
+static int sc_linger(struct sl_peer *p, DWORD now);
+static void sc_linger_tick(DWORD now);
+static void sc_peer_id(struct sl_peer *p);
+static int sc_reads(const struct sl_peer *p);
+static unsigned sc_rx_acked(const struct sl_peer *p);
+static void sc_frame_in(struct sl_peer *p, const struct rfx_frame *f, DWORD now);
+static void sc_tick(struct sl_peer *p, DWORD now);
+static void sc_log(struct sl_peer *p, const char *why);
+static void dw_start(const struct sl_peer *p, DWORD now); /* drop watch (stage 4's evidence) */
+static int dw_heard(unsigned long long sid);
+static void dw_tick(DWORD now);
 static unsigned sl_release_no; /* our RoN-Fix release, sent in HELLO */
 static DWORD sl_next;
 static struct sl_peer *sl_wpeer;    /* the player the game waits for right now, if we have a link entry */
@@ -168,7 +199,7 @@ static int sl_send_frame(unsigned long long sid, const void *m, unsigned len, in
  * Releases before 0.16 read the first number only. */
 static void sl_hello(struct sl_peer *p, int type)
 {
-	unsigned pl[3] = { sl_release_no, sl_mirror ? SL_CAP_MIRROR : 0, p->my_epoch };
+	unsigned pl[3] = { sl_release_no, (sl_mirror ? SL_CAP_MIRROR : 0) | (sl_transport && sl_carry_ok ? SL_CAP_STREAM : 0), p->my_epoch };
 	sl_send(p->sid, type, pl, 12, SL_SEND_RELIABLE | SL_SEND_AUTORESTART);
 }
 /* never 0, and different for every entry: frames that belong to an earlier entry must not look current */
@@ -199,6 +230,7 @@ static void sl_their_epoch(struct sl_peer *p, unsigned e)
 		return;
 	p->their_epoch = e;
 	sl_streams_reset(p);
+	sc_reset(p); /* a new entry over there knows nothing of our stream: back to PlayFab for this pair */
 }
 static int sl_mirrors(const struct sl_peer *p)
 {
@@ -294,6 +326,7 @@ static void sl_log_stats(struct sl_peer *p, const char *why)
 	p->sent = p->got = p->rtt_sum = p->rtt_max = 0;
 	p->rtt_min = ~0u;
 	sl_log_mirror(p, why);
+	sc_log(p, why);
 }
 
 /* the network DLL's player list -> slp[] (new players get a hello, gone ones a last stats line) */
@@ -324,9 +357,13 @@ static void sl_sync_peers(void *self, DWORD now)
 		}
 		if (slp[k].ready)
 			sl_log_stats(&slp[k], "left");
-		struct sl_ident id;
-		sl_ident_of(&id, slp[k].sid);
-		((sl_close_fn)(*(void ***)sl_msgs)[3])(sl_msgs, &id);
+		dw_start(&slp[k], now); /* during a match: does his game still answer? */
+		if (!sc_linger(&slp[k], now)) { /* carried frames still under way (his goodbye): the session stays open a while */
+			struct sl_ident id;
+			sl_ident_of(&id, slp[k].sid);
+			((sl_close_fn)(*(void ***)sl_msgs)[3])(sl_msgs, &id);
+		}
+		sc_reset(&slp[k]);
 		slp[k].ptr = 0;
 	}
 	for (int i = 0; i < count; i++) {
@@ -362,6 +399,7 @@ static void sl_sync_peers(void *self, DWORD now)
 		p->self = (flags & 4) != 0;
 		p->my_epoch = sl_new_epoch();
 		sl_streams_reset(p);
+		sc_peer_id(p);
 	}
 }
 
@@ -387,8 +425,12 @@ static void sl_receive(DWORD now)
 		int len = *(int *)(hdr + SLM_SIZE);
 		const unsigned char *data = *(const unsigned char **)(hdr + SLM_DATA);
 		struct sl_peer *p = sl_find(id->u.sid);
-		int ok = p && len >= 5 && len <= 29 && data && safe_read(data, d, len) && d[0] == 'R' && d[1] == 'F' && d[2] == 'X' && d[3] == 1;
+		int rfx = len >= 5 && len <= 29 && data && safe_read(data, d, len) && d[0] == 'R' && d[1] == 'F' && d[2] == 'X' && d[3] == 1;
+		int ok = p && rfx;
+		unsigned long long from = id->u.sid;
 		release(m);
+		if (!p && rfx)
+			dw_heard(from); /* a player who left during a match and whom we watch: his game still talks to us */
 		if (!ok)
 			continue; /* not one of our players, or not ours: ignored */
 		unsigned a = len >= 9 ? *(unsigned *)(d + 5) : 0, b = len >= 13 ? *(unsigned *)(d + 9) : 0;
@@ -446,9 +488,12 @@ static void steam_tick(void *self)
 {
 	DWORD now = SL_NOW();
 	int count = 0;
+	sl_ns = self;
 	if (!sl_enabled || sl_broken || (int)(now - sl_next) < 0)
 		return;
 	sl_next = now + 100;
+	if (sl_msgs)
+		sc_linger_tick(now);
 	if (!sl_started) {
 		/* only once there is someone else in the list: no Steam networking in single player */
 		if (!safe_read((char *)self + 4, &count, 4) || count < (sl_selftest ? 1 : 2))
@@ -465,6 +510,7 @@ static void steam_tick(void *self)
 	sl_receive(now);
 	if (sl_broken)
 		return;
+	dw_tick(now);
 	for (int k = 0; k < SL_PEERS; k++) {
 		struct sl_peer *p = &slp[k];
 		if (!p->ptr)
@@ -506,8 +552,8 @@ static void sl_mirror_out(const unsigned char *peer, const void *data, int len, 
 	int copied = 0;
 	for (int k = 0; k < SL_PEERS; k++) {
 		struct sl_peer *p = &slp[k];
-		if (!sl_mirrors(p) || p->quiet || (peer && p->ptr != peer))
-			continue;
+		if (!sl_mirrors(p) || p->quiet || p->tx_stream || (peer && p->ptr != peer))
+			continue; /* (a player we carry to gets every message over Steam already) */
 		if (len > RFX_MAX_MSG) { /* longer than the game's own receive buffer: not a message we know */
 			p->tx.refused++;
 			continue;
@@ -556,12 +602,17 @@ static void sl_frame_in(struct sl_peer *p, const struct rfx_frame *f, DWORD now)
 	}
 	p->heard_at = now ? now : 1;
 	rfx_tx_ack(&p->tx, f->ack, now);
-	if (f->type != RFX_DATA)
-		return;
-	if (!(f->flags & RFX_F_MIRROR)) { /* a frame meant for the game itself: nothing in this release takes those */
-		p->bad++;
+	if (p->sq)
+		rfx_sq_ack(p->sq, p->tx.acked);
+	if (f->type == RFX_SWITCH || (f->type == RFX_DATA && !(f->flags & RFX_F_MIRROR))) {
+		if (sc_reads(p))
+			sc_frame_in(p, f, now); /* stage 2: carried, for the game */
+		else
+			p->bad++; /* we never said we take those */
 		return;
 	}
+	if (f->type != RFX_DATA)
+		return;
 	it.seq = f->seq, it.hash = rfx_hash(f->payload, f->len), it.t = now;
 	it.len = (unsigned short)f->len, it.kind = f->payload[0], it.used = 0;
 	sl_mirror_due(p, due, rfx_rx_push(&p->rx, &it, now, due, RFX_HOLD + 1));
@@ -596,7 +647,7 @@ static int sl_data_due(DWORD now)
 static void sl_data_poll(void)
 {
 	DWORD now = SL_NOW();
-	if (!sl_mirror || !sl_enabled || sl_broken || !sl_started || !sl_msgs || !sl_data_due(now))
+	if ((!sl_mirror && !(sl_transport && sl_carry_ok)) || !sl_enabled || sl_broken || !sl_started || !sl_msgs || !sl_data_due(now))
 		return;
 	sl_receive(now); /* hellos first: they name the pair a frame must belong to */
 	for (int round = 0; round < 8 && !sl_broken; round++) {
@@ -618,7 +669,7 @@ static void sl_data_poll(void)
 			const unsigned char *data = *(const unsigned char **)(hdr + SLM_DATA);
 			struct sl_peer *p = sl_find(id->u.sid);
 			struct rfx_frame f;
-			if (p && sl_mirrors(p)) { /* not one of our players, or one whose hello never announced frames: unread */
+			if (p && (sl_mirrors(p) || sc_reads(p))) { /* not one of our players, or one whose hello never announced frames: unread */
 				if (len >= RFX_ACK_LEN && len <= RFX_HDR + RFX_MAX_MSG && data && readable(data, len) && rfx_parse(data, (unsigned)len, &f))
 					sl_frame_in(p, &f, now);
 				else
@@ -632,17 +683,25 @@ static void sl_data_poll(void)
 	for (int k = 0; k < SL_PEERS; k++) {
 		struct sl_peer *p = &slp[k];
 		struct rfx_item due[RFX_HOLD + 1];
-		if (!sl_mirrors(p))
+		int mirrors = sl_mirrors(p), carries = sc_reads(p);
+		if (!mirrors && !carries)
 			continue;
-		sl_mirror_due(p, due, rfx_rx_tick(&p->rx, now, due, RFX_HOLD + 1));
-		rfx_mirror_tick(&p->mir, now);
-		rfx_tx_tick(&p->tx, now);
-		if (p->rx.next - 1 != p->ack_sent && now - p->ack_at >= SL_ACK_EVERY) {
-			unsigned char a[RFX_ACK_LEN];
-			p->ack_sent = p->rx.next - 1;
-			p->ack_at = now;
-			sl_send_frame(p->sid, a, rfx_put_ack(a, p->my_epoch, p->their_epoch, p->ack_sent, p->rx.highest), SL_SEND_UNRELIABLE_NONAGLE);
+		if (mirrors) {
+			sl_mirror_due(p, due, rfx_rx_tick(&p->rx, now, due, RFX_HOLD + 1));
+			rfx_mirror_tick(&p->mir, now);
 		}
+		rfx_tx_tick(&p->tx, now);
+		unsigned acked = sc_rx_acked(p), seen = p->iq && p->iq->highest > p->rx.highest ? p->iq->highest : p->rx.highest;
+		if (acked != p->ack_sent && now - p->ack_at >= SL_ACK_EVERY) {
+			unsigned char a[RFX_ACK_LEN];
+			p->ack_sent = acked;
+			p->ack_at = now;
+			sl_send_frame(p->sid, a, rfx_put_ack(a, p->my_epoch, p->their_epoch, acked, seen), SL_SEND_UNRELIABLE_NONAGLE);
+		}
+		if (carries)
+			sc_tick(p, now); /* fallback to PlayFab, resends, acks by PlayFab */
+		if (p->tx_stream)
+			continue; /* a carried stream never pauses: every frame must arrive */
 		/* a player who stopped reading (a hung game, or the link broke over there): frames would pile up for
 		 * that player. Stop until everything sent so far is confirmed. */
 		unsigned oldest = rfx_tx_oldest(&p->tx, now);
@@ -763,3 +822,5 @@ static void sl_wait_over(void)
 	sl_wpeer = 0;
 	sl_my_wait = -1;
 }
+
+#include "steamcarry.c" /* stages 2 and 3 (core v22): the game's traffic between IRoN players over Steam */

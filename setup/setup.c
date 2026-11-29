@@ -402,6 +402,9 @@ static void shortcut_in(const WCHAR *progs, const WCHAR *target)
 			DeleteFileW(old);
 	if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&sl))) {
 		IShellLinkW_SetPath(sl, target);
+		/* the icon named explicitly: Windows keeps an icon it cached for the app's path (the blank one of 0.15's app)
+		 * even after the file changed; an entry that names its icon is drawn afresh (seen 2026-11-29 on 1.0) */
+		IShellLinkW_SetIconLocation(sl, target, 0);
 		IShellLinkW_SetDescription(sl, L"IRoN: install, update or restore the original Rise of Nations");
 		if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) {
 			IPersistFile_Save(pf, lnk, TRUE);
@@ -409,6 +412,9 @@ static void shortcut_in(const WCHAR *progs, const WCHAR *target)
 		}
 		IShellLinkW_Release(sl);
 	}
+	/* and Explorer is told that both changed, so the Start menu shows the new icon now */
+	SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, target, NULL);
+	SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, lnk, NULL);
 }
 
 /* When the installed app (ronfix\RoN-Fix.exe) starts: an update from 0.15 or older replaced the app's file but left
@@ -480,6 +486,7 @@ static int consent_now(const WCHAR *dir)
 
 #include "graphics.c"
 #include "bans.c" /* the ban list: what the "Banned players" window shows and edits */
+#include "../proxy/shortcuts.h" /* Steam's shortcuts to the game show IRoN's icon */
 
 /* Windows' Smart App Control: 0 off, 1 on, 2 evaluation (watches only), -1 not reported (older Windows) */
 static int sac_state(void)
@@ -642,8 +649,12 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 	path(copy_to, dir, L"ronfix\\RoN-Fix.exe");
 	if (_wcsicmp(selfpath, copy_to) && !files_equal(selfpath, copy_to))
 		CopyFileW(selfpath, copy_to, FALSE);
-	if (!no_shortcut)
+	if (!no_shortcut) {
 		shortcut(copy_to, 0);
+		sc_all(copy_to, 1); /* Steam's shortcuts to the game show IRoN's icon (proxy/shortcuts.h) */
+		path(p, dir, L"ronfix.ini");
+		WritePrivateProfileStringW(L"shortcuts", L"Icon", L"1", p); /* done: the updater leaves them alone */
+	}
 	path(p, dir, L"ronfix\\version.txt");
 	char v[64];
 	int vn = _snprintf(v, sizeof v, "%d %ls\r\n", RONFIX_RELEASE, RONFIX_NAME);
@@ -671,6 +682,10 @@ static int do_restore(const WCHAR *dir)
 		return 1;
 	}
 	graphics_remove(dir);
+	if (!no_shortcut) { /* Steam's shortcuts get the icon back they had before IRoN */
+		path(p, dir, L"ronfix\\RoN-Fix.exe");
+		sc_all(p, 0);
+	}
 	for (int k = 0; k < 2; k++) {
 		WCHAR n1[64], n2[64];
 		_snwprintf(n1, 64, L"%ls.dll", names[k]);

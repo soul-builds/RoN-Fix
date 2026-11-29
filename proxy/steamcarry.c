@@ -1,0 +1,686 @@
+/* ------------------------------------------------------------------ carry (stages 2 and 3, core v22)
+ * Included at the end of steamlink.c. The game's traffic between IRoN players goes over Steam instead of PlayFab
+ * Party ([steam] Transport=1; plan and reasons in reverse/steam-transport.md, "The port"). Off by default.
+ *
+ * Send side (w_broadcast / w_send_to_peer in netproxy.c call sc_out first):
+ *   - At the host's start countdown (sc_lobby), this PC switches each player whose hello announced SL_CAP_STREAM and
+ *     whose link is healthy: a SWITCH marker ("my stream to you starts at frame N") goes by PlayFab and by Steam,
+ *     and from then on every message to that player is a numbered frame over Steam. Stage 2: only when EVERY other
+ *     player can take it. Stage 3 ([steam] Mixed=1): also when some cannot; they keep getting PlayFab exactly as
+ *     today, because the PlayFab broadcast still goes out, and the carried players drop that copy (SWITCH flag).
+ *   - When every other player is carried, a broadcast makes no PlayFab call at all, and this PC hands the message
+ *     to itself through the network DLL's own receive entry, synchronously, as CrossplayProxy does after a
+ *     successful PlayFab broadcast (the game needs its own turn data back; reverse/steam-transport.md, "Echo").
+ *   - Every frame is kept (rfx_sq) until the other side confirms it. If Steam stalls (nothing confirmed for 1.5 s),
+ *     refuses a message or loses the session, everything unconfirmed goes again by PlayFab, wrapped in an envelope
+ *     (RFX_ENV + frame, sent to that one player), and every later frame goes both ways for the rest of the match.
+ *     The receiver takes each number once, so nothing is lost and nothing doubles.
+ * Receive side:
+ *   - Steam frames: steamlink.c's sl_data_poll (every pass of the game's network pump) -> sc_frame_in.
+ *   - PlayFab: CrossplayProxy hands every message to the network DLL's dispatcher (0x10019AE0) from five call
+ *     sites; those five calls go through sc_dispatch_hook. An envelope from a carrying player is taken out there
+ *     (never reaches the game), and so is a raw PlayFab copy from a player whose SWITCH said copies follow. To drop
+ *     a message the hook calls the dispatcher with no data: it then only frees the sender string, as it always does.
+ *   - Frames due for the game (rfx_iq: in order, exactly once, never skipping) go into that same dispatcher with the
+ *     sender's PlayFab id, built with the DLL's own std::wstring::assign: from there the DLL handles its packets
+ *     (0x80-0x88) and queues the rest for the game exactly as for a PlayFab message. Checked live 2026-11-29
+ *     (tools/frida/dispatch_check.py: 20 of 20 came out of the game's queue with the right sender and bytes).
+ * Everything runs on the game's main thread. Any unexpected code at the five call sites: carrying stays off. */
+
+#define SC_SQ_BYTES (512u * 1024) /* per carried player: frames not yet confirmed (a power of 2) */
+#define SC_IQ_BYTES (256u * 1024) /* per player: his early frames, waiting for a missing one */
+#define SC_STALL_MS 1500          /* nothing confirmed over Steam for this long: fall back to PlayFab */
+#define SC_RESEND_MS 3000         /* on PlayFab: unconfirmed frames are sent again this often */
+#define SC_STATE_EVERY 1000       /* Steam's session state is asked this often while carrying */
+#define SC_LINGER_MS 5000         /* a carried player who left: his session stays open this long (his goodbye) */
+#define SC_ENV_ACK_EVERY 300
+#define SC_HEARD_MS 10000         /* a player not heard on the link for this long is not switched */
+
+/* The network DLL, CrossplayNetLib_orig.dll of 2024-06-20: C_dispatch_network_message (thiscall: network object,
+ * std::wstring sender by value = 6 dwords, data, len; ret 0x20), the five `call` instructions to it (the receive
+ * lambda 0x100173DD and four forwarding thunks), and std::wstring::assign(this, const wstring *, pos, count). */
+#define NL_RVA_DISPATCH 0x19ae0
+#define NL_RVA_ASSIGN 0x1d610
+static const unsigned nl_dispatch_calls[5] = { 0x173dd, 0x22997, 0x23db2, 0x24792, 0x254b2 };
+typedef void(THISCALL *nl_dispatch_fn)(void *, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, const void *, unsigned);
+typedef void *(THISCALL *nl_assign_fn)(void *, const void *, unsigned, unsigned);
+static void *nl_dispatch_orig, *nl_assign;
+static int sc_carry_now;   /* [steam] CarryNow=1 (with SelfTest, one-PC tests): switch in the lobby at once */
+static int sc_decided;     /* this lobby window: the switch decision was taken */
+static unsigned sc_echoes; /* our own broadcasts handed back to us (all players carried) */
+static unsigned char sc_buf[1 + RFX_HDR + RFX_MAX_MSG]; /* envelopes, SWITCHes and resends (main thread) */
+static struct {
+	unsigned long long sid;
+	DWORD until;
+} sc_lingering[SL_PEERS];
+
+/* ---- who */
+static int sc_wants_lobby(void) { return sl_transport && sl_carry_ok; }
+static int sc_reads(const struct sl_peer *p)
+{
+	return sl_transport && sl_carry_ok && p->ptr && p->ready && (p->caps & SL_CAP_STREAM) && p->their_epoch;
+}
+static unsigned sc_rx_acked(const struct sl_peer *p)
+{
+	return p->rx_started && p->iq ? rfx_iq_acked(p->iq) : p->rx.next - 1;
+}
+static struct sl_peer *sc_by_ptr(const unsigned char *q)
+{
+	for (int k = 0; k < SL_PEERS; k++)
+		if (q && slp[k].ptr == q)
+			return &slp[k];
+	return 0;
+}
+static int sc_any_reads(void)
+{
+	for (int k = 0; k < SL_PEERS; k++)
+		if (sc_reads(&slp[k]))
+			return 1;
+	return 0;
+}
+/* the network DLL's player list: count at +4, pointers from +8 */
+static int sc_listed(void *ns, const unsigned char *q)
+{
+	int n = *(int *)((char *)ns + 4);
+	unsigned char **list = (unsigned char **)((char *)ns + 8);
+	for (int i = 0; i < n && i < 8; i++)
+		if (list[i] == q)
+			return 1;
+	return 0;
+}
+/* his PlayFab entity id (std::wstring at peer+0x2C): how CrossplayProxy names the sender of a message */
+static void sc_peer_id(struct sl_peer *p)
+{
+	unsigned char s[24];
+	p->id_len = 0;
+	if (!p->ptr || !safe_read(p->ptr + PEER_ID, s, 24))
+		return;
+	unsigned size = *(unsigned *)(s + 16), cap = *(unsigned *)(s + 20);
+	if (!size || size > 63 || (cap <= 7 && size > 7))
+		return;
+	if (!safe_read(cap > 7 ? *(const void **)s : (const void *)(p->ptr + PEER_ID), p->id, (int)size * 2))
+		return;
+	p->id_len = (int)size;
+}
+/* the sender named by the 6 dwords of a std::wstring passed by value */
+static struct sl_peer *sc_by_id(const unsigned *w)
+{
+	unsigned size = w[4], cap = w[5];
+	if (!size || size > 63 || (cap <= 7 && size > 7))
+		return 0;
+	const unsigned short *s = cap > 7 ? (const unsigned short *)(UINT_PTR)w[0] : (const unsigned short *)w;
+	if (!s)
+		return 0;
+	for (int k = 0; k < SL_PEERS; k++) {
+		struct sl_peer *p = &slp[k];
+		if (!p->ptr || p->id_len != (int)size)
+			continue;
+		int i = 0;
+		while (i < (int)size && p->id[i] == s[i])
+			i++;
+		if (i == (int)size)
+			return p;
+	}
+	return 0;
+}
+static int sc_session_state(const struct sl_peer *p)
+{
+	struct sl_ident id;
+	unsigned char st[256];
+	for (int i = 0; i < 256; i++)
+		st[i] = 0;
+	sl_ident_of(&id, p->sid);
+	return ((sl_info_fn)(*(void ***)sl_msgs)[5])(sl_msgs, &id, NULL, st);
+}
+/* healthy enough to switch to: hello with the capability, heard lately, Steam session connected */
+static int sc_ready(const struct sl_peer *p, DWORD now)
+{
+	return sc_reads(p) && p->heard_at && now - p->heard_at < SC_HEARD_MS && (p->self || sc_session_state(p) == 3);
+}
+
+/* ---- memory (heap, only while carrying) */
+static struct rfx_sq *sc_sq(struct sl_peer *p)
+{
+	if (!p->sq) {
+		unsigned char *m = HeapAlloc(GetProcessHeap(), 0, sizeof(struct rfx_sq) + SC_SQ_BYTES);
+		if (!m)
+			return 0;
+		p->sq = (struct rfx_sq *)m;
+		rfx_sq_init(p->sq, m + sizeof(struct rfx_sq), SC_SQ_BYTES);
+	}
+	return p->sq;
+}
+static struct rfx_iq *sc_iq(struct sl_peer *p)
+{
+	if (!p->iq) {
+		unsigned char *m = HeapAlloc(GetProcessHeap(), 0, sizeof(struct rfx_iq) + SC_IQ_BYTES);
+		if (!m)
+			return 0;
+		p->iq = (struct rfx_iq *)m;
+		rfx_iq_init(p->iq, m + sizeof(struct rfx_iq), SC_IQ_BYTES);
+	}
+	return p->iq;
+}
+/* an entry goes back to plain PlayFab (it left, or the other side's entry changed) */
+static void sc_reset(struct sl_peer *p)
+{
+	if (p->sq)
+		HeapFree(GetProcessHeap(), 0, p->sq);
+	if (p->iq)
+		HeapFree(GetProcessHeap(), 0, p->iq);
+	p->sq = 0, p->iq = 0;
+	p->tx_stream = p->tx_mixed = p->tx_party = p->rx_started = p->rx_drop_raw = 0;
+	p->tx_first = 0;
+	p->state_at = p->resend_at = p->env_heard_at = p->env_ack_at = 0;
+	p->env_ack_sent = 0;
+	p->c_sent = p->c_env = p->c_resent = p->c_delivered = p->c_raw_dropped = p->c_failed = p->c_echo = 0;
+}
+
+/* ---- into the game */
+static void sc_dispatch_as(void *ns, const unsigned char *peer, const void *d, unsigned n)
+{
+	unsigned s[6] = { 0, 0, 0, 0, 0, 7 }; /* an empty std::wstring, as the DLL builds one */
+	((nl_assign_fn)nl_assign)(s, peer + PEER_ID, 0, 0xffffffffu);
+	/* the dispatcher frees the string itself (heap buffer once the id is longer than 7 characters) */
+	((nl_dispatch_fn)nl_dispatch_orig)(ns, s[0], s[1], s[2], s[3], s[4], s[5], d, n);
+}
+static void sc_deliver(struct sl_peer *p, const unsigned char *d, unsigned n)
+{
+	void *ns = sl_ns;
+	if (!ns || !p->ptr || !sc_listed(ns, p->ptr))
+		return; /* he has left: the game drops messages from players no longer listed, so do we */
+	sc_dispatch_as(ns, p->ptr, d, n);
+	p->c_delivered++;
+}
+static void sc_deliver_due(struct sl_peer *p)
+{
+	const unsigned char *d;
+	unsigned n;
+	while (p->iq && rfx_iq_take(p->iq, &d, &n))
+		sc_deliver(p, d, n);
+}
+static void sc_for_game(struct sl_peer *p, unsigned seq, const unsigned char *d, unsigned n)
+{
+	struct rfx_iq *q = sc_iq(p);
+	if (q && rfx_iq_offer(q, seq, d, n) == 1) {
+		sc_deliver(p, d, n);
+		sc_deliver_due(p);
+	}
+}
+/* his SWITCH, by PlayFab (via_party) or by Steam: his stream starts at `first` */
+static void sc_rx_switch(struct sl_peer *p, unsigned first, int flags, int via_party)
+{
+	struct rfx_iq *q = sc_iq(p);
+	if (!q)
+		return;
+	if (!p->rx_started) {
+		rfx_iq_start(q, first);
+		p->rx_started = 1;
+		logline("CARRY from %s: his messages come over Steam from now on (from frame %u; the switch came by %s)", p->name, first,
+		        via_party ? "PlayFab" : "Steam");
+		sc_deliver_due(p);
+	}
+	/* Only PlayFab's copy of the SWITCH decides about PlayFab copies: PlayFab keeps the order of his messages, so
+	 * every raw message he sent before it has arrived already. */
+	if (via_party) {
+		int drop = (flags & RFX_SW_MIXED) != 0;
+		if (drop && !p->rx_drop_raw)
+			logline("CARRY from %s: PlayFab copies of his broadcasts follow too (players without IRoN are in the lobby): left out here",
+			        p->name);
+		p->rx_drop_raw = drop;
+	}
+}
+/* steamlink.c, sl_frame_in: a carried frame (or a SWITCH) over Steam, epochs already checked */
+static void sc_frame_in(struct sl_peer *p, const struct rfx_frame *f, DWORD now)
+{
+	(void)now;
+	if (f->type == RFX_SWITCH)
+		sc_rx_switch(p, f->seq, f->flags, 0);
+	else if (f->type == RFX_DATA)
+		sc_for_game(p, f->seq, f->payload, f->len);
+}
+/* a frame that came by PlayFab, in an envelope */
+static void sc_envelope_in(struct sl_peer *p, const struct rfx_frame *f, DWORD now)
+{
+	if (f->your_epoch != p->my_epoch || f->my_epoch != p->their_epoch) {
+		p->stale++;
+		return;
+	}
+	p->heard_at = now ? now : 1;
+	p->env_heard_at = now ? now : 1;
+	rfx_tx_ack(&p->tx, f->ack, now);
+	if (p->sq)
+		rfx_sq_ack(p->sq, p->tx.acked);
+	if (f->type == RFX_SWITCH)
+		sc_rx_switch(p, f->seq, f->flags, 1);
+	else if (f->type == RFX_DATA && !(f->flags & RFX_F_MIRROR))
+		sc_for_game(p, f->seq, f->payload, f->len);
+}
+
+/* The five calls by which CrossplayProxy's messages reach the network DLL's dispatcher come here first. */
+static void THISCALL sc_dispatch_hook(void *self, unsigned w0, unsigned w1, unsigned w2, unsigned w3, unsigned w4, unsigned w5,
+                                      const unsigned char *data, unsigned len)
+{
+	nl_dispatch_fn orig = (nl_dispatch_fn)nl_dispatch_orig;
+	if (data && len && sc_any_reads()) {
+		unsigned w[6] = { w0, w1, w2, w3, w4, w5 };
+		struct sl_peer *p = sc_by_id(w);
+		if (p && sc_reads(p)) {
+			struct rfx_frame f;
+			if (data[0] == RFX_ENV && len <= 1 + RFX_HDR + RFX_MAX_MSG && rfx_env_parse(data, len, &f)) {
+				orig(self, w0, w1, w2, w3, w4, w5, NULL, 0); /* no data: the DLL only frees the sender string */
+				sc_envelope_in(p, &f, SL_NOW());
+				return;
+			}
+			if (p->rx_drop_raw) {
+				p->c_raw_dropped++;
+				orig(self, w0, w1, w2, w3, w4, w5, NULL, 0);
+				return;
+			}
+		}
+	}
+	orig(self, w0, w1, w2, w3, w4, w5, data, len);
+}
+
+/* ---- out */
+/* one frame (already at buf) to one player by PlayFab, wrapped: 1 = PlayFab took it */
+static int sc_env(struct sl_peer *p, const unsigned char *frame, unsigned n)
+{
+	if (frame != sc_buf + 1) {
+		volatile unsigned char *o = sc_buf + 1;
+		for (unsigned i = 0; i < n; i++)
+			o[i] = frame[i];
+	}
+	sc_buf[0] = RFX_ENV;
+	p->c_env++;
+	if (!sl_ns || !p->ptr)
+		return 0;
+	return ((m4)orig_vt[21])(sl_ns, (int)(UINT_PTR)sc_buf, (int)n + 1, (int)(UINT_PTR)p->ptr, 0) & 0xff;
+}
+static void sc_resend_all(struct sl_peer *p, DWORD now)
+{
+	unsigned seq, ack = sc_rx_acked(p);
+	int fl;
+	for (unsigned i = 0; p->sq; i++) {
+		unsigned len = rfx_sq_get(p->sq, i, &seq, &fl, sc_buf + 1 + RFX_HDR);
+		if (!len)
+			break;
+		sc_env(p, sc_buf + 1, rfx_put_data_head(sc_buf + 1, p->my_epoch, p->their_epoch, seq, ack, fl, len));
+		p->c_resent++;
+	}
+	p->resend_at = now;
+}
+static void sc_fall_back(struct sl_peer *p, const char *why, DWORD now)
+{
+	if (p->tx_party)
+		return;
+	p->tx_party = 1;
+	logline("CARRY to %s: %s: what is not confirmed yet (%u frames) goes again by PlayFab, and every later frame goes both ways",
+	        p->name, why, p->sq ? p->sq->en : 0);
+	sc_resend_all(p, now);
+}
+/* the message is at sl_frame + RFX_HDR */
+static void sc_send(struct sl_peer *p, int flags, unsigned len, DWORD now)
+{
+	struct rfx_sq *q = sc_sq(p);
+	unsigned ack = sc_rx_acked(p);
+	unsigned seq = rfx_tx_send(&p->tx, now, len);
+	if (q && !rfx_sq_add(q, seq, flags, sl_frame + RFX_HDR, len) && q->full == 1)
+		logline("CARRY to %s: %u KB not confirmed: frames are no longer kept for sending again", p->name, SC_SQ_BYTES / 1024);
+	unsigned n = rfx_put_data_head(sl_frame, p->my_epoch, p->their_epoch, seq, ack, flags, len);
+	p->ack_sent = ack, p->ack_at = now;
+	p->c_sent++;
+	if (sl_send_frame(p->sid, sl_frame, n, SL_SEND_RELIABLE | SL_SEND_NONAGLE | SL_SEND_AUTORESTART) != 1) {
+		p->c_failed++;
+		if (!p->tx_party) {
+			sc_fall_back(p, "Steam did not take a message", now); /* sends this one again too */
+			return;
+		}
+	}
+	if (p->tx_party)
+		sc_env(p, sl_frame, n);
+}
+/* some other player in the list is not carried to: PlayFab's broadcast has to go out too */
+static int sc_raw_needed(void *ns)
+{
+	int n = *(int *)((char *)ns + 4);
+	unsigned char **list = (unsigned char **)((char *)ns + 8);
+	for (int i = 0; i < n && i < 8; i++) {
+		unsigned flags = 0;
+		if (!list[i] || !safe_read(list[i] + PEER_FLAGS, &flags, 4))
+			continue;
+		if ((flags & 4) && !sl_selftest)
+			continue; /* this PC */
+		struct sl_peer *p = sc_by_ptr(list[i]);
+		if (!p || !p->tx_stream)
+			return 1;
+	}
+	return 0;
+}
+/* the SWITCH (again, with flags) to one player: by PlayFab (for the order) and by Steam; 1 = PlayFab took it */
+static int sc_send_switch(struct sl_peer *p, int flags)
+{
+	unsigned n = rfx_put_switch(sc_buf + 1, p->my_epoch, p->their_epoch, p->tx_first, (unsigned)flags);
+	int by_party = p->self ? 1 : sc_env(p, sc_buf + 1, n);
+	sl_send_frame(p->sid, sc_buf + 1, n, SL_SEND_RELIABLE | SL_SEND_NONAGLE | SL_SEND_AUTORESTART);
+	return by_party;
+}
+/* PlayFab copies of broadcasts are about to go out while some carried players were told there would be none */
+static void sc_mixed_notice(void)
+{
+	for (int k = 0; k < SL_PEERS; k++) {
+		struct sl_peer *p = &slp[k];
+		if (!p->ptr || !p->tx_stream || p->tx_mixed)
+			continue;
+		p->tx_mixed = 1;
+		sc_send_switch(p, RFX_SW_MIXED);
+		logline("CARRY to %s: a player who is not carried to joined: PlayFab copies of broadcasts go out again (he leaves them out)",
+		        p->name);
+	}
+}
+static int sc_self_carried(void)
+{
+	for (int k = 0; k < SL_PEERS; k++)
+		if (slp[k].ptr && slp[k].self && slp[k].tx_stream)
+			return 1;
+	return 0;
+}
+/* netproxy.c, w_broadcast (peer NULL) and w_send_to_peer, before PlayFab. 1 = handled: the caller returns *ret
+ * and makes no PlayFab call. 0 = PlayFab as before (a broadcast may also have gone to carried players here). */
+static int sc_out(void *ns, const unsigned char *peer, const void *data, int len, int *ret)
+{
+	if (!sl_transport || !sl_carry_ok || !sl_msgs || sl_broken || !ns || !data || len < 1 || len > RFX_MAX_MSG)
+		return 0;
+	DWORD now = SL_NOW();
+	sl_ns = ns;
+	if (peer) {
+		struct sl_peer *p = sc_by_ptr(peer);
+		if (!p || !p->tx_stream || !safe_read(data, sl_frame + RFX_HDR, len))
+			return 0;
+		sc_send(p, RFX_F_DIRECT, (unsigned)len, now);
+		*ret = 1; /* the file transfer sends again on 0 */
+		return 1;
+	}
+	int any = 0;
+	for (int k = 0; k < SL_PEERS; k++)
+		any |= slp[k].ptr && slp[k].tx_stream;
+	if (!any || !safe_read(data, sl_frame + RFX_HDR, len))
+		return 0;
+	int raw = sc_raw_needed(ns);
+	if (raw)
+		sc_mixed_notice(); /* before PlayFab's copy goes out */
+	for (int k = 0; k < SL_PEERS; k++)
+		if (slp[k].ptr && slp[k].tx_stream)
+			sc_send(&slp[k], 0, (unsigned)len, now);
+	if (raw)
+		return 0; /* PlayFab's broadcast as before: it reaches the others, and CrossplayProxy hands it back to us */
+	if (!sc_self_carried()) { /* (SelfTest: our own frames come back over Steam instead) */
+		unsigned char *local = *(unsigned char **)((char *)ns + NETSYS_LOCAL);
+		if (local) {
+			sc_dispatch_as(ns, local, data, (unsigned)len);
+			sc_echoes++;
+		}
+	}
+	*ret = 1;
+	return 1;
+}
+
+/* ---- the switch (netproxy.c, lobby_tick) */
+static int sc_start(struct sl_peer *p, int mixed, DWORD now)
+{
+	if (p->tx_stream)
+		return 1;
+	if (!sc_sq(p) || !sc_iq(p)) {
+		logline("CARRY to %s: not used (no memory)", p->name);
+		return 0;
+	}
+	p->tx_first = p->tx.next_seq;
+	if (!sc_send_switch(p, mixed ? RFX_SW_MIXED : 0) && mixed) {
+		logline("CARRY to %s: not used (PlayFab did not take the switch marker)", p->name);
+		return 0;
+	}
+	p->tx_stream = 1, p->tx_mixed = mixed;
+	p->state_at = p->resend_at = now;
+	logline("CARRY to %s: on, from frame %u%s", p->name, p->tx_first,
+	        mixed ? " (PlayFab copies of broadcasts still go to everyone: some players have no IRoN with Transport=1)" : "");
+	return 1;
+}
+static void sc_switch(void *ns, DWORD now, const char *why)
+{
+	int n = *(int *)((char *)ns + 4), remote = 0, nc = 0, started = 0;
+	unsigned char **list = (unsigned char **)((char *)ns + 8);
+	struct sl_peer *cand[SL_PEERS];
+	for (int i = 0; i < n && i < 8; i++) {
+		unsigned flags = 0;
+		if (!list[i] || !safe_read(list[i] + PEER_FLAGS, &flags, 4))
+			continue;
+		if ((flags & 4) && !sl_selftest)
+			continue;
+		remote++;
+		struct sl_peer *p = sc_by_ptr(list[i]);
+		if (p && sc_ready(p, now) && nc < SL_PEERS)
+			cand[nc++] = p;
+	}
+	if (!remote)
+		return;
+	if (!nc) {
+		logline("CARRY not used in this match (%s): no other player has IRoN with [steam] Transport=1 and a working Steam link", why);
+		return;
+	}
+	int mixed = nc < remote;
+	if (mixed && !sl_mixed) {
+		logline("CARRY not used in this match (%s): %d of %d players can take it, and [steam] Mixed=0 (only when everyone can)", why, nc,
+		        remote);
+		return;
+	}
+	for (int i = 0; i < nc; i++)
+		started += sc_start(cand[i], mixed, now);
+	logline("CARRY on for this match (%s): %d of %d players over Steam%s", why, started, remote,
+	        started < remote ? "; the others stay on PlayFab" : "");
+}
+static void sc_lobby(void *ns, int setup_open, int opened_now, int closed_now, int countdown)
+{
+	if (!sl_transport || !sl_carry_ok)
+		return;
+	if (opened_now)
+		sc_decided = 0;
+	if (sc_decided || !sl_started || sl_broken || !sl_msgs || !ns)
+		return;
+	if (!(countdown || closed_now || (sc_carry_now && setup_open)))
+		return;
+	sc_decided = 1;
+	sl_ns = ns;
+	sc_switch(ns, SL_NOW(), countdown ? "start countdown" : closed_now ? "match start" : "CarryNow test");
+}
+
+/* ---- every pass of the network pump (steamlink.c, sl_data_poll), for a player who announced carrying */
+static void sc_tick(struct sl_peer *p, DWORD now)
+{
+	if (p->tx_stream) {
+		unsigned oldest = rfx_tx_oldest(&p->tx, now);
+		if (!p->tx_party && oldest > SC_STALL_MS)
+			sc_fall_back(p, "nothing confirmed over Steam for 1.5 s", now);
+		else if (!p->tx_party && !p->self && now - p->state_at >= SC_STATE_EVERY) {
+			p->state_at = now;
+			int st = sc_session_state(p);
+			if (st == 0 || st == 4 || st == 5)
+				sc_fall_back(p, st == 4 ? "the Steam session was closed by the other side" : "the Steam session is lost", now);
+		}
+		if (p->tx_party && oldest > SC_RESEND_MS && now - p->resend_at >= SC_RESEND_MS)
+			sc_resend_all(p, now);
+	}
+	/* his frames come by PlayFab: confirm by PlayFab too (Steam may be what failed between us) */
+	if (p->env_heard_at && now - p->env_heard_at < 5000) {
+		unsigned acked = sc_rx_acked(p);
+		if ((acked != p->env_ack_sent && now - p->env_ack_at >= SC_ENV_ACK_EVERY) || now - p->env_ack_at >= 1000) {
+			unsigned highest = p->iq ? p->iq->highest : 0;
+			sc_env(p, sc_buf + 1, rfx_put_ack(sc_buf + 1, p->my_epoch, p->their_epoch, acked, highest));
+			p->env_ack_sent = acked, p->env_ack_at = now;
+		}
+	}
+}
+
+/* ---- a carried player left the list: his session stays open a little (frames still on the way, his goodbye) */
+static int sc_linger(struct sl_peer *p, DWORD now)
+{
+	if (!p->tx_stream && !p->rx_started)
+		return 0;
+	for (int i = 0; i < SL_PEERS; i++)
+		if (!sc_lingering[i].sid) {
+			sc_lingering[i].sid = p->sid;
+			sc_lingering[i].until = now + SC_LINGER_MS;
+			return 1;
+		}
+	return 0;
+}
+static void sc_linger_tick(DWORD now)
+{
+	for (int i = 0; i < SL_PEERS; i++) {
+		if (!sc_lingering[i].sid || (int)(now - sc_lingering[i].until) < 0)
+			continue;
+		if (!sl_find(sc_lingering[i].sid)) { /* (back in the list already: his new entry keeps the session) */
+			struct sl_ident id;
+			sl_ident_of(&id, sc_lingering[i].sid);
+			((sl_close_fn)(*(void ***)sl_msgs)[3])(sl_msgs, &id);
+		}
+		sc_lingering[i].sid = 0;
+	}
+}
+
+/* ---- every 30 s with the STEAM line, and when a player leaves */
+static void sc_log(struct sl_peer *p, const char *why)
+{
+	struct rfx_iq *q = p->iq;
+	unsigned held = q ? q->held : 0, rep = q ? q->repeated : 0, room = q ? q->no_room : 0;
+	if (!p->c_sent && !p->c_delivered && !p->c_raw_dropped && !p->c_env && !held && !rep)
+		return;
+	logline("CARRY %s: sent %u over Steam (%u failed), %u by PlayFab (%u sent again); handed to the game %u (%u early, held; %u repeats; "
+	        "%u without room); %u PlayFab copies left out; to him %s, from him %s (%s)",
+	        p->name, p->c_sent, p->c_failed, p->c_env, p->c_resent, p->c_delivered, held, rep, room, p->c_raw_dropped,
+	        !p->tx_stream ? "PlayFab" : p->tx_party ? "Steam + PlayFab (fell back)" : "Steam", p->rx_started ? "Steam" : "PlayFab", why);
+	p->c_sent = p->c_failed = p->c_env = p->c_resent = p->c_delivered = p->c_raw_dropped = p->c_echo = 0;
+	if (q)
+		rfx_iq_report_done(q);
+}
+
+/* ---- drop watch (stage 4's evidence, core v22; on with the Steam link, Shadow=1)
+ * Stage 4 would keep a player whom PlayFab removed while Steam still reaches him. Whether that ever happens in
+ * this group is unknown: in the logs so far every player who left a match did so himself (he leaves the network
+ * list first, PlayFab's lobby follows), and keeping someone in one game but not in another desyncs the match, so
+ * nothing is overruled on a guess (reverse/steam-transport.md, "Stage 4"). This measures it instead: when a player
+ * with the Steam link leaves the list while a match runs, we keep pinging him for 15 s. His IRoN answers only
+ * players still in HIS list, so an answer means his game still plays with us: he was cut off while reachable, the
+ * case stage 4 is for. No answer: he really left, or his game stopped. Only log lines; nothing changes. */
+#define DW_MS 15000
+static struct {
+	unsigned long long sid;
+	char name[48];
+	DWORD since, ping_at;
+	unsigned sent, got;
+} dw[SL_PEERS];
+static unsigned dw_frame;
+static DWORD dw_frame_at; /* when the game's frame counter last moved: a match runs */
+#ifdef RONFIX_TEST
+static int dw_test_match = -1; /* tests: 1/0 instead of reading the game */
+#endif
+static int dw_in_match(DWORD now)
+{
+#ifdef RONFIX_TEST
+	if (dw_test_match >= 0)
+		return dw_test_match;
+#endif
+	return dw_frame_at && now - dw_frame_at < 3000;
+}
+static void dw_track(DWORD now)
+{
+	unsigned f = 0;
+	if (exe_ok && exe_base && safe_read(exe_base + (TC_FRAME_COUNTER - 0x400000u), &f, 4) && f != dw_frame) {
+		dw_frame = f;
+		dw_frame_at = now ? now : 1;
+	}
+}
+/* steamlink.c, sl_sync_peers: a player left the list */
+static void dw_start(const struct sl_peer *p, DWORD now)
+{
+	if (!p->ready || p->self || !dw_in_match(now))
+		return;
+	for (int i = 0; i < SL_PEERS; i++)
+		if (!dw[i].sid) {
+			dw[i].sid = p->sid;
+			lstrcpynA(dw[i].name, p->name, sizeof dw[i].name);
+			dw[i].since = now, dw[i].ping_at = now - 1000, dw[i].sent = dw[i].got = 0;
+			logline("LEFT %s during a match: watching 15 s whether his game still answers over Steam (stage 4's question)", p->name);
+			return;
+		}
+}
+/* steamlink.c, sl_receive: a message from a Steam ID that is not in the list; 1 = it was one we watch */
+static int dw_heard(unsigned long long sid)
+{
+	for (int i = 0; i < SL_PEERS; i++)
+		if (dw[i].sid && dw[i].sid == sid) {
+			dw[i].got++;
+			return 1;
+		}
+	return 0;
+}
+static void dw_tick(DWORD now)
+{
+	dw_track(now);
+	for (int i = 0; i < SL_PEERS; i++) {
+		if (!dw[i].sid)
+			continue;
+		if (sl_find(dw[i].sid)) { /* back in the list (rejoined): nothing to watch */
+			dw[i].sid = 0;
+			continue;
+		}
+		if (now - dw[i].since >= DW_MS) {
+			if (dw[i].got)
+				logline("DROP WATCH %s: removed from this match, but his game still answered over Steam %u s later (%u messages): he was "
+				        "cut off while reachable; stage 4 would have kept him", dw[i].name, DW_MS / 1000, dw[i].got);
+			else
+				logline("DROP WATCH %s: no answer over Steam after he left (%u pings): he left himself, or his game or connection stopped",
+				        dw[i].name, dw[i].sent);
+			struct sl_ident id;
+			sl_ident_of(&id, dw[i].sid);
+			((sl_close_fn)(*(void ***)sl_msgs)[3])(sl_msgs, &id);
+			dw[i].sid = 0;
+			continue;
+		}
+		if (now - dw[i].ping_at >= 1000) {
+			unsigned pl[2] = { 0x80000000u | dw[i].sent, now };
+			sl_send(dw[i].sid, SL_PING, pl, 8, SL_SEND_UNRELIABLE_NONAGLE);
+			dw[i].sent++, dw[i].ping_at = now;
+		}
+	}
+}
+
+/* ---- set-up (netproxy.c, when the network object is hooked): the five calls into the dispatcher, all or none */
+static int sc_init(unsigned char *dll)
+{
+	unsigned char *target = dll + NL_RVA_DISPATCH, *assign = dll + NL_RVA_ASSIGN;
+	if (sl_carry_ok)
+		return 1;
+	if (target[0] != 0x55 || target[1] != 0x8b || target[2] != 0xec || assign[0] != 0x55 || assign[1] != 0x8b || assign[2] != 0xec) {
+		logline("STEAM carry off: the network DLL's dispatcher is not the expected code");
+		return 0;
+	}
+	for (int i = 0; i < 5; i++) {
+		unsigned char *c = dll + nl_dispatch_calls[i];
+		if (c[0] != 0xE8 || c + 5 + *(int *)(c + 1) != target) {
+			logline("STEAM carry off: call %d into the dispatcher (0x%08x) is not the expected code", i + 1, 0x10000000u + nl_dispatch_calls[i]);
+			return 0;
+		}
+	}
+	nl_dispatch_orig = target, nl_assign = assign; /* before any call can reach the hook */
+	for (int i = 0; i < 5; i++) {
+		unsigned char *c = dll + nl_dispatch_calls[i];
+		DWORD old;
+		if (!VirtualProtect(c, 5, PAGE_EXECUTE_READWRITE, &old))
+			continue; /* (the call then simply stays the original; the hook only adds to it) */
+		*(int *)(c + 1) = (int)((unsigned char *)sc_dispatch_hook - (c + 5));
+		VirtualProtect(c, 5, old, &old);
+		FlushInstructionCache(GetCurrentProcess(), c, 5);
+	}
+	sl_carry_ok = 1;
+	return 1;
+}

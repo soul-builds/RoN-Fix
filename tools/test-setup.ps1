@@ -159,6 +159,8 @@ try {
 		function LinkTo($l) { (New-Object -ComObject WScript.Shell).CreateShortcut($l).TargetPath }
 		[S.T]::setup_test_shortcut($sm, $app, 0)
 		Check ((Links) -eq 'IRoN.lnk' -and (LinkTo "$sm\IRoN.lnk") -eq $app) "Start menu: an install writes one entry, IRoN, to ronfix\RoN-Fix.exe ($(Links))"
+		$il = (New-Object -ComObject WScript.Shell).CreateShortcut("$sm\IRoN.lnk").IconLocation
+		Check ($il -eq "$app,0") "Start menu: the entry names the app's own icon, so Windows does not show a cached old one ($il)"
 		# as 0.15 left it: an entry called RoN-Fix; an update has replaced the app since
 		Rename-Item "$sm\IRoN.lnk" 'RoN-Fix.lnk'
 		[S.T]::setup_test_shortcut($sm, "$g\IRoN-Setup.exe", 1)

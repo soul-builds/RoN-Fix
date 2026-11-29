@@ -632,6 +632,78 @@ done:
 	copy(gdir, gdir_was, sizeof gdir);
 }
 
+/* ------------------------------------------------------------------ Steam's shortcuts get IRoN's icon (shortcuts.h)
+ * On .url files in a scratch folder only: sc_folder is what sc_all runs on the real desktops and Start menu. */
+static int sc_text_has(const WCHAR *file, const char *part)
+{
+	static char b[2048];
+	DWORD n = read_file(file, b, sizeof b - 1);
+	if (n == (DWORD)-1)
+		return 0;
+	b[n] = 0;
+	for (DWORD i = 0; b[i]; i++) {
+		int k = 0;
+		while (part[k] && b[i + k] == part[k])
+			k++;
+		if (!part[k])
+			return 1;
+	}
+	return 0;
+}
+static int sc_val_is(const WCHAR *file, const WCHAR *sec, const WCHAR *key, const WCHAR *want)
+{
+	WCHAR v[MAX_PATH];
+	GetPrivateProfileStringW(sec, key, L"\x01", v, MAX_PATH, file);
+	return CompareStringOrdinal(v, -1, want, -1, FALSE) == CSTR_EQUAL;
+}
+static void test_shortcuts(void)
+{
+	static const char steam_url[] = "[{000214A0-0000-0000-C000-000000000046}]\r\nProp3=19,0\r\n[InternetShortcut]\r\nIDList=\r\nIconIndex=0\r\n"
+	                                "URL=steam://rungameid/287450\r\nIconFile=C:\\Program Files (x86)\\Steam\\steam\\games\\0f7640b482c4.ico\r\n";
+	static const char other_game[] = "[InternetShortcut]\r\nURL=steam://rungameid/12345\r\nIconFile=C:\\Steam\\steam\\games\\aa.ico\r\nIconIndex=0\r\n";
+	static const char own_icon[] = "[InternetShortcut]\r\nURL=steam://rungameid/287450\r\nIconFile=D:\\My icons\\castle.ico\r\nIconIndex=3\r\n";
+	WCHAR dir[MAX_PATH], base[MAX_PATH], a[MAX_PATH], b[MAX_PATH], c[MAX_PATH];
+	if (!GetEnvironmentVariableW(L"RONFIX_TEST_GAME", base, MAX_PATH)) {
+		check(0, "shortcuts: RONFIX_TEST_GAME not set (run via tools/run-thunk-tests.ps1)");
+		return;
+	}
+	wjoin(dir, MAX_PATH, base, L"\\shortcut-test", 0);
+	CreateDirectoryW(dir, NULL);
+	wjoin(a, MAX_PATH, dir, L"\\Rise of Nations Extended Edition.url", 0);
+	wjoin(b, MAX_PATH, dir, L"\\Another game.url", 0);
+	wjoin(c, MAX_PATH, dir, L"\\Rise of Nations (mine).url", 0);
+	write_file(a, steam_url, sizeof steam_url - 1);
+	write_file(b, other_game, sizeof other_game - 1);
+	write_file(c, own_icon, sizeof own_icon - 1);
+	const WCHAR *app = L"C:\\Games\\Rise of Nations\\ronfix\\RoN-Fix.exe";
+
+	int n1 = sc_folder(dir, 1, app);
+	check(n1 == 1 && sc_val_is(a, L"InternetShortcut", L"IconFile", app) && sc_val_is(a, L"InternetShortcut", L"IconIndex", L"0") &&
+	          sc_val_is(a, L"InternetShortcut", L"URL", L"steam://rungameid/287450") &&
+	          sc_val_is(a, L"ronfix", L"IconFile", L"C:\\Program Files (x86)\\Steam\\steam\\games\\0f7640b482c4.ico"),
+	      "shortcuts: Steam's shortcut to the game gets IRoN's icon, keeps its target, and remembers Steam's icon");
+	check(sc_val_is(b, L"InternetShortcut", L"IconFile", L"C:\\Steam\\steam\\games\\aa.ico") && !sc_text_has(b, "[ronfix]") &&
+	          sc_val_is(c, L"InternetShortcut", L"IconFile", L"D:\\My icons\\castle.ico") && !sc_text_has(c, "[ronfix]"),
+	      "shortcuts: another game's shortcut and a player's own icon are left alone");
+	int n2 = sc_folder(dir, 1, app);
+	check(n2 == 0 && sc_val_is(a, L"ronfix", L"IconFile", L"C:\\Program Files (x86)\\Steam\\steam\\games\\0f7640b482c4.ico"),
+	      "shortcuts: a second pass changes nothing (Steam's icon stays remembered, not IRoN's)");
+	const WCHAR *moved = L"E:\\Steam\\steamapps\\common\\Rise of Nations\\ronfix\\RoN-Fix.exe";
+	int n3 = sc_folder(dir, 1, moved);
+	check(n3 == 1 && sc_val_is(a, L"InternetShortcut", L"IconFile", moved) &&
+	          sc_val_is(a, L"ronfix", L"IconFile", L"C:\\Program Files (x86)\\Steam\\steam\\games\\0f7640b482c4.ico"),
+	      "shortcuts: the game folder moved: the icon follows the app, Steam's icon still remembered");
+	int n4 = sc_folder(dir, 0, moved);
+	check(n4 == 1 && sc_val_is(a, L"InternetShortcut", L"IconFile", L"C:\\Program Files (x86)\\Steam\\steam\\games\\0f7640b482c4.ico") &&
+	          sc_val_is(a, L"InternetShortcut", L"IconIndex", L"0") && !sc_text_has(a, "[ronfix]") &&
+	          sc_val_is(a, L"InternetShortcut", L"URL", L"steam://rungameid/287450") && sc_text_has(a, "Prop3=19,0"),
+	      "shortcuts: Restore puts Steam's icon back exactly and removes IRoN's note; the rest of the file is untouched");
+	check(sc_folder(dir, 0, moved) == 0 && sc_val_is(c, L"InternetShortcut", L"IconFile", L"D:\\My icons\\castle.ico"),
+	      "shortcuts: Restore leaves shortcuts IRoN never changed alone");
+	DeleteFileW(a), DeleteFileW(b), DeleteFileW(c);
+	RemoveDirectoryW(dir);
+}
+
 __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 {
 	out = buf;
@@ -649,6 +721,7 @@ __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 	}
 	test_upload();
 	test_graphics();
+	test_shortcuts();
 	char b[80];
 	wsprintfA(b, "updater: %d passed, %d failed\r\n", passes, fails);
 	say(b);

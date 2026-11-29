@@ -20,10 +20,11 @@
 #include <winhttp.h>
 #include "update_keys.h"
 #include "graphics012.h"
+#include "shortcuts.h"
 
 /* v2 (RoN-Fix 0.15): a release Windows refused is tried again only after a week
  * v3: removes 0.12's better graphics (ReShade) for players who only ever update */
-#define UPDATER_VERSION 3
+#define UPDATER_VERSION 4 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once */
 #define REFUSED_RETRY_DAYS 7
 #define FEED_DEFAULT L"https://github.com/soul-builds/RoN-Fix/releases/latest/download/"
 #define AGENT L"RoN-Fix-updater/1"
@@ -1030,6 +1031,22 @@ static int upload_logs(void)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ Steam's shortcuts get IRoN's icon (shortcuts.h)
+ * Once, for players who only ever update and so never run the setup again; the setup does it on Install and writes
+ * the same mark ([shortcuts] Icon=1), so a player who changes the icon back later keeps it. */
+static int shortcuts_once(void)
+{
+	WCHAR app[MAX_PATH];
+	if (GetPrivateProfileIntW(L"shortcuts", L"Icon", 0, ini) || !wjoin(app, MAX_PATH, gdir, SC_APP, 0) ||
+	    GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES)
+		return -1;
+	int n = sc_all(app, 1);
+	WritePrivateProfileStringW(L"shortcuts", L"Icon", L"1", ini);
+	if (n)
+		ulogf("%d of Steam's shortcuts to the game now show IRoN's icon (the old icon is kept in each shortcut for Restore)", n);
+	return n;
+}
+
 /* ------------------------------------------------------------------ export */
 /* Returns 0 up to date or updated, 1 no feed, 2 manifest refused, 3 other game build, 4 download failed, 6 Windows
  * would refuse a new DLL (not installed),
@@ -1042,6 +1059,7 @@ __declspec(dllexport) int __cdecl ronfix_update(const WCHAR *gamedir, HANDLE log
 	ulogf("updater v%d: checking for a new RoN-Fix", UPDATER_VERSION);
 	int r = update_check();
 	graphics_cleanup(); /* after the check: a new release is fetched whatever happens here; before the upload: its lines go along */
+	shortcuts_once();
 	upload_logs();
 	return r;
 }

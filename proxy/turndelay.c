@@ -204,6 +204,9 @@ static int td_decide(void *lobby, char *why, int cap)
 	return 1;
 }
 
+/* the host's start countdown runs (computed in td_tick while the lobby window is open); the carry switch uses it */
+static int td_countdown(void) { return td_frozen; }
+
 /* every lobby tick (lobby_tick, after slot_scan) */
 static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now)
 {
