@@ -41,6 +41,24 @@ static int write_file(const WCHAR *path, const void *data, DWORD n)
 	return ok;
 }
 
+/* A file in the folder the test web server serves: python's http.server closes a file only after the client has
+ * its last byte, so for a moment after a fetch the file is still open there, and write_file (no sharing) gets a
+ * sharing violation (about 3 of 100 fetches on a desktop PC, more on CI). That silently left the old manifest.txt.sig
+ * in place and made the next check fail as "signature does not match". Wait for the server to let go instead. */
+static int served_waits; /* how often that happened: reported after the update tests */
+static int write_served(const WCHAR *path, const void *data, DWORD n)
+{
+	for (int i = 0; i < 100; i++) {
+		if (write_file(path, data, n))
+			return 1;
+		if (GetLastError() != ERROR_SHARING_VIOLATION)
+			return 0;
+		served_waits++;
+		Sleep(20);
+	}
+	return 0;
+}
+
 static DWORD read_file(const WCHAR *path, void *buf, DWORD cap)
 {
 	DWORD got = 0;
@@ -169,18 +187,31 @@ static void test_signature(void)
 /* ------------------------------------------------------------------ end to end, over HTTP */
 static WCHAR serve[MAX_PATH], game[MAX_PATH];
 
-static int publish(const char *manifest_text, int good_sig)
+/* puts a file in the test feed; if that fails, a FAIL line says so (the checks after it would mislead) */
+static int serve_file(const WCHAR *name, const void *data, DWORD n)
 {
 	WCHAR p[MAX_PATH];
+	char b[200];
+	wjoin(p, MAX_PATH, serve, name, 0);
+	if (write_served(p, data, n))
+		return 1;
+	wsprintfA(b, "update test: %ls could not be written to the test feed (error %lu), so the next check means nothing", name,
+	          GetLastError());
+	check(0, b);
+	return 0;
+}
+
+static int publish(const char *manifest_text, int good_sig)
+{
 	unsigned char sig[64];
 	DWORD n = (DWORD)lstrlenA(manifest_text);
-	wjoin(p, MAX_PATH, serve, L"manifest.txt", 0);
-	if (!write_file(p, manifest_text, n) || !sign(manifest_text, n, sig))
+	if (!sign(manifest_text, n, sig)) {
+		check(0, "update test: the test key could not sign the manifest");
 		return 0;
+	}
 	if (!good_sig)
 		sig[10] ^= 0x40;
-	wjoin(p, MAX_PATH, serve, L"manifest.txt.sig", 0);
-	return write_file(p, sig, 64);
+	return serve_file(L"manifest.txt", manifest_text, n) && serve_file(L"manifest.txt.sig", sig, 64);
 }
 
 static void file_line(char *o, const char *target, const char *asset, const char *content)
@@ -233,15 +264,11 @@ static void test_update(void)
 	/* the feed: release 4 changes the loader, the core and the app. The app's download is called Accord-Setup.exe
 	 * since the product is called Accord (0.16); installed, it keeps the name ronfix\RoN-Fix.exe. The updater takes
 	 * both names from the manifest, and this code is unchanged since updater v2 (0.15), which has to install it. */
-	wjoin(p, MAX_PATH, serve, L"Accord-Setup.exe", 0);
-	write_file(p, "new app 4", 9);
+	serve_file(L"Accord-Setup.exe", "new app 4", 9);
 	file_line(l4, "ronfix\\RoN-Fix.exe", "Accord-Setup.exe", "new app 4");
-	wjoin(p, MAX_PATH, serve, L"CrossplayNetLib.dll", 0);
-	write_file(p, "new loader 4", 12);
-	wjoin(p, MAX_PATH, serve, L"ronfix-core.dll", 0);
-	write_file(p, "new core 4", 10);
-	wjoin(p, MAX_PATH, serve, L"dssl.dll", 0);
-	write_file(p, "sound v1", 8);
+	serve_file(L"CrossplayNetLib.dll", "new loader 4", 12);
+	serve_file(L"ronfix-core.dll", "new core 4", 10);
+	serve_file(L"dssl.dll", "sound v1", 8);
 	file_line(l1, "CrossplayNetLib.dll", "CrossplayNetLib.dll", "new loader 4");
 	file_line(l2, "ronfix-core.dll", "ronfix-core.dll", "new core 4");
 	file_line(l3, "dssl.dll", "dssl.dll", "sound v1");
@@ -272,8 +299,7 @@ static void test_update(void)
 	check(r == 0 && file_is(gdir, L"ronfix\\version.txt", "4 0.7-test\r\n"), "update: the same release again is 'up to date'");
 
 	/* release 5 whose core does not match its hash */
-	wjoin(p, MAX_PATH, serve, L"ronfix-core.dll", 0);
-	write_file(p, "new core 5 TAMPERED", 19);
+	serve_file(L"ronfix-core.dll", "new core 5 TAMPERED", 19);
 	file_line(l2, "ronfix-core.dll", "ronfix-core.dll", "new core 5");
 	wsprintfA(m, "ronfix-manifest 1\nversion 5\nname 0.8\n%s%s%s", l1, l2, l3);
 	publish(m, 1);
@@ -295,8 +321,7 @@ static void test_update(void)
 	held_img = 0;
 
 	/* release 6, which Windows refuses on this PC: tried once, then not again for a week (no notice at every start) */
-	wjoin(p, MAX_PATH, serve, L"ronfix-core.dll", 0);
-	write_file(p, "new core 6", 10);
+	serve_file(L"ronfix-core.dll", "new core 6", 10);
 	file_line(l2, "ronfix-core.dll", "ronfix-core.dll", "new core 6");
 	wsprintfA(m, "ronfix-manifest 1\nversion 6\nname 0.9\n%s%s%s", l1, l2, l3);
 	publish(m, 1);
@@ -617,6 +642,11 @@ __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 	test_manifest();
 	test_signature();
 	test_update();
+	{
+		char w[120];
+		wsprintfA(w, "(info) feed files still open in the test web server, waited 20 ms: %d time(s)\r\n", served_waits);
+		say(w);
+	}
 	test_upload();
 	test_graphics();
 	char b[80];
