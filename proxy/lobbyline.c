@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------ lobby lines (core v20): the lobby tags on screen
- * Included by netproxy.c after lobbytag.c. lobbytag.c works out who in the lobby has Accord; this puts those lines
+ * Included by netproxy.c after lobbytag.c. lobbytag.c works out who in the lobby has IRoN; this puts those lines
  * into the lobby's chat list on THIS PC, with the game's own "add a chat line" method of the setup window, the one
  * the game uses for its local notices (a player joined, the chat rate limit, who the host still waits for):
  *     exe 0x005C8C40  void thiscall(SetupWin *this, const refstr *text, const refstr *aux, peer *sender), ret 0xC

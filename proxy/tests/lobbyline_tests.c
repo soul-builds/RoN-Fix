@@ -70,26 +70,26 @@ static void test_lobbyline(void)
 	ls_empty = (const void *)0x4321;
 	ls_thread = GetCurrentThreadId();
 	ls_shown = 0, ll_n = 0;
-	ls_show("Bravo has Accord 0.16");
+	ls_show("Bravo has IRoN 0.16");
 	check(ll_n == 3 && ll_order[0] == 1 && ll_order[1] == 2 && ll_order[2] == 3 && ll_setup == (void *)0x1234 && ll_aux == (const void *)0x4321 &&
-	          ll_sender == 0 && ll_ref_ctor && ll_ref_add == ll_ref_ctor && ll_ref_free == ll_ref_ctor && ll_weq(ll_text, L"Bravo has Accord 0.16") &&
+	          ll_sender == 0 && ll_ref_ctor && ll_ref_add == ll_ref_ctor && ll_ref_free == ll_ref_ctor && ll_weq(ll_text, L"Bravo has IRoN 0.16") &&
 	          ls_shown == 1,
 	      "lines: one line = game string built, added to the lobby window with the empty second text and no sender, released");
 	ll_n = 0;
-	ls_show("Zo\xc3\xab plays without Accord");
-	check(ll_n == 3 && ll_text[2] == 0x00eb && ll_weq(ll_text + 3, L" plays without Accord"), "lines: a name outside ASCII arrives as the game's wide text");
+	ls_show("Zo\xc3\xab plays without IRoN");
+	check(ll_n == 3 && ll_text[2] == 0x00eb && ll_weq(ll_text + 3, L" plays without IRoN"), "lines: a name outside ASCII arrives as the game's wide text");
 
 	/* 3. when it must not be called */
 	ll_n = 0;
 	lf_setup_ptr = 0;
-	ls_show("Bravo has Accord 0.16");
+	ls_show("Bravo has IRoN 0.16");
 	lf_setup_ptr = (void *)0x1234;
 	int no_window = ll_n;
 	ls_thread = GetCurrentThreadId() + 1;
-	ls_show("Bravo has Accord 0.16");
+	ls_show("Bravo has IRoN 0.16");
 	int other_thread = ll_n;
 	ls_thread = 0;
-	ls_show("Bravo has Accord 0.16");
+	ls_show("Bravo has IRoN 0.16");
 	int no_thread = ll_n;
 	ls_thread = GetCurrentThreadId();
 	check(no_window == 0 && other_thread == 0 && no_thread == 0, "lines: nothing is called without a lobby window or from another thread than the game's");
@@ -100,7 +100,7 @@ static void test_lobbyline(void)
 	check(refused == 0 && ll_n == 3, "lines: texts under 4 characters are never passed on");
 	ll_n = 0;
 	ls_add = 0;
-	ls_show("Bravo has Accord 0.16");
+	ls_show("Bravo has IRoN 0.16");
 	ls_add = ll_fake_add;
 	check(ll_n == 0, "lines: without the game's functions (another build, unexpected code) nothing is called");
 
@@ -120,7 +120,7 @@ static void test_lobbyline(void)
 	ll_n = 0, ll_text[0] = 0;
 	cap_clear();
 	lt_tick(1, 1, 900000);
-	check(ll_n == 3 && ll_weq(ll_text, L"Bravo has Accord 0.16") && count_of("LOBBY tag: Bravo has Accord 0.16") == 1,
+	check(ll_n == 3 && ll_weq(ll_text, L"Bravo has IRoN 0.16") && count_of("LOBBY tag: Bravo has IRoN 0.16") == 1,
 	      "lines: a tag reaches both the log and the lobby window");
 
 	ls_add = 0, ls_ctor = 0, ls_free = 0, ls_empty = 0, ls_thread = 0, lt_show = 0, lt_self[0] = 0;

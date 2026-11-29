@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  Tests Accord-Setup.exe (command-line mode) on a scratch copy of the game made from the Steam install's
+  Tests IRoN-Setup.exe (command-line mode) on a scratch copy of the game made from the Steam install's
   ORIGINAL files: install, install again, Steam restoring a file, a player's own settings, the 4 GB flag,
   restore byte for byte, and refusing a different game build. Exit code = failures.
   With -Dll the same install/restore code runs from setup\tests\setup_test.dll inside a 32-bit PowerShell
   (used when Windows' Smart App Control will not run the unsigned exe on this PC).
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File tools\test-setup.ps1 -Setup dist\release-7\Accord-Setup.exe
-  powershell -ExecutionPolicy Bypass -File tools\test-setup.ps1 -Setup dist\release-7\Accord-Setup.exe -Dll setup\tests\setup_test.dll
+  powershell -ExecutionPolicy Bypass -File tools\test-setup.ps1 -Setup dist\release-7\IRoN-Setup.exe
+  powershell -ExecutionPolicy Bypass -File tools\test-setup.ps1 -Setup dist\release-7\IRoN-Setup.exe -Dll setup\tests\setup_test.dll
 #>
 param([Parameter(Mandatory)][string]$Setup, [string]$Dll)
 $ErrorActionPreference = 'Stop'
@@ -151,24 +151,31 @@ try {
 	} else { "SKIP graphics removal tests: $reshade not found" }
 
 	if ($Dll) {
-		# the Start menu entry, in a scratch folder: it is called Accord, and an entry under the old name (RoN-Fix, up
+		# the Start menu entry, in a scratch folder: it is called IRoN, and an entry under the old name (RoN-Fix, up
 		# to 0.15) is renamed, never left as a second one. The installed app keeps its file name.
 		$sm = Join-Path $g 'startmenu'; New-Item -ItemType Directory $sm | Out-Null
 		$app = "$g\ronfix\RoN-Fix.exe"
 		function Links { @(Get-ChildItem $sm -Filter *.lnk | Sort-Object Name | ForEach-Object { $_.Name }) -join ',' }
 		function LinkTo($l) { (New-Object -ComObject WScript.Shell).CreateShortcut($l).TargetPath }
 		[S.T]::setup_test_shortcut($sm, $app, 0)
-		Check ((Links) -eq 'Accord.lnk' -and (LinkTo "$sm\Accord.lnk") -eq $app) "Start menu: an install writes one entry, Accord, to ronfix\RoN-Fix.exe ($(Links))"
+		Check ((Links) -eq 'IRoN.lnk' -and (LinkTo "$sm\IRoN.lnk") -eq $app) "Start menu: an install writes one entry, IRoN, to ronfix\RoN-Fix.exe ($(Links))"
 		# as 0.15 left it: an entry called RoN-Fix; an update has replaced the app since
-		Rename-Item "$sm\Accord.lnk" 'RoN-Fix.lnk'
-		[S.T]::setup_test_shortcut($sm, "$g\Accord-Setup.exe", 1)
+		Rename-Item "$sm\IRoN.lnk" 'RoN-Fix.lnk'
+		[S.T]::setup_test_shortcut($sm, "$g\IRoN-Setup.exe", 1)
 		Check ((Links) -eq 'RoN-Fix.lnk') "Start menu: a downloaded setup that is only opened leaves the old entry alone ($(Links))"
 		[S.T]::setup_test_shortcut($sm, $app, 1)
-		Check ((Links) -eq 'Accord.lnk' -and (LinkTo "$sm\Accord.lnk") -eq $app) "Start menu: the installed app, started after an update, renames the RoN-Fix entry to Accord ($(Links))"
-		Copy-Item "$sm\Accord.lnk" "$sm\RoN-Fix.lnk"
+		Check ((Links) -eq 'IRoN.lnk' -and (LinkTo "$sm\IRoN.lnk") -eq $app) "Start menu: the installed app, started after an update, renames the RoN-Fix entry to IRoN ($(Links))"
+		Copy-Item "$sm\IRoN.lnk" "$sm\RoN-Fix.lnk"
 		[S.T]::setup_test_shortcut($sm, $app, 0)
-		Check ((Links) -eq 'Accord.lnk') "Start menu: an install with both entries there leaves one, Accord ($(Links))"
-		Remove-Item "$sm\Accord.lnk"
+		Check ((Links) -eq 'IRoN.lnk') "Start menu: an install with both entries there leaves one, IRoN ($(Links))"
+		# a test build of 0.16 called the entry Accord (never released): renamed the same way, and removed when IRoN is there
+		Rename-Item "$sm\IRoN.lnk" 'Accord.lnk'
+		[S.T]::setup_test_shortcut($sm, $app, 1)
+		Check ((Links) -eq 'IRoN.lnk' -and (LinkTo "$sm\IRoN.lnk") -eq $app) "Start menu: an entry called Accord (0.16 test builds) becomes IRoN ($(Links))"
+		Copy-Item "$sm\IRoN.lnk" "$sm\Accord.lnk"
+		[S.T]::setup_test_shortcut($sm, $app, 0)
+		Check ((Links) -eq 'IRoN.lnk') "Start menu: IRoN and Accord both there: one entry, IRoN ($(Links))"
+		Remove-Item "$sm\IRoN.lnk"
 		[S.T]::setup_test_shortcut($sm, $app, 1)
 		Check ((Links) -eq '') "Start menu: no entry (the player removed it) = the app makes none when it starts ($(Links))"
 		Remove-Item -Recurse -Force $sm

@@ -139,11 +139,11 @@ static void test_manifest(void)
 	static struct manifest m;
 	lstrcpyA(t, "ronfix-manifest 1\r\nversion 7\r\nname 0.7\r\ngame 6674863f bb4000\r\nsomething new 1 2 3\r\n"
 	            "file ronfix-core.dll ronfix-core.dll 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 50176\r\n"
-	            "file ronfix\\RoN-Fix.exe Accord-Setup.exe ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100 9\n");
+	            "file ronfix\\RoN-Fix.exe IRoN-Setup.exe ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100 9\n");
 	int ok = parse_manifest(t, lstrlenA(t), &m);
 	check(ok && m.version == 7 && streq(m.name, "0.7") && m.ngame == 1 && m.game_stamp[0] == 0x6674863f &&
 	          m.game_size[0] == 0xbb4000 && m.nfiles == 2 && streq(m.f[1].target, "ronfix\\RoN-Fix.exe") &&
-	          streq(m.f[1].asset, "Accord-Setup.exe") && m.f[0].size == 50176 && m.f[0].sha[1] == 0x11 &&
+	          streq(m.f[1].asset, "IRoN-Setup.exe") && m.f[0].size == 50176 && m.f[0].sha[1] == 0x11 &&
 	          m.f[1].sha[0] == 0xff,
 	      "manifest: version, name, game build, two files, unknown line ignored");
 	lstrcpyA(t, "ronfix-manifest 1\nversion 7\nfile riseofnations.exe x.exe 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 5\n");
@@ -261,11 +261,11 @@ static void test_update(void)
 	wjoin(p, MAX_PATH, gdir, L"ronfix\\RoN-Fix.exe", 0);
 	write_file(p, "old app", 7);
 
-	/* the feed: release 4 changes the loader, the core and the app. The app's download is called Accord-Setup.exe
-	 * since the product is called Accord (0.16); installed, it keeps the name ronfix\RoN-Fix.exe. The updater takes
+	/* the feed: release 4 changes the loader, the core and the app. The app's download is called IRoN-Setup.exe
+	 * since the product is called IRoN (0.16); installed, it keeps the name ronfix\RoN-Fix.exe. The updater takes
 	 * both names from the manifest, and this code is unchanged since updater v2 (0.15), which has to install it. */
-	serve_file(L"Accord-Setup.exe", "new app 4", 9);
-	file_line(l4, "ronfix\\RoN-Fix.exe", "Accord-Setup.exe", "new app 4");
+	serve_file(L"IRoN-Setup.exe", "new app 4", 9);
+	file_line(l4, "ronfix\\RoN-Fix.exe", "IRoN-Setup.exe", "new app 4");
 	serve_file(L"CrossplayNetLib.dll", "new loader 4", 12);
 	serve_file(L"ronfix-core.dll", "new core 4", 10);
 	serve_file(L"dssl.dll", "sound v1", 8);
@@ -291,8 +291,8 @@ static void test_update(void)
 	      "update: the old files moved to ronfix\\previous, including a core that was loaded at the time");
 	check(file_is(gdir, L"dssl.dll", "sound v1") && !file_is(gdir, L"ronfix\\previous\\dssl.dll", "sound v1"),
 	      "update: an unchanged file is not downloaded or moved");
-	check(file_is(gdir, L"ronfix\\RoN-Fix.exe", "new app 4") && file_is(gdir, L"ronfix\\previous\\Accord-Setup.exe", "old app"),
-	      "update: a download called Accord-Setup.exe becomes the app under its old file name, ronfix\\RoN-Fix.exe");
+	check(file_is(gdir, L"ronfix\\RoN-Fix.exe", "new app 4") && file_is(gdir, L"ronfix\\previous\\IRoN-Setup.exe", "old app"),
+	      "update: a download called IRoN-Setup.exe becomes the app under its old file name, ronfix\\RoN-Fix.exe");
 	check(file_is(gdir, L"ronfix\\version.txt", "4 0.7-test\r\n"), "update: version.txt says release 4");
 
 	r = update_check();

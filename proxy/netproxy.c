@@ -1718,11 +1718,11 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			/* Once per start, main thread, outside the loader lock (this export runs at start-up). Without it the
 			 * player only finds out when the group's lobby refuses them with "version does not match". */
 			MessageBoxA(NULL,
-			            "The Accord gameplay pack is switched OFF: the game's data files are no longer the ones the pack "
+			            "The IRoN gameplay pack is switched OFF: the game's data files are no longer the ones the pack "
 			            "installed (Steam probably restored the originals after an update or \"Verify integrity\").\n\n"
 			            "You can still play with people who do NOT have the gameplay pack.\n"
 			            "To play with your group again, close the game and run INSTALL.bat from the gameplay pack's folder.",
-			            "Accord", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+			            "IRoN", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
 		}
 		if (gamefix_version > 0)
 			logline("gameplay code fixes (pack %d): CBP %s", gamefix_version, cbpfix_report);

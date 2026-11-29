@@ -1,7 +1,7 @@
 // RoN-Fix setup resources. Paths are relative to this folder; tools/build-setup.ps1 builds the files first.
 #include <windows.h>
 1 RT_MANIFEST "setup.manifest"
-1 ICON "accord.ico" /* the file's icon and the window's (LoadIconW 1): the game's icon with ACC in gold (tools/make-icon.py) */
+1 ICON "iron.ico" /* the file's icon and the window's (LoadIconW 1): the game's icon with IRON in iron letters (tools/make-icon.py) */
 101 RCDATA "../proxy/build/CrossplayNetLib.dll"
 102 RCDATA "../proxy/build/ronfix-core.dll"
 103 RCDATA "../proxy/build/ronfix-update.dll"

@@ -4,24 +4,24 @@
  * So every RoN-Fix player says which release it runs, and every RoN-Fix player works out, from data all of them see,
  * who in the lobby has it and who does not:
  *   1. our own member posts in the game lobby get one more key, ronfix_ver = "<release>:<name>" (for example
- *      "16:0.16"), next to ronfix_turn. Member keys without a leading '_' are invisible to the game on every PC
+ *      "16:1.0"), next to ronfix_turn. Member keys without a leading '_' are invisible to the game on every PC
  *      (see turndelay.c), and a PC without RoN-Fix never posts either key;
  *   2. once a second while the lobby window is open, the members' keys are read: ronfix_ver = that release;
  *      only ronfix_turn = a release from 0.11 to 0.15, which did not say more; neither, for LT_GRACE_MS after the
  *      member appeared = no RoN-Fix (a first post can follow the joining by a few seconds);
  *   3. each player is announced once (again if what is known changes), and when the host's start countdown begins
  *      one line sums the lobby up:
- *        LOBBY tag: <name> has Accord 0.16
+ *        LOBBY tag: <name> has IRoN 1.0
  *        LOBBY tag: <name> has an older version (RoN-Fix 0.11 to 0.15)
- *        LOBBY tag: <name> plays without Accord
- *        LOBBY tag: Accord: 3 of 4 players have it; without: <name>
- *      (players read "Accord", the name since 0.16; the releases up to 0.15 were called RoN-Fix)
+ *        LOBBY tag: <name> plays without IRoN
+ *        LOBBY tag: IRoN: 3 of 4 players have it; without: <name>
+ *      (players read "IRoN", the name since 1.0 = release 16; the releases up to 0.15 were called RoN-Fix)
  * The lines go to ronfix-net.log and, when lt_show is set, onto the screen of THIS PC only. Nothing is sent to the
  * other players beyond the member key, no name and no chat text is changed, and the simulation is not touched.
  * [lobby] Tags=1 (default) / 0 = off: no key posted, nothing read, nothing shown. */
 
 #define LT_KEY "ronfix_ver"
-#define LT_PRODUCT "Accord" /* the name players read; the one place to change it */
+#define LT_PRODUCT "IRoN" /* the name players read; the one place to change it */
 #define LT_GRACE_MS 6000
 #define LT_READ_EVERY 1000
 #define LT_MAX_GAME_KEYS 26  /* with ronfix_turn already in: never push a member post towards PlayFab's 30 */

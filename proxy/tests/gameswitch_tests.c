@@ -452,14 +452,14 @@ static void test_gameswitch(void)
 	check(gs_decide((void *)0x9000, why, sizeof why) == 1, "switch: every lobby member says g1 -> the pack");
 	gs_t_lobby(G1, "19:0.19");
 	check(!gs_decide((void *)0x9000, why, sizeof why) && !lstrcmpA(why, "BBBB2222BBBB2222 has no gameplay pack 1 ready (or has not said so yet)"),
-	      "switch: one player with Accord but without the pack -> the original game, and who");
+	      "switch: one player with IRoN but without the pack -> the original game, and who");
 	gs_t_lobby(G1, 0);
 	int n1 = !gs_decide((void *)0x9000, why, sizeof why);
 	gs_t_lobby(G1, "20:0.20:g2");
 	int n2 = !gs_decide((void *)0x9000, why, sizeof why);
 	gs_t_lobby(0, G1);
 	check(n1 && n2 && !gs_decide((void *)0x9000, why, sizeof why),
-	      "switch: a player without Accord, with another pack, or the host without it -> the original game (there is no host switch)");
+	      "switch: a player without IRoN, with another pack, or the host without it -> the original game (there is no host switch)");
 	gs_t_lobby(G1, G1);
 	lf_strcpy(slots[3].a, "CCCC3333CCCC3333", 48);
 	int s1 = !gs_decide((void *)0x9000, why, sizeof why) && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with gameplay pack 1");

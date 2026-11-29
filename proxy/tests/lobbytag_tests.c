@@ -110,14 +110,14 @@ static void test_lobbytag(void)
 	td_lob[1].val = "1", td_lob[1].ver = "16:0.16";
 	lt_tick(1, 0, t + 1000);
 	lt_tick(1, 0, t + 2000);
-	check(count_of("LOBBY tag: Bravo has Accord 0.16") == 1 && lt_nshown == 1 && !lstrcmpA(lt_shown[0], "Bravo has Accord 0.16"),
+	check(count_of("LOBBY tag: Bravo has IRoN 0.16") == 1 && lt_nshown == 1 && !lstrcmpA(lt_shown[0], "Bravo has IRoN 0.16"),
 	      "tags: a player whose member data names a release is announced once, in the log and on screen");
 	lt_tick(1, 0, t + 8000);
 	int before_name = count_of("without");
 	lt_peer(2, "Charlie", C);
 	lt_tick(1, 0, t + 9000);
 	lt_tick(1, 0, t + 10000);
-	check(before_name == 0 && count_of("LOBBY tag: Charlie plays without Accord") == 1,
+	check(before_name == 0 && count_of("LOBBY tag: Charlie plays without IRoN") == 1,
 	      "tags: after the grace period, and once the name is known, a player without the keys is said to play without it, once");
 	td_lob[2].val = "1";
 	lt_tick(1, 0, t + 11000);
@@ -127,7 +127,7 @@ static void test_lobbytag(void)
 	      "tags: only ronfix_turn = an older release; an unreadable ronfix_ver still counts as having it, nothing said twice");
 	td_lob[2].ver = "17:0.17";
 	lt_tick(1, 0, t + 13000);
-	check(count_of("LOBBY tag: Charlie has Accord 0.17") == 1, "tags: a newer value for the same player is announced");
+	check(count_of("LOBBY tag: Charlie has IRoN 0.17") == 1, "tags: a newer value for the same player is announced");
 
 	/* 4. the summary when the host's countdown starts */
 	td_nlob = 4;
@@ -139,14 +139,14 @@ static void test_lobbytag(void)
 	slots[0].v[10] = 2;
 	lt_tick(1, 0, t + 28000);
 	lt_tick(1, 0, t + 29000);
-	check(count_of("LOBBY tag: Delta plays without Accord") == 1 && count_of("LOBBY tag: Accord: 3 of 4 players have it; without: Delta") == 1,
+	check(count_of("LOBBY tag: Delta plays without IRoN") == 1 && count_of("LOBBY tag: IRoN: 3 of 4 players have it; without: Delta") == 1,
 	      "tags: at the start countdown one line sums the lobby up and names who plays without it");
 	slots[0].v[10] = 1;
 	lt_tick(1, 0, t + 30000);
 	td_lob[3].val = "2", td_lob[3].ver = "16:0.16";
 	slots[0].v[10] = 2;
 	lt_tick(1, 0, t + 31000);
-	check(count_of("LOBBY tag: Delta has Accord 0.16") == 1 && count_of("LOBBY tag: Accord: every player in this lobby has it") == 1,
+	check(count_of("LOBBY tag: Delta has IRoN 0.16") == 1 && count_of("LOBBY tag: IRoN: every player in this lobby has it") == 1,
 	      "tags: a cancelled countdown that starts again is summed up again; everybody having it is said so");
 	slots[0].v[10] = 1;
 
@@ -157,10 +157,10 @@ static void test_lobbytag(void)
 	td_nlob = 4;
 	td_lob[3].id = B, td_lob[3].val = "1", td_lob[3].ver = "16:0.16";
 	lt_tick(1, 0, t + 41000);
-	check(count_of("LOBBY tag: Bravo has Accord 0.16") == 2, "tags: a player who left and came back is announced again");
+	check(count_of("LOBBY tag: Bravo has IRoN 0.16") == 2, "tags: a player who left and came back is announced again");
 	cap_clear();
 	lt_tick(1, 1, t + 50000);
-	check(count_of("has Accord") == 3 && count_of("Alpha") == 0, "tags: a new lobby window starts over; this PC is never announced to itself");
+	check(count_of("has IRoN") == 3 && count_of("Alpha") == 0, "tags: a new lobby window starts over; this PC is never announced to itself");
 	cap_clear();
 	lt_enabled = 0;
 	lt_tick(1, 1, t + 60000);
