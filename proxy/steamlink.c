@@ -53,6 +53,8 @@ static DWORD sl_test_now;
 #define SL_ACK_EVERY 50
 #define SL_MIRROR_QUIET 30000  /* nothing confirmed for this long: stop sending frames to that player */
 enum { SL_HELLO = 1, SL_ACK = 2, SL_PING = 3, SL_PONG = 4 };
+/* AUTORESTART on every send (core v22): with a session in state 4 (closed) Steam drops messages that may not restart
+ * it (measured 2026-11-29 in the test copy: pings and acks lost, frames with the flag delivered). */
 enum { SL_SEND_UNRELIABLE_NONAGLE = 1, SL_SEND_NONAGLE = 1, SL_SEND_RELIABLE = 8, SL_SEND_AUTORESTART = 32 };
 
 #include "rfxstream.c"
@@ -455,7 +457,7 @@ static void sl_receive(DWORD now)
 			/* seq, time, then whether we are waiting and for whom (older RoN-Fix reads only the first 8 bytes) */
 			int waiting = sl_my_wait >= 0 && now - sl_my_wait_at < 2000;
 			unsigned pl[4] = { a, b, waiting ? (unsigned)sl_my_wait : ~0u, waiting ? sl_my_wait_ms : 0 };
-			sl_send(p->sid, SL_PONG, pl, 16, SL_SEND_UNRELIABLE_NONAGLE);
+			sl_send(p->sid, SL_PONG, pl, 16, SL_SEND_UNRELIABLE_NONAGLE | SL_SEND_AUTORESTART);
 			break;
 		}
 		case SL_PONG:
@@ -528,7 +530,7 @@ static void steam_tick(void *self)
 		}
 		if (now - p->ping_at >= (p == sl_wpeer ? SL_WAIT_PING_EVERY : SL_PING_EVERY)) {
 			unsigned pl[2] = { ++p->seq, now };
-			sl_send(p->sid, SL_PING, pl, 8, SL_SEND_UNRELIABLE_NONAGLE);
+			sl_send(p->sid, SL_PING, pl, 8, SL_SEND_UNRELIABLE_NONAGLE | SL_SEND_AUTORESTART);
 			p->sent++;
 			if (p == sl_wpeer)
 				p->w_sent++;
@@ -696,7 +698,14 @@ static void sl_data_poll(void)
 			unsigned char a[RFX_ACK_LEN];
 			p->ack_sent = acked;
 			p->ack_at = now;
-			sl_send_frame(p->sid, a, rfx_put_ack(a, p->my_epoch, p->their_epoch, acked, seen), SL_SEND_UNRELIABLE_NONAGLE);
+			/* While carrying: reliable AND allowed to restart a broken session (core v22). A carrying sender falls back
+			 * to PlayFab after 1.5 s without a confirmation, and in a quiet lobby (a pulse every 4 s) no data frame
+			 * carries one back in time. Measured 2026-11-29 in the test copy: with the session to our own Steam ID in
+			 * state 4 (closed), Steam delivered only messages sent with AutoRestartBrokenSession (the data frames, the
+			 * SWITCH); pings and acks without it were dropped, reliable or not. A session between two PCs can end up in
+			 * that state too. */
+			sl_send_frame(p->sid, a, rfx_put_ack(a, p->my_epoch, p->their_epoch, acked, seen),
+			              p->tx_stream || p->rx_started ? SL_SEND_RELIABLE | SL_SEND_NONAGLE | SL_SEND_AUTORESTART : SL_SEND_UNRELIABLE_NONAGLE | SL_SEND_AUTORESTART);
 		}
 		if (carries)
 			sc_tick(p, now); /* fallback to PlayFab, resends, acks by PlayFab */

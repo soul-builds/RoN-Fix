@@ -53,9 +53,9 @@ static int sc_file(const WCHAR *file, int brand, const WCHAR *app)
 	GetPrivateProfileStringW(L"ronfix", L"IconFile", L"\x01", kept, MAX_PATH, file);
 	int has_kept = kept[0] != 1;
 	if (brand) {
-		if (has_kept) { /* already ours: follow the app if the game folder moved */
-			if (sc_ieq(icon, app))
-				return 0;
+		if (has_kept) { /* already ours: follow the app only if the one it shows is gone (the game folder moved) */
+			if (sc_ieq(icon, app) || GetFileAttributesW(icon) != INVALID_FILE_ATTRIBUTES)
+				return 0; /* (a second install, such as a test copy, must not take the shortcuts over: seen 2026-11-29) */
 		} else {
 			if (!sc_steam_icon(icon))
 				return 0; /* the player's own choice */

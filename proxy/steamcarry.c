@@ -445,9 +445,13 @@ static int sc_start(struct sl_peer *p, int mixed, DWORD now)
 	        mixed ? " (PlayFab copies of broadcasts still go to everyone: some players have no IRoN with Transport=1)" : "");
 	return 1;
 }
-static void sc_switch(void *ns, DWORD now, const char *why)
+/* 1 = decided (switched, or logged why not); 0 = a player's link is still being set up (hello sent, no answer yet,
+ * not given up): ask again on the next tick. At match start (last) the decision is taken with what is there.
+ * (Lobby self-test 2026-11-29: the decision fell 1 ms before the link to ourselves was ready and was never taken
+ * again.) A player who can never take part (no Steam ID, no answer to 8 hellos) does not hold it up. */
+static int sc_switch(void *ns, DWORD now, const char *why, int last)
 {
-	int n = *(int *)((char *)ns + 4), remote = 0, nc = 0, started = 0;
+	int n = *(int *)((char *)ns + 4), remote = 0, nc = 0, started = 0, pending = 0;
 	unsigned char **list = (unsigned char **)((char *)ns + 8);
 	struct sl_peer *cand[SL_PEERS];
 	for (int i = 0; i < n && i < 8; i++) {
@@ -460,23 +464,34 @@ static void sc_switch(void *ns, DWORD now, const char *why)
 		struct sl_peer *p = sc_by_ptr(list[i]);
 		if (p && sc_ready(p, now) && nc < SL_PEERS)
 			cand[nc++] = p;
+		else if (p ? !p->ready && !p->gave_up : 0)
+			pending++; /* hello out, no answer yet */
+		else if (!p) {
+			char sid[40];
+			unsigned long long v;
+			read_wstring(list[i] + 0x5c, sid, sizeof sid);
+			pending += sl_parse_sid(sid, &v); /* a Steam ID but no link entry yet: the next sync makes it */
+		}
 	}
 	if (!remote)
-		return;
+		return last;
+	if (pending && !last)
+		return 0;
 	if (!nc) {
 		logline("CARRY not used in this match (%s): no other player has IRoN with [steam] Transport=1 and a working Steam link", why);
-		return;
+		return 1;
 	}
 	int mixed = nc < remote;
 	if (mixed && !sl_mixed) {
 		logline("CARRY not used in this match (%s): %d of %d players can take it, and [steam] Mixed=0 (only when everyone can)", why, nc,
 		        remote);
-		return;
+		return 1;
 	}
 	for (int i = 0; i < nc; i++)
 		started += sc_start(cand[i], mixed, now);
 	logline("CARRY on for this match (%s): %d of %d players over Steam%s", why, started, remote,
 	        started < remote ? "; the others stay on PlayFab" : "");
+	return 1;
 }
 static void sc_lobby(void *ns, int setup_open, int opened_now, int closed_now, int countdown)
 {
@@ -488,9 +503,8 @@ static void sc_lobby(void *ns, int setup_open, int opened_now, int closed_now, i
 		return;
 	if (!(countdown || closed_now || (sc_carry_now && setup_open)))
 		return;
-	sc_decided = 1;
 	sl_ns = ns;
-	sc_switch(ns, SL_NOW(), countdown ? "start countdown" : closed_now ? "match start" : "CarryNow test");
+	sc_decided = sc_switch(ns, SL_NOW(), countdown ? "start countdown" : closed_now ? "match start" : "CarryNow test", closed_now);
 }
 
 /* ---- every pass of the network pump (steamlink.c, sl_data_poll), for a player who announced carrying */
@@ -648,7 +662,7 @@ static void dw_tick(DWORD now)
 		}
 		if (now - dw[i].ping_at >= 1000) {
 			unsigned pl[2] = { 0x80000000u | dw[i].sent, now };
-			sl_send(dw[i].sid, SL_PING, pl, 8, SL_SEND_UNRELIABLE_NONAGLE);
+			sl_send(dw[i].sid, SL_PING, pl, 8, SL_SEND_UNRELIABLE_NONAGLE | SL_SEND_AUTORESTART);
 			dw[i].sent++, dw[i].ping_at = now;
 		}
 	}

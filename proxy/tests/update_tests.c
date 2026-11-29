@@ -688,6 +688,14 @@ static void test_shortcuts(void)
 	int n2 = sc_folder(dir, 1, app);
 	check(n2 == 0 && sc_val_is(a, L"ronfix", L"IconFile", L"C:\\Program Files (x86)\\Steam\\steam\\games\\0f7640b482c4.ico"),
 	      "shortcuts: a second pass changes nothing (Steam's icon stays remembered, not IRoN's)");
+	/* a second install (a test copy) runs its updater: the shortcut shows an app that still exists -> left alone */
+	WCHAR second[MAX_PATH];
+	wjoin(second, MAX_PATH, dir, L"\\second-install-app.exe", 0);
+	WritePrivateProfileStringW(L"InternetShortcut", L"IconFile", b /* any existing file */, a);
+	int n_second = sc_folder(dir, 1, second);
+	check(n_second == 0 && sc_val_is(a, L"InternetShortcut", L"IconFile", b),
+	      "shortcuts: a second install does not take the shortcut over while the app it shows still exists");
+	WritePrivateProfileStringW(L"InternetShortcut", L"IconFile", app, a);
 	const WCHAR *moved = L"E:\\Steam\\steamapps\\common\\Rise of Nations\\ronfix\\RoN-Fix.exe";
 	int n3 = sc_folder(dir, 1, moved);
 	check(n3 == 1 && sc_val_is(a, L"InternetShortcut", L"IconFile", moved) &&

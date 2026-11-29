@@ -296,6 +296,10 @@ static void test_carry(void)
 	unsigned me = p->my_epoch;
 	check(fk_last_type() == SL_HELLO && (*(unsigned *)(fk_buf[0] + 9) & SL_CAP_STREAM) && p->id_len == 16 && p->id[0] == 'B',
 	      "carry: our hello announces carrying ([steam] Transport=1); his PlayFab id is read from his player object");
+	sl_test_now = 1050;
+	sc_lobby(ns, 1, 0, 0, 1); /* the countdown starts before his hello came back */
+	check(!sc_decided && !p->tx_stream && count_of("CARRY") == 0,
+	      "carry: at the countdown his link is still being set up -> no decision yet, asked again next tick (lobby self-test bug)");
 	fk_push_hello(SID_B, SL_HELLO, 17, SL_CAP_STREAM, EB);
 	tick_at(1100);
 	check(p->ready && sc_reads(p) && !p->tx_stream, "carry: his hello says he carries too; nothing switches before the start countdown");
@@ -331,6 +335,8 @@ static void test_carry(void)
 	check(ct_disp_n == 3 && ct_from_is(1, L"BBBB2222BBBB2222", z, 20) && ct_from_is(2, L"BBBB2222BBBB2222", y, 12) && p->tx.acked == 2 &&
 	          p->sq->en == 0,
 	      "carry: his frames go to the game in number order, as from him, each once; his acks free our store");
+	check(rfx_parse(fd_buf[fd_n - 1], (unsigned)fd_len[fd_n - 1], &f) && f.type == RFX_ACK && f.ack == 2 && (fd_flags[fd_n - 1] & SL_SEND_RELIABLE),
+	      "carry: our confirmation goes back reliable (a lost one would make him fall back to PlayFab in a quiet lobby)");
 	unsigned char raw[5] = { 0x0A, 1, 0, 0, 0 };
 	ct_from_party(peerB, raw, 5);
 	check(ct_disp_n == 4 && ct_from_is(3, L"BBBB2222BBBB2222", raw, 5), "carry: a raw PlayFab message from him still reaches the game (none should come, a late one is real)");
@@ -387,6 +393,7 @@ static void test_carry(void)
 	me = p ? p->my_epoch : 0;
 	fk_push_hello(SID_B, SL_HELLO, 17, SL_CAP_STREAM, EB);
 	tick_at(20100);
+	sc_by_ptr(peerC)->gave_up = 1; /* C never answered his 8 hellos (no IRoN) */
 	sl_test_now = 20200;
 	sc_lobby(ns, 1, 1, 0, 1); /* a new lobby window, countdown already running */
 	check(p && !p->tx_stream && count_of("CARRY not used in this match (start countdown): 1 of 2 players can take it, and [steam] Mixed=0") == 1,
@@ -442,6 +449,46 @@ static void test_carry(void)
 		VirtualFree(mem, 0, MEM_RELEASE);
 	} else
 		check(0, "carry: scratch buffer for the call sites");
+
+	/* SelfTest as in the test copy: this PC is its own peer, everything it sends to its own Steam ID comes back */
+	for (int k = 0; k < SL_PEERS; k++) {
+		sc_reset(&slp[k]);
+		slp[k].ptr = 0;
+	}
+	sl_selftest = 1, sc_carry_now = 1, sl_mixed = 0, sl_transport = 1, sl_carry_ok = 1;
+	nl_dispatch_orig = (void *)ct_dispatch, nl_assign = (void *)ct_assign; /* (the patching test above pointed them at freed memory) */
+	ct_list3(peerA, 0, 0);
+	fk_n = fk_qn = fd_n = fd_qn = 0;
+	ct_disp_n = 0;
+	cap_clear();
+	tick_at(35000);
+	struct sl_peer *me_p = sc_by_ptr(peerA);
+	unsigned mine = me_p ? me_p->my_epoch : 0;
+	fk_push_hello(76561198000000001ull, SL_HELLO, 17, SL_CAP_STREAM, mine); /* our own hello comes back */
+	tick_at(35100);
+	sl_test_now = 35150;
+	sc_lobby(ns, 1, 1, 0, 0);
+	int sw_at = fd_n - 1;
+	if (sw_at >= 0)
+		fd_push_raw(76561198000000001ull, fd_buf[sw_at], (unsigned)fd_len[sw_at], SL_DATA_CHANNEL);
+	poll_at(35160);
+	sl_test_now = 36000;
+	unsigned char pulse83[1] = { 0x83 };
+	w_broadcast(ns, (int)(UINT_PTR)pulse83, 1, 12);
+	int fr = fd_n - 1;
+	if (fr >= 0)
+		fd_push_raw(76561198000000001ull, fd_buf[fr], (unsigned)fd_len[fr], SL_DATA_CHANNEL);
+	poll_at(36010);
+	int delivered_self = ct_disp_n == 1 && ct_from_is(0, L"AAAA1111AAAA1111", pulse83, 1);
+	int before_ack = fd_n;
+	poll_at(36070); /* 50 ms later: our confirmation should go out */
+	int ack_sent = fd_n > before_ack && rfx_parse(fd_buf[fd_n - 1], (unsigned)fd_len[fd_n - 1], &f) && f.type == RFX_ACK && f.ack == 1;
+	if (fd_n > before_ack)
+		fd_push_raw(76561198000000001ull, fd_buf[fd_n - 1], (unsigned)fd_len[fd_n - 1], SL_DATA_CHANNEL);
+	poll_at(36080);
+	check(me_p && me_p->tx_stream && me_p->rx_started && delivered_self && ack_sent && me_p->tx.acked == 1 && !me_p->tx_party,
+	      "carry self test: our own frame comes back to the game as from us, our confirmation goes out and comes back, no fallback");
+	sl_selftest = 0, sc_carry_now = 0;
 
 	/* drop watch (stage 4's evidence): B leaves during a match; his game keeps answering over Steam */
 	sl_transport = 0;
