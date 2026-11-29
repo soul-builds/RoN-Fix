@@ -6,15 +6,19 @@
     3. with -Rebuild: builds the same release locally (tools\build-setup.ps1) and compares byte for byte; a
        code-signed file cannot match an unsigned local build, so for those it only reports that they are signed
     4. signs manifest.txt with the update key (tools\sign-manifest.ps1; the key never leaves this PC)
-    5. adds manifest.txt.sig to the draft and publishes it as the latest release
+    5. adds manifest.txt.sig to the draft and publishes it as the latest release (or, with -Prerelease, as a test)
   From then on every installed copy finds the new version at its next game start.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\finish-release.ps1 -Name 0.14
   powershell -ExecutionPolicy Bypass -File tools\finish-release.ps1 -Name 0.14 -Rebuild
   -NoPublish: everything up to the signature here, nothing uploaded, the draft stays a draft (for tests)
+  -Prerelease: publishes it as a PRE-release instead: downloadable from its page, but installed copies do not get it
+     (their feed is releases/latest/download/, and GitHub never counts a pre-release as the latest). Its notes are
+     release-notes\v<name>-test.md followed by v<name>.md from its "**New in" line on (if both exist).
+  -Promote: makes such a pre-release the latest release (notes: v<name>.md); from then on every installed copy gets it.
 #>
 param([Parameter(Mandatory)][ValidatePattern('^[0-9A-Za-z._-]{1,30}$')][string]$Name, [switch]$Rebuild, [switch]$NoPublish,
-      [string]$Repo = 'soul-builds/RoN-Fix')
+      [switch]$Prerelease, [switch]$Promote, [string]$Repo = 'soul-builds/RoN-Fix')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tag = "v$Name"
@@ -23,6 +27,29 @@ $owner = $Repo.Split('/')[0]
 $env:GH_TOKEN = (& gh auth token --user $owner)  # always as the repository's owner account, whatever gh's default is
 if (-not $env:GH_TOKEN) { throw "no gh login for $owner (gh auth login)" }
 if ((Invoke-Gh api user --jq .login) -ne $owner) { throw "the gh token is not $owner's" }
+
+# the release notes: the workflow's footer (which run built it, from which commit) is kept
+function Write-Notes([string]$text) {
+	$body = (Invoke-Gh release view $tag -R $Repo --json body --jq .body) -join "`n"
+	$i = $body.IndexOf('Built on GitHub Actions by')
+	$foot = if ($i -ge 0) { "`n`n---`n" + $body.Substring($i) } else { '' }
+	$f = Join-Path ([IO.Path]::GetTempPath()) "ronfix-notes-$tag.md"
+	[IO.File]::WriteAllText($f, $text.TrimEnd() + $foot)
+	$f
+}
+function Read-Notes([string]$file) {
+	$p = Join-Path $root "release-notes\$file"
+	if (-not (Test-Path $p)) { throw "release-notes\$file is missing" }
+	[IO.File]::ReadAllText($p)
+}
+if ($Promote) {
+	if ((Invoke-Gh release view $tag -R $Repo --json isPrerelease --jq .isPrerelease) -ne 'true') { throw "$tag on $Repo is not a pre-release" }
+	$f = Write-Notes (Read-Notes "$tag.md")
+	Invoke-Gh release edit $tag -R $Repo --prerelease=false --latest --notes-file $f | Out-Null
+	Remove-Item $f
+	Invoke-Gh release view $tag -R $Repo --json url --jq .url
+	return
+}
 
 $draft = Invoke-Gh release view $tag -R $Repo --json isDraft --jq .isDraft
 if ($draft -ne 'true') { throw "$tag on $Repo is not a draft release (already published, or not there)" }
@@ -67,6 +94,14 @@ Copy-Item "$tmp\*" $out
 if ($LASTEXITCODE) { throw 'signing failed' }
 if ($NoPublish) { "checked and signed here; nothing uploaded, $tag is still a draft"; Remove-Item -Recurse -Force $tmp; return }
 Invoke-Gh release upload $tag "$out\manifest.txt.sig" -R $Repo | Out-Null
-Invoke-Gh release edit $tag -R $Repo --draft=false --latest | Out-Null
+if ($Prerelease) {
+	$all = Read-Notes "$tag.md"
+	$k = $all.IndexOf('**New in')
+	$f = Write-Notes ((Read-Notes "$tag-test.md").TrimEnd() + "`n`n" + $(if ($k -ge 0) { $all.Substring($k) } else { $all }))
+	Invoke-Gh release edit $tag -R $Repo --draft=false --prerelease --latest=false --notes-file $f | Out-Null
+	Remove-Item $f
+} else {
+	Invoke-Gh release edit $tag -R $Repo --draft=false --latest | Out-Null
+}
 Remove-Item -Recurse -Force $tmp
 Invoke-Gh release view $tag -R $Repo --json url --jq .url
