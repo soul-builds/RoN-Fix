@@ -5,7 +5,11 @@ project, not affiliated with or endorsed by Microsoft or the game's developers.
 
 ## Install (about a minute)
 
-1. Download **IRoN-Setup.exe** from the [latest release](../../releases/latest).
+**Install page: [soul-builds.github.io/RoN-Fix](https://soul-builds.github.io/RoN-Fix/)**: one download button and these
+same steps.
+
+1. Download **[IRoN-Setup.exe](https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe)**
+   (the latest release; [all versions](../../releases)).
 2. Close Rise of Nations, then double-click the file.
 3. Windows may show **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
    IRoN is not code-signed yet, and Windows warns about every unsigned program.
