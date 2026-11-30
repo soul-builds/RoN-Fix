@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IRoN – the unofficial patch for Rise of Nations: Extended Edition</title>
+<meta name="description" content="Download IRoN, the unofficial patch for Rise of Nations: Extended Edition on Steam: fewer crashes, matches that keep going, lobby tools for hosts.">
+<meta property="og:title" content="IRoN – the unofficial patch for Rise of Nations: Extended Edition">
+<meta property="og:description" content="Fewer crashes, matches that keep going, lobby tools for hosts. Installs in about a minute.">
+<meta property="og:image" content="https://soul-builds.github.io/RoN-Fix/iron.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<style>
+  :root {
+    --bg: #f6f1ec; --card: #ffffff; --text: #241b17; --muted: #6b5d55; --line: #e4d9d0;
+    --accent: #a4441f; --accent-2: #7d2a14; --on-accent: #ffffff; --soft: #f1e4d9; --ring: #d27a3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15100e; --card: #1f1815; --text: #f0e9e4; --muted: #b5a59b; --line: #3a2d27;
+      --accent: #d27a3a; --accent-2: #a4441f; --on-accent: #1a0f0a; --soft: #2a1f1a; --ring: #f0a463;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  main { max-width: 680px; margin: 0 auto; padding: 40px 16px 32px; }
+  a { color: var(--accent); }
+  a:focus-visible, .btn:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+  .hero { text-align: center; }
+  .hero img { width: 104px; height: 104px; border-radius: 22px; box-shadow: 0 6px 24px rgba(0, 0, 0, .28); }
+  h1 { font-size: 2.6rem; line-height: 1.1; margin: 18px 0 6px; letter-spacing: .02em; }
+  .tag { margin: 0 auto; max-width: 30em; color: var(--muted); font-size: 1.1rem; }
+  .get { text-align: center; margin: 30px 0 8px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px; padding: 16px 30px; border-radius: 12px;
+    background: linear-gradient(180deg, var(--accent), var(--accent-2)); color: var(--on-accent);
+    font-size: 1.2rem; font-weight: 700; text-decoration: none; box-shadow: 0 4px 14px rgba(125, 42, 20, .35);
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn svg { width: 22px; height: 22px; flex: none; }
+  .btn.small { font-size: 1.05rem; padding: 12px 22px; }
+  .meta { margin: 10px 0 0; color: var(--muted); font-size: .92rem; }
+  section.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin: 22px 0; }
+  h2 { font-size: 1.25rem; margin: 0 0 12px; }
+  ol { margin: 0; padding-left: 1.4em; }
+  ol li { margin: 0 0 10px; padding-left: .2em; }
+  ul { margin: 0; padding-left: 1.2em; }
+  ul li { margin: 0 0 6px; }
+  .note { margin: 14px 0 0; padding: 12px 14px; background: var(--soft); border-radius: 10px; font-size: .95rem; color: var(--muted); }
+  #test { border: 2px solid var(--accent); }
+  #test.flash { animation: flash 1.6s ease-out 1; }
+  @keyframes flash { from { box-shadow: 0 0 0 8px rgba(210, 122, 58, .45); } to { box-shadow: 0 0 0 0 rgba(210, 122, 58, 0); } }
+  .label { display: inline-block; font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+           color: var(--on-accent); background: var(--accent); border-radius: 6px; padding: 2px 8px; vertical-align: 3px; margin-left: 6px; }
+  footer { text-align: center; color: var(--muted); font-size: .92rem; margin-top: 30px; }
+  footer p { margin: 6px 0; }
+  .fine { font-size: .85rem; }
+  @media (max-width: 420px) { h1 { font-size: 2.2rem; } .btn { width: 100%; justify-content: center; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <img src="iron.png" alt="IRoN icon" width="104" height="104">
+    <h1>IRoN</h1>
+    <p class="tag">The unofficial patch for <strong>Rise of Nations: Extended Edition</strong> on Steam: fewer crashes, matches that keep going, lobby tools for hosts.</p>
+  </header>
+
+  <div class="get">
+    <a class="btn" id="dl" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m6.5 10 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg>
+      Download IRoN
+    </a>
+    <p class="meta" id="dl-meta">IRoN-Setup.exe · the current version · for Windows</p>
+  </div>
+
+  <section class="card">
+    <h2>Install in about a minute</h2>
+    <ol>
+      <li><strong>Close the game</strong>, then open the downloaded <strong>IRoN-Setup.exe</strong>. If your browser asks whether to keep the file, choose <strong>Keep</strong>.</li>
+      <li>If Windows shows <strong>“Windows protected your PC”</strong>, click <strong>More info</strong>, then <strong>Run anyway</strong>. IRoN isn't code-signed yet, and Windows warns about every unsigned program.</li>
+      <li>Press <strong>Install</strong>.</li>
+      <li><strong>Start the game from Steam</strong> as usual. New versions download by themselves while you play.</li>
+    </ol>
+    <p class="note">Windows says the app was blocked and offers no “Run anyway”? Then your PC has Smart App Control switched on: <a href="https://github.com/soul-builds/RoN-Fix#install-about-a-minute">what you can do</a>.</p>
+  </section>
+
+  <section class="card" id="test" hidden>
+    <h2>Test version <span id="t-name"></span><span class="label">test</span></h2>
+    <p id="t-text">For playing with friends who have it too: its new gameplay fixes only come on in a match where every player has this version; with anyone else it is the original game, as before. Installed copies don't switch to a test version by themselves, and yours gets later versions as usual.</p>
+    <p><a class="btn small" id="t-dl" href="https://github.com/soul-builds/RoN-Fix/releases">Download the test version</a></p>
+    <p class="meta"><span id="t-meta"></span> <a id="t-notes" href="https://github.com/soul-builds/RoN-Fix/releases">What's new in it</a></p>
+  </section>
+
+  <section class="card">
+    <h2>What it does</h2>
+    <ul>
+      <li>Fixes several crashes in matches and lobbies, the crash when quitting, and the freeze at startup.</li>
+      <li>Lets the game use 4 GB of memory instead of 2 GB (Steam updates remove the old “4GB patch”).</li>
+      <li>Keeps matches going: a player whose game stops sending is dropped after 20 seconds instead of freezing everyone (when everyone in the match has IRoN).</li>
+      <li>Lobby tools for hosts: Boot Player really removes the player, Shift + Boot bans, ghost rooms are cleaned up.</li>
+      <li>You can still play with people who don't have IRoN, in their lobbies and yours.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p><a href="https://github.com/soul-builds/RoN-Fix#back-to-the-original-game">Back to the original game</a> · <a href="https://github.com/soul-builds/RoN-Fix/releases">All versions</a> · <a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a> · <a href="https://github.com/soul-builds/RoN-Fix">Source code</a></p>
+    <p class="fine">IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers.</p>
+  </footer>
+</main>
+<script>
+(function () {
+  var API = 'https://api.github.com/repos/soul-builds/RoN-Fix/releases';
+  var $ = function (id) { return document.getElementById(id); };
+  var wantTest = location.hash === '#test';
+  function setupOf(r) { return (r.assets || []).filter(function (a) { return a.name === 'IRoN-Setup.exe'; })[0]; }
+  function ver(r) { return String(r.tag_name || '').replace(/^v/, ''); }
+  function mb(n) { return (n / 1048576).toFixed(1) + ' MB'; }
+  function json(url) { return fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
+  function jump() { var t = $('test'); t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.classList.add('flash'); }
+  Promise.all([json(API + '/latest'), json(API + '?per_page=15')]).then(function (res) {
+    var latest = res[0], all = res[1];
+    var s = setupOf(latest);
+    $('dl-meta').textContent = 'IRoN ' + ver(latest) + ' · IRoN-Setup.exe' + (s ? ' · ' + mb(s.size) : '') + ' · for Windows';
+    var test = all.filter(function (r) { return !r.draft && r.prerelease && setupOf(r) && r.published_at > latest.published_at; })
+                  .sort(function (a, b) { return a.published_at < b.published_at ? 1 : -1; })[0];
+    if (!test) {
+      if (wantTest) { $('dl-meta').textContent += ' · there is no test version right now: this is the newest'; }
+      return;
+    }
+    var ts = setupOf(test);
+    $('t-name').textContent = ver(test);
+    $('t-dl').textContent = 'Download the ' + ver(test) + ' test version';
+    $('t-dl').href = ts.browser_download_url;
+    $('t-meta').textContent = 'IRoN-Setup.exe · ' + mb(ts.size) + ' ·';
+    $('t-notes').href = test.html_url;
+    $('test').hidden = false;
+    if (wantTest) { jump(); }
+  }).catch(function () {
+    if (wantTest) {
+      $('t-text').textContent = 'The test version could not be looked up just now. You find it on the list of all versions: the newest one marked Pre-release.';
+      $('t-dl').textContent = 'All versions';
+      $('test').hidden = false;
+      jump();
+    }
+  });
+})();
+</script>
+</body>
+</html>
