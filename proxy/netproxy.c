@@ -41,7 +41,7 @@
  *        round trip over 400 ms: PlayFab), and never again in this game run with a player Steam fell back with.
  *        [steam] Transport=0 switches it off.
  *   v24: IRoN's gameplay fixes per match without the pack (gameswitch.c, "rules"): fix F, the code fixes and one
- *        collector per resource (M1-M3, user bugs #3/#4), with the game's own data, in every match whose players all
+ *        collector per resource (M1-M4, user bugs #3/#4), with the game's own data, in every match whose players all
  *        have them; the original game otherwise. [gamefix] Rules=1 (default), Solo=1 also alone.
  *        Stage 4 (steamcarry.c): in a match where every player carries every other, a player PlayFab loses stays
  *        while his game still reaches us over Steam. [steam] Survive=1.

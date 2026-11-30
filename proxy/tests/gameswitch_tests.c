@@ -33,6 +33,7 @@ static void gs_t_fill(void)
 		if (gs_sites[i].ctx)
 			gs_t_put(gs_sites[i].ctx_va, gs_sites[i].ctx);
 	}
+	gs_t_abs(gs_sites[GS_M4].va, 0xCBE338); /* M4's operand is an address: relocated like the game's */
 	gs_t_put(0x584637, "6683b84405000000756ce8caf549008bf085f6");
 	gs_t_put(0x5846AD, "6800000105b9"), gs_t_abs(0x5846B3, 0xEB4FD0), gs_t_put(0x5846B7, "e854d52300");
 	gs_t_put(GS_VA_XML, "558bec6aff68"), gs_t_abs(GS_VA_XML + 6, 0xAB0243), gs_t_put(GS_VA_XML + 10, "64a10000000050");
@@ -397,6 +398,8 @@ static void test_gameswitch(void)
 	check(w1 && *(unsigned *)gs_t(0x582B6B) == 0x4894 && *gs_t(0x582B6A) == 0x05 && *gs_t(0x609ABC) == 0xEB && *gs_t(0x624A9E) == 0xBC &&
 	          *gs_t(0x624A9D) == 0x05 && *gs_t(0x624A9F) == 0x16,
 	      "switch: pack code: fix F's operand 0x4894, G1 jmp, G5 notice 0x16BC, nothing beside them touched");
+	check(*(unsigned *)gs_t(0x60984E) == (unsigned)(UINT_PTR)(gs_t_exe() + (0xCBE340 - 0x400000u)) && *gs_t(0x60984D) == 0x05 && *gs_t(0x609852) == 0xcc,
+	      "switch: pack code: M4's operand is the relocated address of the radius-4 count, the instruction around it untouched");
 	check(g2[0] == 0xE9 && g2 + 5 + *(int *)(g2 + 1) == (unsigned char *)(void *)g2_thunk && g2[5] == 0x90 && g2[6] == 0x90 && g2[7] == 0xcc &&
 	          g3[0] == 0xE9 && g3 + 5 + *(int *)(g3 + 1) == (unsigned char *)(void *)g3_thunk && g3[5] == 0x90 && g3[8] == 0x90 && g3[9] == 0xcc &&
 	          g4[0] == 0xE9 && g4 + 5 + *(int *)(g4 + 1) == (unsigned char *)(void *)g4_thunk && g4[5] == 0xcc &&
@@ -641,7 +644,7 @@ static void test_gameswitch(void)
 	slots_valid = 0;
 }
 
-/* ---------------------------------------------------------------- M1-M3: one collector per resource */
+/* ---------------------------------------------------------------- M1-M4: one collector per resource */
 /* the game's lookup, faked: a tile's resource is tile x + 10 * tile y when x < 8, else none; the kind is 25 */
 static int sm_t_lookups;
 static int __stdcall sm_t_lookup(int x, int y, int owner, int want_index, int any)
@@ -734,7 +737,10 @@ static void test_slotfix(void)
 	/* the count, entered as the game enters it */
 	sm_count_thunk_t = (void *)sm_count_thunk;
 	rf_sm_count = (void *)sm_t_counted, rf_sm_skip = (void *)sm_t_skipped;
+	sm_t_rings[2] = 3;                                  /* the game's own cells: ring indexes 0..2 */
 	*(unsigned char **)(sm_t_frame + 0x20) = sm_t_unit; /* ebp = frame + 0x40: [ebp-0x20] */
+	int *ring = (int *)(void *)(sm_t_frame + 0x34);     /* [ebp-0xC]: the ring index of the cell being walked */
+	*ring = 1;
 	sm_good = 23, *(short *)(sm_t_unit + 0x94) = 1;
 	int c1 = sm_t_run(sm_t_frame + 0x40, 1000, 1536, 4) == 1 && sm_t_edx == 5 && sm_t_esi == 1000;
 	int c2 = sm_t_run(sm_t_frame + 0x40, 1536, 1536, 4) == 1 && sm_t_edx == 5 && sm_t_esi == 1536; /* the live case: same resource at the limit */
@@ -743,6 +749,19 @@ static void test_slotfix(void)
 	int c4 = sm_t_run(sm_t_frame + 0x40, 1536, 1536, 4) == 2 && sm_t_edx == 4 && sm_t_esi == 1536;
 	check(c1 && c2 && c3 && c4,
 	      "slots: under the summed reach counted as before; at or beyond it counted only for the same resource (the live 8-tile case); else not, registers kept");
+	/* M4: the cells beyond the game's own (ring index 3 and up) count only the same resource */
+	*ring = 2;
+	int o1 = sm_t_run(sm_t_frame + 0x40, 1000, 1536, 4) == 1 && sm_t_edx == 5;  /* the last of the game's cells: the distance rule */
+	*ring = 3;
+	int o2 = sm_t_run(sm_t_frame + 0x40, 1000, 1536, 4) == 2 && sm_t_edx == 4 && sm_t_esi == 1000; /* another resource, near: not counted */
+	*(short *)(sm_t_unit + 0x94) = 1;
+	*ring = 5;
+	int o3 = sm_t_run(sm_t_frame + 0x40, 2500, 1536, 4) == 1 && sm_t_edx == 5 && sm_t_esi == 2500; /* the live 3-cell case */
+	sm_good = -1;
+	int o4 = sm_t_run(sm_t_frame + 0x40, 1000, 1536, 4) == 2 && sm_t_edx == 4;
+	check(o1 && o2 && o3 && o4,
+	      "slots: in the cells M4 adds, a collector of the same resource counts at any distance; another resource does not, even within the summed reach");
+	*ring = 0, sm_t_rings[2] = 0;
 	sm_good = -1;
 }
 

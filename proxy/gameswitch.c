@@ -222,8 +222,15 @@ static int gs_fingerprint(const char *folder, unsigned *all, unsigned *two)
  *           0x609180 go through sm_lookup, which also asks the same function for the resource's index (4th argument
  *           1) and keeps it for the count below;
  *   M3:     at 0x609822 (cmp esi, eax / jge / inc edx: esi = distance, eax = threshold, edx = count, [ebp-0x20] = the
- *           other collector) a collector beyond the threshold is counted when its own resource (its ring index
- *           +0x94 from its position) is that same index.
+ *           other collector, [ebp-0xC] = the ring index of the map cell being walked) a collector beyond the threshold
+ *           is counted when its own resource (its ring index +0x94 from its position) is that same index;
+ *   M4:     the walk itself only covers the map cells (4 x 4 tiles) within radius 2 of the checked collector's cell
+ *           (`cmp eax, [0xCBE338]` at 0x60984C: the game's count of ring offsets within radius 2, 21), so two
+ *           collectors of one resource whose cells are 3 apart never see each other at all (seen live 2026-11-29:
+ *           Merchants at tiles (32,47) and (26,52) on one Obsidian, cells (8,11) and (6,13), both at full income;
+ *           brought up together, both had set up). M4 points the operand at the radius-4 count (0xCBE340, 69 cells,
+ *           16 tiles: more than two reaches of 4 tiles plus the resource), and in the cells beyond the game's own 21
+ *           only the same resource counts, so the distance rule still sees exactly the cells it saw.
  * The game's own consequences follow: a second Merchant is refused where it would set up ("You already have a ..."),
  * and two already standing share the income as the game shares it between neighbours. */
 static volatile int sm_good = -1;   /* the resource index of the last lookup in 0x609180: what the checked collector works */
@@ -265,18 +272,30 @@ int sm_same_good(const unsigned char *n)
 	return rf_sm_lookup(cx >> 2, cy >> 2, n[9], 1, 0) == sm_good;
 }
 
+/* is the other collector n counted? ring = the ring index of its map cell, dist / thr = the game's distance and
+ * threshold. In the game's own cells (radius 2) as the game counts it or for the same resource; in the cells M4 adds,
+ * only for the same resource. */
+int sm_count(int ring, int dist, int thr, const unsigned char *n) __asm__("sm_count");
+int sm_count(int ring, int dist, int thr, const unsigned char *n)
+{
+	if (ring < rf_sm_rings[2] && dist < thr)
+		return 1;
+	return sm_same_good(n);
+}
+
 /* M3: entered by a jump in place of `cmp esi, eax / jge +9 / inc edx` */
 __attribute__((naked)) static void sm_count_thunk(void)
 {
 	__asm__ volatile(
-		"cmpl %eax, %esi\n\t"
-		"jl 1f\n\t" /* within the summed reach: counted, as the game counts it */
 		"pushal\n\t"
 		"pushfl\n\t"
 		"cld\n\t"
-		"pushl -0x20(%ebp)\n\t"
-		"call sm_same_good\n\t"
-		"addl $4, %esp\n\t"
+		"pushl -0x20(%ebp)\n\t" /* the other collector */
+		"pushl %eax\n\t"        /* the threshold */
+		"pushl %esi\n\t"        /* the distance */
+		"pushl -0xc(%ebp)\n\t"  /* the ring index of the cell being walked */
+		"call sm_count\n\t"
+		"addl $16, %esp\n\t"
 		"movl %eax, sm_hit\n\t"
 		"popfl\n\t"
 		"popal\n\t"
@@ -289,7 +308,7 @@ __attribute__((naked)) static void sm_count_thunk(void)
 }
 
 /* ---------------------------------------------------------------- the code fixes: written for the pack, restored after */
-enum { GS_F, GS_G1, GS_G2, GS_G3, GS_G4, GS_G5, GS_G7, GS_H1, GS_M1, GS_M2, GS_M3, GS_NSITES };
+enum { GS_F, GS_G1, GS_G2, GS_G3, GS_G4, GS_G5, GS_G7, GS_H1, GS_M1, GS_M2, GS_M3, GS_M4, GS_NSITES };
 struct gs_site {
 	unsigned va;
 	int n;
@@ -310,13 +329,15 @@ static const struct gs_site gs_sites[GS_NSITES] = {
 	{ 0x6093B3, 5, "e8082b0500", 0x6093A6, "6a006a0052c1fe0256c1ff0257e8082b05008945e8", "M1 one collector per resource (lookup at the saved spot)" },
 	{ 0x6094CC, 5, "e8ef290500", 0x6094BB, "6a006a008bc68bcf52c1f802c1f9025051e8ef2905008945e8", "M2 one collector per resource (lookup in the search)" },
 	{ 0x609822, 5, "3bf07d0942", 0x609816, "0345ec8b55108d0440c1e0063bf07d0942895510eb03", "M3 one collector per resource (count)" },
+	/* the operand of `cmp eax, [0xCBE338]`: relocated with the exe, so gs_site_bytes() puts the real addresses in */
+	{ 0x60984E, 4, "38e3cb00", 0x609845, "8b45f4408945f43b05", "M4 one collector per resource (cells walked)" },
 };
 static unsigned char gs_offb[GS_NSITES][10], gs_onb[GS_NSITES][10];
 
 static void gs_site_bytes(void)
 {
 	void *thunk[GS_NSITES] = { 0, 0, (void *)g2_thunk, (void *)g3_thunk, (void *)g4_thunk, 0, (void *)g7_thunk, (void *)h1_thunk,
-		                       (void *)sm_lookup, (void *)sm_lookup, (void *)sm_count_thunk };
+		                       (void *)sm_lookup, (void *)sm_lookup, (void *)sm_count_thunk, 0 };
 	for (int i = 0; i < GS_NSITES; i++) {
 		const char *h = gs_sites[i].off;
 		for (int k = 0; k < gs_sites[i].n; k++, h += 2) {
@@ -335,6 +356,8 @@ static void gs_site_bytes(void)
 	rf_sm_rings = (const int *)(void *)gs_at(0xCBE330);
 	rf_sm_map = (unsigned char *const *)(void *)gs_at(0xC061D0);
 	rf_sm_count = gs_at(0x609827), rf_sm_skip = gs_at(0x60982F);
+	*(unsigned *)gs_offb[GS_M4] = (unsigned)(UINT_PTR)gs_at(0xCBE338); /* ring offsets within radius 2 (the game's) */
+	*(unsigned *)gs_onb[GS_M4] = (unsigned)(UINT_PTR)gs_at(0xCBE340);  /* within radius 4 */
 	gs_onb[GS_F][0] = 0x94, gs_onb[GS_F][1] = 0x48, gs_onb[GS_F][2] = 0, gs_onb[GS_F][3] = 0; /* add eax, 0x4894 */
 	gs_onb[GS_G1][0] = 0xEB;                                                                  /* je -> jmp */
 	gs_onb[GS_G5][0] = 0xBC;                                                                  /* notice 0x16BC */
