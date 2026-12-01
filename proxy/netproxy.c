@@ -47,6 +47,14 @@
  *        while his game still reaches us over Steam. [steam] Survive=1.
  *        Who the game waits for, in the match's message area (lobbyline.c, [match] WaitLines=1); Steam pings in the
  *        lobby's countdown summary; one line per crash with where it happened ([crash] Lines=1).
+ *   v25: fix J, no crash when the pathfinder's land/water check is asked about a point outside the map's cell array
+ *        (the crash of 2026-09-23; same answer as the game for every index inside it); fix K, no lobby crash on a
+ *        player whose name is still empty (the crash of 2026-10-09). Under [exefix] Enabled.
+ *        The game's own XAudio2 sound back-end (xasl.dll) in place of DirectSound (dssl.dll): [sound] XAudio2=1.
+ *        Gameplay fixes 2 (gameswitch.c, all or nobody, "r2"): R1 random nations from the generator's high bits (the
+ *        game uses its low bits: a random-vs-random 1v1 knows only 72 of 552 pairings), R2 the FFA spawn order's
+ *        tie-break likewise (an 8-player FFA had 30 orders, one in half the games), R3 the lobby slot shuffle seeded
+ *        from the game's generator instead of the constant 5489.
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -598,6 +606,77 @@ static int fi_apply(void)
 	return n;
 }
 
+/* fix J: simulation crash of 2026-09-23 on the user's PC (exe+0x209963; reverse/reports/Improvements and migration
+ * (2026-11-30).md). The pathfinder's land/water test N_compare_tile_terrain_flags (0x00609920, stdcall x1, y1, x2, y2,
+ * ret 0x10; called from 0x00684993, 0x0068577b and 0x006857ff) returns 0 for the same point or two cells of the same
+ * kind, else 1 (from water) or 2 (from land), reading the per-cell flags (map+0x138, width map+0x18, height map+0x1c)
+ * at width * y + x with no check. A point just off the map still lands INSIDE the array (the row before or after) and
+ * gives the same answer on every PC, so for every index inside the array the replacement reads exactly what the game
+ * reads, and patched and unpatched players agree. Only an index outside the array (the crash, or heap garbage on a
+ * luckier machine) is clamped to the nearest map cell, the same on every patched PC. Integer only, deterministic. */
+#define RVA_TILE_TRANSITION 0x209920
+#define RVA_MAP_PTR 0x8061d0 /* PTR_DAT_00c061d0: the map */
+static const unsigned char tile_transition_head[10] = {0x55, 0x8B, 0xEC, 0x51, 0x8B, 0x55, 0x08, 0x8B, 0x45, 0x14};
+static int tile_transition_logged;
+static unsigned tj_index(int x, int y, int w, int h, int clamp)
+{
+	if (clamp) {
+		x = x < 0 ? 0 : x >= w ? w - 1 : x;
+		y = y < 0 ? 0 : y >= h ? h - 1 : y;
+	}
+	return (unsigned)w * (unsigned)y + (unsigned)x; /* the game's own 32-bit arithmetic: IMUL, ADD */
+}
+static int __stdcall c_tile_transition(int x1, int y1, int x2, int y2)
+{
+	if (x1 == x2 && y1 == y2)
+		return 0;
+	const unsigned char *map = *(unsigned char *const *)(exe_base + RVA_MAP_PTR);
+	if (!map)
+		return 0;
+	int w = *(const int *)(map + 0x18), h = *(const int *)(map + 0x1c);
+	const unsigned short *cells = *(const unsigned short *const *)(map + 0x138);
+	if (w <= 0 || h <= 0 || !cells)
+		return 0;
+	unsigned n = (unsigned)w * (unsigned)h, a = tj_index(x1, y1, w, h, 0), b = tj_index(x2, y2, w, h, 0);
+	if (a >= n || b >= n) {
+		if (tile_transition_logged < 20)
+			logline("fix J: a path check off the map ((%d,%d) to (%d,%d); map %dx%d): nearest map cell used instead of reading "
+			        "outside the map%s", x1, y1, x2, y2, w, h, ++tile_transition_logged == 20 ? " (further ones not logged)" : "");
+		if (a >= n)
+			a = tj_index(x1, y1, w, h, 1);
+		if (b >= n)
+			b = tj_index(x2, y2, w, h, 1);
+	}
+	unsigned f1 = cells[a] & 0x30, f2 = cells[b] & 0x30;
+	if ((f1 == 0x20) == (f2 == 0x20))
+		return 0;
+	return (f1 != 0x20) + 1;
+}
+
+/* fix K: lobby crash of 2026-10-09 on the user's PC (exe+0x1bd267). C_check_local_connection_status (0x005bd190)
+ * appends the name of every player who is not connected yet to a status text. It takes the characters of the name
+ * string it got (0x00460c70) and, for the game's own empty-string form (no buffer), sets the pointer to 0
+ * (0x005bd265 XOR EDX,EDX) and then reads through it (0x005bd267 CMP word [EDX],0): a player whose name is still empty
+ * (joining, or just gone) crashes the lobby on that PC. One byte: the jump that leads to that case (0x005bd258 JZ +0x0b)
+ * now goes to the game's own "length 0" path at 0x005bd26d, which appends (NULL, 0); C_wstring_append_buffer
+ * (0x00429620) copies nothing for length 0. Lobby text only, nothing in the simulation. */
+#define RVA_CONN_STATUS_EMPTY 0x1bd254
+static const char conn_status_off[] = "8b1085d2740b0fb748068b028d1448eb0233d266833a00750433c0eb14";
+static const char conn_status_on[] = "8b1085d274130fb748068b028d1448eb0233d266833a00750433c0eb14";
+static int bytes_are(const unsigned char *p, const char *hex);
+static int write_code(unsigned char *p, const unsigned char *src, int n);
+/* 1 = written now, 2 = already there, 0 = other code: left alone */
+static int fk_apply(void)
+{
+	unsigned char *p = exe_base + RVA_CONN_STATUS_EMPTY;
+	if (bytes_are(p, conn_status_on))
+		return 2;
+	if (!bytes_are(p, conn_status_off))
+		return 0;
+	static const unsigned char to = 0x13;
+	return write_code(p + 5, &to, 1) ? 1 : 0;
+}
+
 static void apply_exe_patches(int selftest)
 {
 	static int done; /* once per process: a second pass would copy already-patched bytes */
@@ -638,6 +717,14 @@ static void apply_exe_patches(int selftest)
 		logline("fix I (building order crash) applied");
 	else
 		logline("fix I (building order crash): %d of 3 calls redirected (code at the others is not what was expected)", fi);
+	if (patch_jmp(RVA_TILE_TRANSITION, tile_transition_head, sizeof tile_transition_head, (void *)c_tile_transition))
+		logline("fix J (path check off the map) applied");
+	else
+		logline("fix J (path check off the map) NOT applied: code is not what was expected");
+	if (fk_apply())
+		logline("fix K (lobby crash on a player without a name) applied");
+	else
+		logline("fix K (lobby crash on a player without a name) NOT applied: code is not what was expected");
 }
 
 /* ------------------------------------------------------------------ fix A */
@@ -677,7 +764,8 @@ static void sl_wait_text(char *out, int final);
 static void sl_wait_over(void);
 static void sl_player_label(int player, char *out);
 static void sl_wait_line(int player, unsigned ms, char *out);
-static void sl_wait_back_line(char *out);
+static void sl_wait_back_line(char *out, int gone);
+static unsigned char *sl_wait_peer;    /* steamlink.c (core v25): the awaited player's network object, 0 = none */
 static void ms_show(const char *line); /* lobbyline.c: a line in the match's message area, this PC only */
 static int wait_shown;                 /* this wait's line is on the screen */
 static DWORD wait_line_at[8];          /* per player: when the last wait line was shown (at most one per 30 s) */
@@ -714,6 +802,20 @@ static int THISCALL w_waiting(void *self, int player, int ms)
 	return r;
 }
 
+/* 1 = that network object is in the network DLL's player list now (netsys +4 count, +8 entries, as peer_scan reads
+ * them), 0 = it is not (the player dropped or quit), -1 = not known */
+static int netsys_has_peer(void *self, const unsigned char *peer)
+{
+	unsigned char *cur[8];
+	int count = 0;
+	if (!peer || !safe_read((char *)self + 4, &count, 4) || count < 0 || count > 8 || (count && !safe_read((char *)self + 8, cur, 4 * count)))
+		return -1;
+	for (int i = 0; i < count; i++)
+		if (cur[i] == peer)
+			return 1;
+	return 0;
+}
+
 /* slot 15 check_pulse, every tick: notices that a wait has ended */
 static void telemetry_tick(void *self);
 static void snd_tick(void); /* quit-crash fix in memory (soundfix.c) */
@@ -732,11 +834,14 @@ static int THISCALL w_check_pulse(void *self)
 	}
 	if (wait_player >= 0 && GetTickCount() - wait_last_call > 1500) {
 		char st[512];
+		/* core v25: a wait also ends when the game drops the player (or he quits); his entry has then left the player
+		 * list, about 1.5 s before this (13:20 and 16:06 on 2026-11-30, both shown as "is back" before) */
+		int there = netsys_has_peer(self, sl_wait_peer);
 		sl_wait_text(st, 1);
-		logline("WAIT END player=%d (no wait call for 1.5 s)%s", wait_player, st);
+		logline("WAIT END player=%d (no wait call for 1.5 s%s)%s", wait_player, there == 0 ? "; that player has left the player list" : "", st);
 		if (wait_shown) {
 			char line[120];
-			sl_wait_back_line(line);
+			sl_wait_back_line(line, there < 0 ? -1 : !there);
 			ms_show(line);
 			logline("MATCH line: %s", line);
 			wait_shown = 0;
@@ -1754,11 +1859,13 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v24, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v25, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
 		snd_migrate(); /* before the game loads dssl.dll */
+		snd_xaudio2 = exe_ok && GetPrivateProfileIntA("sound", "XAudio2", 0, ini);
+		snd_switch_init(); /* also before: the game loads its sound DLL through the slot it changes */
 		if (warmed)
 			logline("startup: crypto warmed at load (BCryptGenRandom status 0x%08lx)", (unsigned long)warm_status);
 		else

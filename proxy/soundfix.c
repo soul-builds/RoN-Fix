@@ -77,11 +77,101 @@ static int snd_patch(unsigned char *base)
 	return 1;
 }
 
+/* ------------------------------------------------------------------ XAudio2 instead of DirectSound (core v25)
+ * The game ships two sound back-ends behind one interface (get_soundsys_object_ptr): dssl.dll (DirectSound, the one it
+ * loads) and xasl.dll (XAudio2, unused on PC; its name is in Data/internal_strings.xml next to xasl_uwp.dll). It loads
+ * every plug-in (network, sound, graphics) through one delay-load slot for LoadLibraryW, VA 0x00C8DC3C: the thunk
+ * 0x0040139D until the first call, LoadLibraryW itself after. With [sound] XAudio2=1 the core puts snd_load_library in
+ * that slot at start-up, before the game loads its sound DLL: a path ending in dssl.dll loads xasl.dll from the same
+ * folder instead (dssl.dll as usual if that fails); every other load passes through unchanged. Tried 2026-11-30 with
+ * tools/frida/sound_backend.py: xasl.dll comes up with Windows' own xaudio2_9.dll behind it, the game's sound system
+ * object lives in xasl.dll, the main menu ran 9 hours and the game quit without a crash. Sound only, nothing in the
+ * simulation. With XAudio2 in use the DirectSound quit-crash fix above has nothing to do. */
+#define SND_LOADLIB_SLOT_RVA 0x88dc3c /* the exe's delay-load slot for LoadLibraryW */
+#define SND_LOADLIB_THUNK_RVA 0x139d  /* what the slot holds until its first call */
+typedef HMODULE(WINAPI *snd_loadlib_fn)(LPCWSTR);
+static int snd_xaudio2;               /* [sound] XAudio2 */
+static int snd_on_xa;                 /* xasl.dll was loaded in place of dssl.dll */
+static snd_loadlib_fn snd_loadlib;    /* the real LoadLibraryW */
+
+/* path ends in "dssl.dll" (any case) as a whole file name; *at = where that name starts */
+static int snd_ends_dssl(const WCHAR *p, int *at)
+{
+	static const WCHAR want[] = L"dssl.dll";
+	int n = lstrlenW(p);
+	if (n < 8 || (n > 8 && p[n - 9] != L'\\' && p[n - 9] != L'/'))
+		return 0;
+	for (int i = 0; i < 8; i++) {
+		WCHAR c = p[n - 8 + i];
+		if (c >= L'A' && c <= L'Z')
+			c = (WCHAR)(c + 32);
+		if (c != want[i])
+			return 0;
+	}
+	*at = n - 8;
+	return 1;
+}
+
+static HMODULE WINAPI snd_load_library(LPCWSTR path)
+{
+	int at;
+	if (path && !snd_on_xa && snd_ends_dssl(path, &at) && at < MAX_PATH - 9) {
+		WCHAR xa[MAX_PATH];
+		lstrcpynW(xa, path, at + 1); /* the folder part (a copy loop here would become memcpy, which this DLL lacks) */
+		lstrcpyW(xa + at, L"xasl.dll");
+		HMODULE m = snd_loadlib(xa);
+		if (m) {
+			snd_on_xa = 1;
+			logline("SOUND XAudio2: the game's sound runs on its own xasl.dll (XAudio2) instead of dssl.dll (DirectSound)");
+			return m;
+		}
+		logline("SOUND XAudio2: xasl.dll could not be loaded (error %lu): the game's dssl.dll as usual", GetLastError());
+	}
+	return snd_loadlib(path);
+}
+
+/* at start-up, before the game loads its sound DLL: 1 = the slot now holds snd_load_library */
+static int snd_switch_init(void)
+{
+	char xa[MAX_PATH];
+	if (!snd_xaudio2)
+		return 0;
+	lstrcpyA(xa, dir), lstrcatA(xa, "xasl.dll");
+	if (GetFileAttributesA(xa) == INVALID_FILE_ATTRIBUTES) {
+		logline("SOUND XAudio2: there is no xasl.dll in the game folder: DirectSound as usual");
+		return 0;
+	}
+	if (GetModuleHandleA("dssl.dll") || GetModuleHandleA("xasl.dll")) {
+		logline("SOUND XAudio2: the game had loaded its sound DLL already: from the next start");
+		return 0;
+	}
+	HMODULE k32 = GetModuleHandleA("kernel32.dll"), kb = GetModuleHandleA("kernelbase.dll");
+	void *ll1 = k32 ? (void *)GetProcAddress(k32, "LoadLibraryW") : 0, *ll2 = kb ? (void *)GetProcAddress(kb, "LoadLibraryW") : 0;
+	void **slot = (void **)(exe_base + SND_LOADLIB_SLOT_RVA), *cur = 0;
+	if (!ll1 || !safe_read(slot, &cur, 4) || !(cur == exe_base + SND_LOADLIB_THUNK_RVA || cur == ll1 || (ll2 && cur == ll2))) {
+		logline("SOUND XAudio2: the game's library loader is not what was expected (%p): DirectSound as usual", cur);
+		return 0;
+	}
+	snd_loadlib = (snd_loadlib_fn)ll1;
+	void *fn = (void *)snd_load_library;
+	if (!write_code((unsigned char *)slot, (const unsigned char *)&fn, 4)) {
+		logline("SOUND XAudio2: could not change the game's library loader (error %lu): DirectSound as usual", GetLastError());
+		return 0;
+	}
+	logline("SOUND XAudio2 on ([sound] XAudio2=1): the game loads its own xasl.dll in place of dssl.dll");
+	return 1;
+}
+
 /* every check_pulse until decided: the game loads dssl.dll at start-up, long before anyone quits */
 static void snd_tick(void)
 {
 	if (snd_state)
 		return;
+	if (snd_on_xa) {
+		logline("SOUND the game's sound runs on XAudio2 (xasl.dll): the DirectSound quit-crash fix has nothing to do");
+		snd_state = -1;
+		return;
+	}
 	HMODULE m = GetModuleHandleA("dssl.dll");
 	if (!m)
 		return;

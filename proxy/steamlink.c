@@ -776,9 +776,17 @@ static void sl_wait_line(int player, unsigned ms, char *out)
 		hint = p->w_got ? ": their game still answers over Steam" : p->w_sent >= 3 ? ": no answer from their game over Steam either" : "";
 	wsprintfA(out, "IRoN: waiting for %s (%u s)%s", sl_wait_name, ms / 1000, hint);
 }
-static void sl_wait_back_line(char *out)
+/* the end of a wait. gone: 0 = that player is still in the game's player list (his turn data came), 1 = he is not
+ * (dropped or quit; before core v25 this said "is back" then too), -1 = not known */
+static void sl_wait_back_line(char *out, int gone)
 {
-	wsprintfA(out, "IRoN: %s is back", sl_wait_name[0] ? sl_wait_name : "the player");
+	const char *n = sl_wait_name[0] ? sl_wait_name : "the player";
+	if (gone > 0)
+		wsprintfA(out, "IRoN: %s has left the game", n);
+	else if (gone < 0)
+		wsprintfA(out, "IRoN: no longer waiting for %s", n);
+	else
+		wsprintfA(out, "IRoN: %s is back", n);
 }
 
 /* w_waiting, every pass of the game's wait loop (after 1 s): the game waits for `player` */
@@ -791,6 +799,7 @@ static void sl_wait_pass(int player, unsigned ms)
 	}
 	unsigned char *peer = sl_peer_of_player(player);
 	struct sl_peer *p = 0;
+	sl_wait_peer = peer; /* for the end of the wait: still in the player list, or gone */
 	sl_my_wait = player, sl_my_wait_ms = ms, sl_my_wait_at = now;
 	for (int k = 0; peer && k < SL_PEERS; k++)
 		if (slp[k].ptr == peer)
@@ -864,6 +873,7 @@ static void sl_wait_over(void)
 {
 	sl_wpeer = 0;
 	sl_my_wait = -1;
+	sl_wait_peer = 0;
 }
 
 #include "steamcarry.c" /* stages 2 and 3 (core v22): the game's traffic between IRoN players over Steam */

@@ -247,9 +247,21 @@ static void test_steam(void)
 	check(has(st, "0 of 3 pings answered") && has(st, "-> Steam link SILENT too"), "freeze watch: no answers during the wait -> SILENT verdict");
 	sl_wait_line(1, 4200, wl);
 	int silent_line = !lstrcmpA(wl, "IRoN: waiting for Bravo (4 s): no answer from their game over Steam either");
-	sl_wait_back_line(wl);
+	sl_wait_back_line(wl, 0);
 	check(silent_line && !lstrcmpA(wl, "IRoN: Bravo is back"), "wait lines: no answers over Steam either is said so; the end of the wait names him again");
+	sl_wait_back_line(wl, 1);
+	int left_line = !lstrcmpA(wl, "IRoN: Bravo has left the game");
+	sl_wait_back_line(wl, -1);
+	check(left_line && !lstrcmpA(wl, "IRoN: no longer waiting for Bravo"),
+	      "wait lines: a wait that ends because the player is gone says he has left the game (core v25: \"is back\" after two drops on 2026-11-30); not known: neutral");
+	/* which one: the awaited player's network object, noted by the wait, still in the player list or not */
+	int in_list = sl_wait_peer == peerB && netsys_has_peer(ns, sl_wait_peer) == 1;
+	set_list(1, peerA, 0); /* the game dropped him */
+	int gone = netsys_has_peer(ns, sl_wait_peer) == 0;
+	set_list(2, peerA, peerB);
 	sl_wait_over();
+	check(in_list && gone && netsys_has_peer(ns, 0) == -1 && sl_wait_peer == 0,
+	      "wait lines: the awaited player is looked up in the player list at the end of the wait: there, gone, or not known; forgotten after");
 	/* waiting for a player the Steam link has no entry for (no RoN-Fix 0.8+ there) */
 	sl_wait_pass(2, 1000);
 	sl_wait_text(st, 0);

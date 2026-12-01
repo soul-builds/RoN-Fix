@@ -130,3 +130,91 @@ static void test_soundfix(void)
 	check(s >= -1 && s <= 2 && count_of("Windows Smart App Control: ") == 1, "sound: Smart App Control's state is logged");
 	snd_state = 0, snd_base = 0, snd_orig_shutdown = 0;
 }
+
+/* ---------------------------------------------------------------- XAudio2 instead of DirectSound (core v25) */
+static WCHAR sw_t_asked[4][MAX_PATH];
+static int sw_t_calls, sw_t_xa_ok;
+static HMODULE WINAPI sw_t_loadlib(LPCWSTR p)
+{
+	if (sw_t_calls < 4)
+		lstrcpynW(sw_t_asked[sw_t_calls], p, MAX_PATH);
+	sw_t_calls++;
+	int n = lstrlenW(p);
+	if (n >= 8 && !lstrcmpiW(p + n - 8, L"xasl.dll"))
+		return sw_t_xa_ok ? (HMODULE)0x1000 : 0;
+	return (HMODULE)0x2000;
+}
+static void *sw_t_slot;
+
+static void test_soundswitch(void)
+{
+	int at = -1, a1 = snd_ends_dssl(L".\\dssl.dll", &at) && at == 2;
+	int a2 = snd_ends_dssl(L"C:\\Games\\RoN\\DSSL.DLL", &at) && at == 13;
+	int a3 = snd_ends_dssl(L"dssl.dll", &at) && at == 0;
+	int a4 = !snd_ends_dssl(L".\\xdssl.dll", &at) && !snd_ends_dssl(L".\\d3dgl.dll", &at) && !snd_ends_dssl(L"dssl.dllx", &at) &&
+	         !snd_ends_dssl(L"ssl.dll", &at);
+	check(a1 && a2 && a3 && a4, "sound switch: only a file named dssl.dll (any case, any folder) is the sound DLL");
+
+	/* the redirect */
+	snd_loadlib = sw_t_loadlib, snd_on_xa = 0, sw_t_calls = 0, sw_t_xa_ok = 1;
+	cap_clear();
+	HMODULE m1 = snd_load_library(L".\\dssl.dll");
+	int r1 = m1 == (HMODULE)0x1000 && sw_t_calls == 1 && !lstrcmpW(sw_t_asked[0], L".\\xasl.dll") && snd_on_xa == 1 &&
+	         count_of("SOUND XAudio2: the game's sound runs on its own xasl.dll") == 1;
+	sw_t_calls = 0;
+	HMODULE m2 = snd_load_library(L".\\d3dgl.dll"), m3 = snd_load_library(L".\\dssl.dll");
+	int r2 = m2 == (HMODULE)0x2000 && m3 == (HMODULE)0x2000 && sw_t_calls == 2 && !lstrcmpW(sw_t_asked[0], L".\\d3dgl.dll") &&
+	         !lstrcmpW(sw_t_asked[1], L".\\dssl.dll");
+	check(r1 && r2, "sound switch: the sound DLL's load takes xasl.dll from the same folder, once; every other load passes through unchanged");
+	snd_on_xa = 0, sw_t_calls = 0, sw_t_xa_ok = 0;
+	cap_clear();
+	HMODULE m4 = snd_load_library(L"C:\\G\\dssl.dll");
+	check(m4 == (HMODULE)0x2000 && sw_t_calls == 2 && !lstrcmpW(sw_t_asked[0], L"C:\\G\\xasl.dll") && !lstrcmpW(sw_t_asked[1], L"C:\\G\\dssl.dll") &&
+	          !snd_on_xa && count_of("xasl.dll could not be loaded") == 1,
+	      "sound switch: when xasl.dll does not load, the game gets its dssl.dll as usual");
+
+	/* the slot: written only over the known thunk (or LoadLibraryW itself), only with the setting and an xasl.dll there */
+	unsigned char *save_base = exe_base;
+	char saved_dir[MAX_PATH], base[MAX_PATH], xa[MAX_PATH];
+	lstrcpyA(saved_dir, dir);
+	GetTempPathA(MAX_PATH, base);
+	lstrcatA(base, "ronfix_sndswitch_test\\");
+	CreateDirectoryA(base, NULL);
+	lstrcpyA(dir, base);
+	lstrcpyA(xa, base), lstrcatA(xa, "xasl.dll");
+	DeleteFileA(xa);
+	exe_base = (unsigned char *)&sw_t_slot - SND_LOADLIB_SLOT_RVA;
+	sw_t_slot = exe_base + SND_LOADLIB_THUNK_RVA;
+	snd_xaudio2 = 0;
+	int s0 = snd_switch_init() == 0 && sw_t_slot == exe_base + SND_LOADLIB_THUNK_RVA;
+	snd_xaudio2 = 1;
+	cap_clear();
+	int s1 = snd_switch_init() == 0 && sw_t_slot == exe_base + SND_LOADLIB_THUNK_RVA && count_of("there is no xasl.dll") == 1;
+	HANDLE f = CreateFileA(xa, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+	if (f != INVALID_HANDLE_VALUE)
+		CloseHandle(f);
+	sw_t_slot = (void *)0x7700;
+	cap_clear();
+	int s2 = snd_switch_init() == 0 && sw_t_slot == (void *)0x7700 && count_of("not what was expected") == 1;
+	sw_t_slot = exe_base + SND_LOADLIB_THUNK_RVA;
+	cap_clear();
+	int s3 = snd_switch_init() == 1 && sw_t_slot == (void *)snd_load_library &&
+	         snd_loadlib == (snd_loadlib_fn)GetProcAddress(GetModuleHandleA("kernel32.dll"), "LoadLibraryW") &&
+	         count_of("SOUND XAudio2 on") == 1;
+	sw_t_slot = (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "LoadLibraryW");
+	int s4 = snd_switch_init() == 1 && sw_t_slot == (void *)snd_load_library;
+	check(s0 && s1 && s2 && s3 && s4,
+	      "sound switch: the loader slot changes only with [sound] XAudio2=1, an xasl.dll in the game folder and the known thunk or LoadLibraryW in it");
+	DeleteFileA(xa);
+	RemoveDirectoryA(base);
+	lstrcpyA(dir, saved_dir);
+	exe_base = save_base;
+
+	/* the quit-crash fix stands down once XAudio2 is in use */
+	snd_state = 0, snd_on_xa = 1;
+	cap_clear();
+	snd_tick();
+	check(snd_state == -1 && count_of("the DirectSound quit-crash fix has nothing to do") == 1,
+	      "sound switch: with XAudio2 in use the DirectSound quit-crash fix stands down, said once");
+	snd_state = 0, snd_on_xa = 0, snd_xaudio2 = 0, snd_loadlib = 0, sw_t_slot = 0;
+}

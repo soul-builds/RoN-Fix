@@ -56,7 +56,9 @@
 #define GS_ORIG_HASH 0xc2aa5921u  /* the game's own 13 files (Steam build of 2024-06-20) */
 #define GS_GRID_ORIG 0x1e664726u  /* damage grid, FNV-1a 32: a fresh original start (sha256 501b47ed...) */
 #define GS_GRID_PACK 0x42d62a29u  /* ... a start with pack 1 and fix F (sha256 bc3a34a4...) */
-#define GS_RULES 1                /* the rules (code fixes with the game's own data) this core carries */
+#define GS_RULES 2                /* the rules (code fixes with the game's own data) this core carries: 1 = core v24 (IRoN 1.2),
+                                   * 2 = core v25 (1.3: also R1-R4, random nations and spawn order). Compared exactly, so a
+                                   * 1.2 player and a 1.3 player never play a match with different rules. */
 #define GS_GRID_RULES 0x7b911a0au /* ... the game's own data and fix F: measured live 2026-11-29 (tools/frida/gameplay_switch.py
                                    * rulesgrid on the Steam install: fresh 1e664726, own files + F 7b911a0a, back 1e664726) */
 #define GS_NRFILES 6
@@ -307,8 +309,66 @@ __attribute__((naked)) static void sm_count_thunk(void)
 		"jmp *rf_sm_count\n");
 }
 
+/* ---------------------------------------------------------------- R: random nations and spawn order (rules 2, core v25)
+ * The game's shared generator (object at [0x00C06184], state at +0) is a 32-bit LCG, state = state * 0x19660D +
+ * 0x3C6EF35F, and C_random_int_in_range (0x00A39D70, thiscall lo, hi, ret 8) builds its answer from the LOW 16 bits of
+ * the new state (MOVZX EAX, CX): lo + ((state & 0xFFFF) * (hi - lo)) >> 16. In such a generator bit k repeats every
+ * 2^(k+1) draws (bit 0 alternates). Measured by replaying the game's own code (reverse/reports/Random nations and
+ * spawn order (2026-11-30).md):
+ *   R1: the random-nation roll (C_randomize_player_slot_values 0x0058A600, nine calls, each (0, 0xFFFF) % 24 or % the
+ *       size of a nation group) - in a random-vs-random 1v1 only 74 of the 552 nation pairings ever occur, each nation
+ *       meets 3-4 opponents, the most common pairing 8x its share;
+ *   R2: the group order of East Meets West and Warring States, the only two callers of N_build_player_assignments
+ *       (0x0068A960: equal groups, in an FFA every player, are swapped on value & 0x80000001, i.e. bit 0) - an 8-player
+ *       FFA there gets 30 of the 40,320 orders, one of them in half the games;
+ *   R3: the lobby slot shuffle (N_shuffle_player_slots 0x0058C1A0) seeds its Mersenne Twister with the constant 0x1571
+ *       (5489, the library's default) in every game;
+ *   R4 (found in the live test of 2026-11-30: "same color order of spawn every game"): who starts next to whom on
+ *       every map. C_game_setup_init (0x005AC190) builds the player order list (game settings +0x65C, 8 player
+ *       numbers) by drawing C_random_int_in_range(0, 0xFFFF) & 7 (call at 0x005ACDC2) until all 8 are taken, and
+ *       gives each player in that order the next point of the map's circle (teammates pulled in after). The low 3 bits
+ *       of this generator run one fixed cycle of all 8 (s -> 5s + 7 mod 8), so the list is always the same cycle,
+ *       7 6 1 0 3 2 5 4, from another start: the same neighbours in 99.99% of games (replayed).
+ * R1, R2 and R4 call c_rand_hi instead: the same generator step, the HIGH 16 bits of the new state (well mixed in this
+ * generator; R4 then meets all 5,040 circular orders of 8 players, none above 0.04%). R3 seeds the Twister with the
+ * shared generator's current state, read without advancing it. Each PC computes the same, so a match stays in sync -
+ * but only among PCs that all do it: rules 2, all or nobody. */
+typedef unsigned rng_state;
+static int THISCALL c_rand_hi(rng_state *rng, int lo, int hi)
+{
+	if (lo == hi)
+		return lo;
+	if (lo > hi) {
+		int t = lo;
+		lo = hi, hi = t;
+	}
+	unsigned s = *rng * 0x19660Du + 0x3C6EF35Fu;
+	*rng = s;
+	return lo + (int)(((s >> 16) * (unsigned)(hi - lo)) >> 16);
+}
+void *rf_rng_global __asm__("rf_rng_global"); /* VA 0x00C06184: -> the shared generator */
+void *rf_r3_back __asm__("rf_r3_back");       /* 0x0058C2B0: the Twister's seeding loop */
+/* R3: entered by a jump in place of `mov esi, 0x1571 / mov dword [ebp-0x13E4], 0x1571` (the seed and mt[0]) */
+__attribute__((naked)) static void r3_seed_thunk(void)
+{
+	__asm__ volatile(
+		"movl rf_rng_global, %esi\n\t"
+		"movl (%esi), %esi\n\t"     /* the generator object */
+		"testl %esi, %esi\n\t"
+		"jz 1f\n\t"
+		"movl (%esi), %esi\n\t"     /* its state, not advanced */
+		"jmp 2f\n"
+		"1:\n\t"
+		"movl $0x1571, %esi\n"      /* no generator: the game's own seed */
+		"2:\n\t"
+		"movl %esi, -0x13e4(%ebp)\n\t"
+		"jmp *rf_r3_back\n");
+}
+
 /* ---------------------------------------------------------------- the code fixes: written for the pack, restored after */
-enum { GS_F, GS_G1, GS_G2, GS_G3, GS_G4, GS_G5, GS_G7, GS_H1, GS_M1, GS_M2, GS_M3, GS_M4, GS_NSITES };
+enum { GS_F, GS_G1, GS_G2, GS_G3, GS_G4, GS_G5, GS_G7, GS_H1, GS_M1, GS_M2, GS_M3, GS_M4,
+	   GS_R1A, GS_R1B, GS_R1C, GS_R1D, GS_R1E, GS_R1F, GS_R1G, GS_R1H, GS_R1I, GS_R2, GS_R4, GS_R3, GS_NSITES };
+#define GS_IS_CALL(i) ((i) == GS_M1 || (i) == GS_M2 || ((i) >= GS_R1A && (i) <= GS_R4)) /* stay calls: return like the game's */
 struct gs_site {
 	unsigned va;
 	int n;
@@ -331,13 +391,30 @@ static const struct gs_site gs_sites[GS_NSITES] = {
 	{ 0x609822, 5, "3bf07d0942", 0x609816, "0345ec8b55108d0440c1e0063bf07d0942895510eb03", "M3 one collector per resource (count)" },
 	/* the operand of `cmp eax, [0xCBE338]`: relocated with the exe, so gs_site_bytes() puts the real addresses in */
 	{ 0x60984E, 4, "38e3cb00", 0x609845, "8b45f4408945f43b05", "M4 one collector per resource (cells walked)" },
+	/* R1: the nine calls of C_random_int_in_range(0, 0xFFFF) in the random-nation roll (each a CALL to exactly 0x00A39D70) */
+	{ 0x58A6BB, 5, "e8b0f64a00", 0, 0, "R1 random nations (roll 1)" },
+	{ 0x58A6E7, 5, "e884f64a00", 0, 0, "R1 random nations (roll 2)" },
+	{ 0x58A79C, 5, "e8cff54a00", 0, 0, "R1 random nations (roll 3)" },
+	{ 0x58A7C8, 5, "e8a3f54a00", 0, 0, "R1 random nations (roll 4)" },
+	{ 0x58A845, 5, "e826f54a00", 0, 0, "R1 random nations (roll 5)" },
+	{ 0x58A871, 5, "e8faf44a00", 0, 0, "R1 random nations (roll 6)" },
+	{ 0x58A91B, 5, "e850f44a00", 0, 0, "R1 random nations (roll 7)" },
+	{ 0x58A944, 5, "e827f44a00", 0, 0, "R1 random nations (roll 8)" },
+	{ 0x58A982, 5, "e8e9f34a00", 0, 0, "R1 random nations (roll 9)" },
+	{ 0x68AB5F, 5, "e80cf23a00", 0, 0, "R2 spawn order (tie-break)" },
+	/* R4: `push 0xffff / push 0 / call 0xA39D70 / mov ecx, eax / and ecx, 0x80000007` in C_game_setup_init */
+	{ 0x5ACDC2, 5, "e8a9cf4800", 0x5ACDBB, "68ffff00006a00e8a9cf48008bc881e107000080", "R4 start order around the map" },
+	{ 0x58C2A1, 15, "be71150000c7851cecffff71150000", 0x58C29A, "c7459cffffffff", "R3 lobby slot shuffle seed" },
 };
-static unsigned char gs_offb[GS_NSITES][10], gs_onb[GS_NSITES][10];
+static unsigned char gs_offb[GS_NSITES][16], gs_onb[GS_NSITES][16];
 
 static void gs_site_bytes(void)
 {
 	void *thunk[GS_NSITES] = { 0, 0, (void *)g2_thunk, (void *)g3_thunk, (void *)g4_thunk, 0, (void *)g7_thunk, (void *)h1_thunk,
 		                       (void *)sm_lookup, (void *)sm_lookup, (void *)sm_count_thunk, 0 };
+	for (int i = GS_R1A; i <= GS_R4; i++)
+		thunk[i] = (void *)c_rand_hi;
+	thunk[GS_R3] = (void *)r3_seed_thunk;
 	for (int i = 0; i < GS_NSITES; i++) {
 		const char *h = gs_sites[i].off;
 		for (int k = 0; k < gs_sites[i].n; k++, h += 2) {
@@ -346,7 +423,7 @@ static void gs_site_bytes(void)
 			gs_onb[i][k] = 0x90; /* a jump to the thunk, the rest of the replaced instructions as NOPs */
 		}
 		if (thunk[i]) {
-			gs_onb[i][0] = i == GS_M1 || i == GS_M2 ? 0xE8 : 0xE9; /* M1/M2 stay calls: sm_lookup returns like the game's function */
+			gs_onb[i][0] = GS_IS_CALL(i) ? 0xE8 : 0xE9; /* M1/M2 and R1/R2 stay calls: they return like the game's functions */
 			*(int *)(gs_onb[i] + 1) = (int)((unsigned char *)thunk[i] - (gs_at(gs_sites[i].va) + 5));
 		}
 	}
@@ -356,6 +433,7 @@ static void gs_site_bytes(void)
 	rf_sm_rings = (const int *)(void *)gs_at(0xCBE330);
 	rf_sm_map = (unsigned char *const *)(void *)gs_at(0xC061D0);
 	rf_sm_count = gs_at(0x609827), rf_sm_skip = gs_at(0x60982F);
+	rf_rng_global = gs_at(0xC06184), rf_r3_back = gs_at(0x58C2B0);
 	*(unsigned *)gs_offb[GS_M4] = (unsigned)(UINT_PTR)gs_at(0xCBE338); /* ring offsets within radius 2 (the game's) */
 	*(unsigned *)gs_onb[GS_M4] = (unsigned)(UINT_PTR)gs_at(0xCBE340);  /* within radius 4 */
 	gs_onb[GS_F][0] = 0x94, gs_onb[GS_F][1] = 0x48, gs_onb[GS_F][2] = 0, gs_onb[GS_F][3] = 0; /* add eax, 0x4894 */
@@ -898,6 +976,24 @@ static void gs_final(const char *what)
 		lt_show(LT_PRODUCT " gameplay fixes are on for this match: every player has them");
 }
 
+/* the decision from what PlayFab says now; logged when it changes */
+static void gs_retake(DWORD now)
+{
+	char why[128];
+	gs_last_read = now;
+	int want = gs_decide(td_lobby ? td_lobby : lf_game_lobby, why, sizeof why);
+	if (want != gs_decided || (want != GS_M_PACK && lstrcmpA(why, gs_why))) {
+		if (want == GS_M_PACK)
+			logline("GAMEPLAY pack %d ON for this lobby: every player has it ready (loaded when the match starts)", GS_PACK);
+		else if (want == GS_M_RULES && want != gs_decided)
+			logline("GAMEPLAY IRoN gameplay fixes %d ON for this lobby: every player has them (loaded when the match starts)", GS_RULES);
+		else if (want == GS_M_ORIG)
+			logline(gs_rules_ready ? "GAMEPLAY gameplay fixes off for this lobby: %s" : "GAMEPLAY pack off for this lobby: %s", why);
+		gs_decided = want;
+		lf_strcpy(gs_why, why, sizeof gs_why);
+	}
+}
+
 /* every lobby tick (lobby_tick, after lt_tick) */
 static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, DWORD now)
 {
@@ -942,6 +1038,11 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 		gs_pending = 0; /* cancelled: nothing was switched, nothing to undo */
 	if (countdown != gs_frozen) {
 		gs_frozen = countdown;
+		/* core v25: decided again at the very tick the countdown shows, from what PlayFab says then, not up to 250 ms
+		 * earlier. Every PC has applied the members' posts the host saw before starting it (PlayFab delivers a
+		 * lobby's updates in order), so a key that arrived just before the countdown counts on every PC alike. */
+		if (countdown)
+			gs_retake(now);
 		if (countdown && gs_decided >= 0)
 			gs_final(final[gs_decided]);
 	}
@@ -949,19 +1050,7 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 		return;
 	if (now - gs_last_read < 250)
 		return;
-	gs_last_read = now;
-	char why[128];
-	int want = gs_decide(td_lobby ? td_lobby : lf_game_lobby, why, sizeof why);
-	if (want != gs_decided || (want != GS_M_PACK && lstrcmpA(why, gs_why))) {
-		if (want == GS_M_PACK)
-			logline("GAMEPLAY pack %d ON for this lobby: every player has it ready (loaded when the match starts)", GS_PACK);
-		else if (want == GS_M_RULES && want != gs_decided)
-			logline("GAMEPLAY IRoN gameplay fixes %d ON for this lobby: every player has them (loaded when the match starts)", GS_RULES);
-		else if (want == GS_M_ORIG)
-			logline(gs_rules_ready ? "GAMEPLAY gameplay fixes off for this lobby: %s" : "GAMEPLAY pack off for this lobby: %s", why);
-		gs_decided = want;
-		lf_strcpy(gs_why, why, sizeof gs_why);
-	}
+	gs_retake(now);
 	if (gs_frozen && gs_decided >= 0)
 		gs_final(final[gs_decided]);
 }

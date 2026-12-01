@@ -509,6 +509,14 @@ static void test_gameswitch(void)
 	td_lob[1].ver = G1;
 	gs_tick(1, 0, 0, t + 1200);
 	check(off1 && gs_decided == 1 && count_of("GAMEPLAY pack 1 ON for this lobby") == 2, "switch: a player without it joins -> original, and who; he leaves -> the pack again");
+	td_lob[1].ver = "19:0.19"; /* core v25: changed 100 ms after the last read, as the countdown starts */
+	slots[0].v[10] = 2;
+	gs_tick(1, 0, 0, t + 1300);
+	int edge = gs_frozen && gs_decided == 0 && count_of("GAMEPLAY start countdown: the original game for this match (final)") == 1;
+	slots[0].v[10] = 1; /* the host cancels it */
+	td_lob[1].ver = G1;
+	gs_tick(1, 0, 0, t + 1400);
+	check(edge && !gs_frozen && !gs_pending, "switch: a change just before the countdown counts: decided again at the tick the countdown shows, then final");
 	slots[0].v[10] = 2; /* the host starts the countdown */
 	gs_tick(1, 0, 0, t + 1500);
 	td_lob[1].ver = 0;
@@ -765,6 +773,162 @@ static void test_slotfix(void)
 	sm_good = -1;
 }
 
+/* ---------------------------------------------------------------- R1-R3: random nations and spawn order (core v25) */
+/* the game's own C_random_int_in_range, for comparison: the same step, the LOW 16 bits */
+static int rt_low(unsigned *s, int lo, int hi)
+{
+	*s = *s * 0x19660Du + 0x3C6EF35Fu;
+	return lo + (int)(((*s & 0xFFFF) * (unsigned)(hi - lo)) >> 16);
+}
+/* distinct random-vs-random 1v1 nation pairs (of 24 x 23) over many seeds, rolled the way the game rolls them */
+static int rt_pairs(int hi_bits)
+{
+	static unsigned char seen_pair[24][24];
+	unsigned x = 12345;
+	int n = 0;
+	zero(seen_pair, sizeof seen_pair);
+	for (int g = 0; g < 20000; g++) {
+		x = x * 1103515245u + 12345u; /* a seed per game */
+		unsigned s = x ^ (x >> 13);
+		int a = -1, b = -1;
+		for (int k = 0; k < 2; k++)
+			for (int tries = 0; tries < 1000; tries++) {
+				int v = (hi_bits ? c_rand_hi(&s, 0, 0xFFFF) : rt_low(&s, 0, 0xFFFF)) % 24;
+				if (k == 0) {
+					a = v;
+					break;
+				}
+				if (v != a) {
+					b = v;
+					break;
+				}
+			}
+		if (b >= 0 && !seen_pair[a][b]) {
+			seen_pair[a][b] = 1;
+			n++;
+		}
+	}
+	return n;
+}
+/* R4: C_game_setup_init's player order list, replayed: draw (0, 0xFFFF) & 7 until all 8 player numbers are taken; the
+ * circular order (who sits between whom) as a number 0..5039 (the others' order after player 0, ranked) */
+static unsigned char rt_seen_circle[5040];
+static int rt_circle_rank(const int *order)
+{
+	int at = 0, rest[7], n = 0, rank = 0;
+	while (order[at] != 0)
+		at++;
+	for (int k = 1; k < 8; k++)
+		rest[n++] = order[(at + k) % 8];
+	for (int i = 0; i < 7; i++) { /* Lehmer code of the 7 others */
+		int smaller = 0;
+		for (int j = i + 1; j < 7; j++)
+			smaller += rest[j] < rest[i];
+		rank = rank * (7 - i) + smaller;
+	}
+	return rank;
+}
+static int rt_orders(int hi_bits, int games, int *top)
+{
+	static unsigned short count[5040];
+	int distinct = 0;
+	zero(rt_seen_circle, sizeof rt_seen_circle), zero(count, sizeof count);
+	*top = 0;
+	for (int gm = 0; gm < games; gm++) {
+		unsigned s = (unsigned)gm * 2654435761u + 12345u, taken = 0;
+		int order[8], n = 0;
+		while (n < 8) {
+			int v = (hi_bits ? c_rand_hi(&s, 0, 0xFFFF) : rt_low(&s, 0, 0xFFFF)) & 0x80000007;
+			if (!(taken & 1u << v)) {
+				taken |= 1u << v;
+				order[n++] = v;
+			}
+		}
+		int r = rt_circle_rank(order);
+		if (!rt_seen_circle[r])
+			rt_seen_circle[r] = 1, distinct++;
+		if (++count[r] > *top)
+			*top = count[r];
+	}
+	return distinct;
+}
+static unsigned char r3_t_frame[0x1400];
+static unsigned r3_t_obj[2];
+static unsigned *r3_t_global;
+unsigned r3_t_esi __asm__("r3_t_esi");
+void *r3_seed_thunk_t __asm__("r3_seed_thunk_t");
+/* r3_seed_thunk entered as the game enters it (ebp = its frame), leaving by its jump to the landing, which returns here */
+__attribute__((naked, used)) static void r3_t_run(void *ebp)
+{
+	__asm__ volatile(
+		"pushl %ebp\n\t"
+		"pushl %esi\n\t"
+		"movl 12(%esp), %ebp\n\t"
+		"call *r3_seed_thunk_t\n\t"
+		"popl %esi\n\t"
+		"popl %ebp\n\t"
+		"ret\n");
+}
+__attribute__((naked, used)) static void r3_t_landing(void) { __asm__ volatile("movl %esi, r3_t_esi\n\tret\n"); }
+
+static void test_rngfix(void)
+{
+	/* the replacement: the game's step, the high bits; equal bounds, swapped bounds */
+	int same = 1, inrange = 1;
+	unsigned s = 1, g = 1;
+	for (int i = 0; i < 5000; i++) {
+		unsigned before = s;
+		int v = c_rand_hi(&s, 0, 0xFFFF);
+		rt_low(&g, 0, 0xFFFF);
+		unsigned want = before * 0x19660Du + 0x3C6EF35Fu;
+		same &= s == want && g == s && v == (int)(((want >> 16) * 0xFFFFu) >> 16);
+		int w = c_rand_hi(&s, 10, 3);
+		g = s;
+		inrange &= w >= 3 && w <= 10;
+	}
+	unsigned k = 77;
+	int eq = c_rand_hi(&k, 5, 5) == 5 && k == 77;
+	check(same && inrange && eq, "rng: the replacement advances the game's generator exactly as the game does and answers from the high 16 bits");
+	int low = rt_pairs(0), high = rt_pairs(1);
+	char pm[200];
+	wsprintfA(pm, "rng: random-vs-random 1v1 rolled the game's way meets only a few of the 552 nation pairs (%d); with the high bits nearly all (%d)",
+	          low, high);
+	check(low < 120 && high > 540, pm);
+	int top_low = 0, top_high = 0;
+	int circles_low = rt_orders(0, 5000, &top_low), circles_high = rt_orders(1, 5000, &top_high);
+	wsprintfA(pm, "rng: R4, who starts next to whom: the player order drawn the game's way makes %d circle(s) of 5040, one in %d of 5000 games; "
+	              "with the high bits %d circles, none more than %d times",
+	          circles_low, top_low, circles_high, top_high);
+	check(circles_low <= 2 && top_low >= 4990 && circles_high > 2500 && top_high <= 8, pm);
+
+	/* R3: the Twister's seed is the shared generator's state, read and not advanced; the game's own seed without one */
+	rf_r3_back = (void *)r3_t_landing, r3_seed_thunk_t = (void *)r3_seed_thunk;
+	r3_t_global = r3_t_obj, r3_t_obj[0] = 0xDEADBEEFu;
+	rf_rng_global = (void *)&r3_t_global;
+	r3_t_esi = 0, *(unsigned *)(r3_t_frame + 0xc) = 0;
+	r3_t_run(r3_t_frame + 0x13f0); /* ebp - 0x13E4 = frame + 0xC */
+	int r1 = r3_t_esi == 0xDEADBEEFu && *(unsigned *)(r3_t_frame + 0xc) == 0xDEADBEEFu && r3_t_obj[0] == 0xDEADBEEFu;
+	r3_t_global = 0;
+	r3_t_run(r3_t_frame + 0x13f0);
+	int r2 = r3_t_esi == 0x1571 && *(unsigned *)(r3_t_frame + 0xc) == 0x1571;
+	check(r1 && r2, "rng: the slot shuffle's seed is the shared generator's state (not advanced), or the game's own 5489 without a generator");
+
+	/* the sites: R1/R2/R4 calls to the replacement, R3 a jump padded with NOPs to the end of the two instructions */
+	gs_site_bytes();
+	int calls = gs_sites[GS_R4].va == 0x5ACDC2 && gs_sites[GS_R4 - 1].va == 0x68AB5F && gs_sites[GS_R4 + 1].va == 0x58C2A1;
+	for (int i = GS_R1A; i <= GS_R4; i++) {
+		unsigned char *at = gs_at(gs_sites[i].va);
+		calls &= gs_onb[i][0] == 0xE8 && at + 5 + *(int *)(gs_onb[i] + 1) == (unsigned char *)(void *)c_rand_hi && gs_sites[i].n == 5 &&
+		         gs_offb[i][0] == 0xE8 && at + 5 + *(int *)(gs_offb[i] + 1) == gs_at(0xA39D70);
+	}
+	unsigned char *r3 = gs_at(gs_sites[GS_R3].va);
+	int jump = gs_onb[GS_R3][0] == 0xE9 && r3 + 5 + *(int *)(gs_onb[GS_R3] + 1) == (unsigned char *)(void *)r3_seed_thunk &&
+	           gs_onb[GS_R3][5] == 0x90 && gs_onb[GS_R3][14] == 0x90 && gs_offb[GS_R3][0] == 0xBE && gs_offb[GS_R3][14] == 0x00 &&
+	           rf_r3_back == gs_at(0x58C2B0) && rf_rng_global == gs_at(0xC06184);
+	check(calls && jump, "rng: the eleven rolls (R1, R2, R4) call the replacement instead of the game's 0xA39D70, the shuffle seed jumps to its thunk");
+	rf_rng_global = 0, rf_r3_back = 0;
+}
+
 /* ---------------------------------------------------------------- crash lines (core v24) */
 int cr_t_ret __asm__("cr_t_ret");
 int cr_t_esi __asm__("cr_t_esi");
@@ -855,17 +1019,17 @@ static void test_gamerules(void)
 	/* 1. what this PC says, and what older cores make of it */
 	lt_set_release(24, "1.2");
 	gs_ready = 0, gs_rules_ready = 1, gs_tag();
-	int t1 = !lstrcmpA(lt_val, "24:1.2::r1");
+	int t1 = !lstrcmpA(lt_val, "24:1.2::r2");
 	gs_ready = 1, gs_tag();
-	int t2 = !lstrcmpA(lt_val, "24:1.2:g1:r1");
+	int t2 = !lstrcmpA(lt_val, "24:1.2:g1:r2");
 	gs_ready = gs_rules_ready = 0, gs_tag();
 	int t3 = !lstrcmpA(lt_val, "24:1.2");
 	lt_set_release(24, "");
 	gs_rules_ready = 1, gs_tag();
-	int t4 = !lstrcmpA(lt_val, "24:::r1") && gs_rparse(lt_val) == 1;
+	int t4 = !lstrcmpA(lt_val, "24:::r2") && gs_rparse(lt_val) == 2;
 	lt_set_release(24, "1.2");
 	gs_tag();
-	check(t1 && t2 && t3 && t4, "rules: our lobby value gets a fourth part r1 (with an empty third part without the pack), and loses it when not ready");
+	check(t1 && t2 && t3 && t4, "rules: our lobby value gets a fourth part r2 (with an empty third part without the pack), and loses it when not ready");
 	check(gs_rparse("24:1.2::r1") == 1 && gs_rparse("24:1.2:g1:r1") == 1 && gs_rparse("25:1.3::r2:later") == 2 && gs_rparse("24:1.2::r12") == 12 &&
 	          !gs_rparse("24:1.2") && !gs_rparse("24:1.2:g1") && !gs_rparse("24:1.2:r1") && !gs_rparse("24:1.2::r") && !gs_rparse("24:1.2::r0") &&
 	          !gs_rparse("24:1.2::rx") && !gs_rparse("24:1.2::r123") && !gs_rparse("x:1.2::r1"),
@@ -908,17 +1072,19 @@ static void test_gamerules(void)
 	check(seven, "rules: the other seven data files (help.xml and the like) may differ: the rules only need the six the simulation is built from");
 	gs_init(gs_t_exe(), gs_t_dir);
 	unsigned char *sa = gs_t(GS_VA_SETUP_A);
-	check(gs_rules_ready && !gs_ready && !lstrcmpA(lt_val, "24:1.2::r1") && gs_sites_state(&bad) == 0 && gs_loaded == GS_M_ORIG &&
+	check(gs_rules_ready && !gs_ready && !lstrcmpA(lt_val, "24:1.2::r2") && gs_sites_state(&bad) == 0 && gs_loaded == GS_M_ORIG &&
 	          sa + 5 + *(int *)(sa + 1) == (unsigned char *)(void *)gs_setup_a && has_ci(gs_not, "switch=0"),
-	      "rules: no pack, Switch=0, everything else as expected -> this PC plays the rules (r1); the hooks are in, the fix sites stay original");
+	      "rules: no pack, Switch=0, everything else as expected -> this PC plays the rules (r2); the hooks are in, the fix sites stay original");
 	unsigned h1 = gs_t_code_hash();
 
 	/* 3. the decision */
-	static const char R1[] = "24:1.2::r1", GR[] = "24:1.2:g1:r1";
+	static const char R1[] = "25:1.3::r2", GR[] = "25:1.3:g1:r2";
+	gs_t_lobby(R1, "24:1.2::r1"); /* a 1.2 player plays rules 1: never mixed with rules 2 */
+	int d0 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 2 (or has not said so yet)");
 	gs_t_lobby(R1, R1);
-	int d1 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES;
+	int d1 = d0 && gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES;
 	gs_t_lobby(R1, "23:1.1");
-	int d2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 1 (or has not said so yet)");
+	int d2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 2 (or has not said so yet)");
 	gs_t_lobby(R1, 0);
 	int d3 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG;
 	gs_t_lobby(GR, GR);
@@ -930,10 +1096,10 @@ static void test_gamerules(void)
 	gs_ready = 0;
 	gs_t_lobby(R1, R1);
 	lf_strcpy(slots[3].a, "CCCC3333CCCC3333", 48);
-	int d7 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with IRoN gameplay fixes 1");
+	int d7 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with IRoN gameplay fixes 2");
 	gs_t_lobby(R1, R1);
 	check(d1 && d2 && d3 && d4 && d5 && d6 && d7,
-	      "rules: everyone r1 -> the rules; one player without them, or a human slot outside the lobby -> the original, and who; everyone with the pack -> the pack");
+	      "rules: everyone r2 -> the rules; one player without them (a 1.2 player's r1 included), or a human slot outside the lobby -> the original, and who; everyone with the pack -> the pack");
 
 	/* 4. in the lobby, and the match's set-up */
 	DWORD t = GetTickCount() - 20000;
@@ -949,7 +1115,7 @@ static void test_gamerules(void)
 	cap_clear();
 	gs_tick(1, 0, 1, t);
 	gs_tick(1, 0, 0, t + 300);
-	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 1 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
+	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 2 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
 	slots[0].v[10] = 2;
 	gs_tick(1, 0, 0, t + 600);
 	check(l1 && gs_frozen && count_of("GAMEPLAY start countdown: the IRoN gameplay fixes for this match (final)") == 1 && gs_t_said &&
@@ -959,7 +1125,7 @@ static void test_gamerules(void)
 	int reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == GS_M_RULES && gs_t_order == 12 && gs_t_f_seen == 0x4894 && gs_t_redirect_seen == 0 && gs_t_from_pack == 0 &&
 	          gs_sites_state(&bad) == 1 && gs_grid_seen == gs_grid_want[2] && gs_t_rec_is(5, 1, 2, 0) &&
-	          count_of("GAMEPLAY IRoN gameplay fixes 1 loaded for this session") == 1,
+	          count_of("GAMEPLAY IRoN gameplay fixes 2 loaded for this session") == 1,
 	      "rules: the match's set-up writes the code fixes, reloads the game's own files (no redirect) and checks the rules' damage grid");
 	gs_tick(0, 1, 0, t + 900);
 	slots[0].v[10] = 0;
@@ -976,14 +1142,14 @@ static void test_gamerules(void)
 	gs_solo = 0;
 	gs_t_setup((void *)gs_setup_a);
 
-	/* 6. the rules' grid is not what it must be -> back to the original, and this PC stops saying r1 */
+	/* 6. the rules' grid is not what it must be -> back to the original, and this PC stops saying r2 */
 	gs_grid_want[2] = gs_t_grid_of(0x55);
 	gs_solo = 1;
 	cap_clear();
 	again = gs_t_loads;
 	reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == GS_M_ORIG && !gs_rules_ready && gs_t_loads == again + 2 && gs_t_code_hash() == h1 && !lstrcmpA(lt_val, "24:1.2") &&
-	          count_of("GAMEPLAY switch FAILED: IRoN gameplay fixes 1 did not load as expected") == 1 && count_of("The original rules are loaded again") == 1,
+	          count_of("GAMEPLAY switch FAILED: IRoN gameplay fixes 2 did not load as expected") == 1 && count_of("The original rules are loaded again") == 1,
 	      "rules: the damage grid after loading is not the rules' -> the original loaded again, this PC stops announcing them, logged");
 	gs_grid_want[2] = 0;
 	gs_rules_ready = 1, gs_tag();

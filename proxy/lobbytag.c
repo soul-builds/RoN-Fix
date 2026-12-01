@@ -7,14 +7,23 @@
  *      "16:1.0"), next to ronfix_turn. Member keys without a leading '_' are invisible to the game on every PC
  *      (see turndelay.c), and a PC without RoN-Fix never posts either key;
  *   2. once a second while the lobby window is open, the members' keys are read: ronfix_ver = that release;
- *      only ronfix_turn = a release from 0.11 to 0.15, which did not say more; neither, for LT_GRACE_MS after the
- *      member appeared = no RoN-Fix (a first post can follow the joining by a few seconds);
+ *      only ronfix_turn = a release from 0.11 to 0.15, which did not say more. Neither (core v25, after a player
+ *      with IRoN 1.2 was called "without" on 2026-11-29): a game posts its slot only when its player changes
+ *      something (team, nation, ready), so a player who joins and touches nothing has posted nothing, IRoN or not
+ *      (18 s and "never" seen in one lobby). Then this PC's Steam link decides: a hello from that player's IRoN
+ *      names its release ("has IRoN 1.2", the log adds that it came over Steam). "Without" only when that player's
+ *      game HAS posted its slot (a key starting with '_', PFLobbyGetMemberPropertyKeys) without our key in it,
+ *      LT_GRACE_MS after the member appeared, and the Steam link (when this PC has one to that player) has given
+ *      up on it (24 s). Anything else is not known yet, and nothing is said about it. The Steam link only ever
+ *      changes these lines: what a match uses (gameswitch.c, turndelay.c) is decided from the keys alone, which
+ *      every PC sees alike;
  *   3. each player is announced once (again if what is known changes), and when the host's start countdown begins
  *      one line sums the lobby up:
  *        LOBBY tag: <name> has IRoN 1.0
  *        LOBBY tag: <name> has an older version (RoN-Fix 0.11 to 0.15)
  *        LOBBY tag: <name> plays without IRoN
  *        LOBBY tag: IRoN: 3 of 4 players have it; without: <name>
+ *        LOBBY tag: IRoN: 3 of 5 players have it; without: <name>; not known yet: <name>
  *      (players read "IRoN", the name since 1.0 = release 16; the releases up to 0.15 were called RoN-Fix)
  * The lines go to ronfix-net.log and, when lt_show is set, onto the screen of THIS PC only. Nothing is sent to the
  * other players beyond the member key, no name and no chat text is changed, and the simulation is not touched.
@@ -36,6 +45,7 @@ struct lt_member {
 	char id[40], vname[16]; /* PlayFab id; the release name that member posted ("0.18") */
 	DWORD since;            /* when we first saw that member in this lobby */
 	int state, told, here;  /* told: 0 nothing said yet, -1 said "without", else the state we announced */
+	int via_steam;          /* the state came from this PC's Steam link, not from the member's keys */
 };
 static struct lt_member ltm[LT_MEMBERS];
 static int lt_summed; /* the countdown's summary line is out */
@@ -129,18 +139,88 @@ static const char *lt_name(const char *id)
 	return 0;
 }
 
-/* what that member's keys say right now */
-static int lt_read_state(void *lobby, const void *key, char *vname, int cap)
+/* this PC's Steam link entry for the member with this PlayFab id; 0 = none (link off or broken: its entries never
+ * answer or give up; or that player has no Steam id: Xbox / Microsoft Store) */
+static const struct sl_peer *lt_sl_peer(const char *id)
+{
+	if (!sl_enabled || sl_broken)
+		return 0;
+	for (int k = 0; k < SL_PEERS; k++) {
+		const struct sl_peer *p = &slp[k];
+		int i = 0;
+		if (!p->ptr || p->self || p->id_len <= 0)
+			continue;
+		for (; i < p->id_len && id[i] && p->id[i] == (unsigned char)id[i]; i++)
+			;
+		if (i == p->id_len && !id[i])
+			return p;
+	}
+	return 0;
+}
+
+/* 1 = that member's game has posted its slot (some key starting with '_'): our key rides on that very post, so from
+ * then on a member without it has no IRoN. Without PlayFab's key list (never on the build we know): assumed, as
+ * before core v25. */
+static int lt_posted(void *lobby, const void *key)
+{
+	unsigned n = 0;
+	const char *const *keys = 0;
+	if (!td_get_member_keys)
+		return 1;
+	if (td_get_member_keys(lobby, key, &n, &keys) < 0 || !keys || n > 64)
+		return 0;
+	for (unsigned i = 0; i < n; i++) {
+		const char *k = 0;
+		char c = 0;
+		if (safe_read(keys + i, &k, 4) && k && safe_read(k, &c, 1) && c == '_')
+			return 1;
+	}
+	return 0;
+}
+
+/* the name players read for a release number from a Steam hello (which carries the number only); "" = not known */
+static void lt_relname(int rel, char *name, int cap)
+{
+	static const struct {
+		int rel;
+		const char *name;
+	} known[] = { { 16, "1.0" }, { 17, "1.1" }, { 18, "1.1" }, { 19, "1.2" }, { 20, "1.3" } };
+	char own[16];
+	name[0] = 0;
+	if (lt_val[0] && lt_parse(lt_val, own, sizeof own) == rel && own[0]) { /* the same release as ours */
+		lf_strcpy(name, own, cap);
+		return;
+	}
+	for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++)
+		if (known[i].rel == rel)
+			lf_strcpy(name, known[i].name, cap);
+}
+
+/* what is known about that member right now: its keys (what every PC sees), else this PC's Steam link to it, else
+ * "without" only once its game has posted its slot without our key and the Steam link has given up on it */
+static int lt_read_state(void *lobby, const void *key, const char *id, char *vname, int cap, int *via_steam)
 {
 	const char *v = 0;
 	char b[40];
-	vname[0] = 0;
+	vname[0] = 0, *via_steam = 0;
 	if (td_get_member_prop(lobby, key, LT_KEY, &v) >= 0 && v) {
 		read_cstr(v, b, sizeof b);
 		int rel = lt_parse(b, vname, cap);
 		return rel > LT_OLD ? rel : LT_OLD; /* a value we cannot read still means RoN-Fix is there */
 	}
-	return td_member_value(lobby, key) ? LT_OLD : LT_NONE;
+	if (td_member_value(lobby, key))
+		return LT_OLD;
+	const struct sl_peer *p = lt_sl_peer(id);
+	if (p && p->ready) { /* that player's IRoN answered our hello: it is there, whatever its game has posted */
+		*via_steam = 1;
+		if (p->release < 16)
+			return LT_OLD;
+		lt_relname(p->release, vname, cap);
+		return p->release;
+	}
+	if (!lt_posted(lobby, key) || (p && !p->gave_up))
+		return LT_UNKNOWN; /* its game has not posted its slot yet, or the Steam link is still trying */
+	return LT_NONE;
 }
 
 static void lt_announce(struct lt_member *m, const char *name)
@@ -154,20 +234,48 @@ static void lt_announce(struct lt_member *m, const char *name)
 		wsprintfA(line, "%s has " LT_PRODUCT " %s", name, m->vname);
 	else
 		wsprintfA(line, "%s has " LT_PRODUCT " (release %d)", name, m->state);
-	lt_say(line);
+	logline("LOBBY tag: %s%s", line, m->via_steam ? " (from the Steam link: its lobby data does not say it yet)" : "");
+	if (lt_show)
+		lt_show(line);
 	m->told = m->state == LT_NONE ? -1 : m->state;
+}
+
+/* "; without: A, B" for the members in that state (LT_NONE, or LT_UNKNOWN for anything below it), as many names as
+ * fit, then "and N more" */
+static void lt_list(char *line, int *n, int cap, const char *label, int none, int count)
+{
+	int listed = 0;
+	if (!count || *n + lstrlenA(label) + 16 >= cap)
+		return;
+	*n += wsprintfA(line + *n, "%s", label);
+	for (int i = 0; i < LT_MEMBERS; i++) {
+		if (!ltm[i].id[0] || !ltm[i].here || !lstrcmpA(ltm[i].id, lt_self) || (none ? ltm[i].state != LT_NONE : ltm[i].state >= LT_NONE))
+			continue;
+		const char *nm = lt_name(ltm[i].id);
+		if (!nm)
+			nm = "a player still joining";
+		if (*n + lstrlenA(nm) + 2 + 16 >= cap)
+			break; /* room kept for " and N more" */
+		*n += wsprintfA(line + *n, "%s %s", listed ? "," : "", nm);
+		listed++;
+	}
+	if (count > listed)
+		*n += wsprintfA(line + *n, "%s%d more", listed ? " and " : " ", count - listed);
 }
 
 /* when the host's countdown starts: the whole lobby in one line (only when somebody else is in it) */
 static void lt_summary(void)
 {
 	char line[240];
-	int all = 0, with = 0, n = 0, listed = 0;
+	int all = 0, with = 0, without = 0, n = 0;
 	for (int i = 0; i < LT_MEMBERS; i++) {
 		if (!ltm[i].id[0] || !ltm[i].here)
 			continue;
 		all++;
-		with += !lstrcmpA(ltm[i].id, lt_self) || ltm[i].state >= LT_OLD;
+		if (!lstrcmpA(ltm[i].id, lt_self) || ltm[i].state >= LT_OLD)
+			with++;
+		else if (ltm[i].state == LT_NONE)
+			without++;
 	}
 	if (all < 2)
 		return;
@@ -175,33 +283,17 @@ static void lt_summary(void)
 		lt_say(LT_PRODUCT ": every player in this lobby has it");
 		return;
 	}
-	n = wsprintfA(line, LT_PRODUCT ": %d of %d players have it; without:", with, all);
-	for (int i = 0; i < LT_MEMBERS && listed < 4; i++) {
-		if (!ltm[i].id[0] || !ltm[i].here || !lstrcmpA(ltm[i].id, lt_self) || ltm[i].state >= LT_OLD)
-			continue;
-		const char *nm = lt_name(ltm[i].id);
-		n += wsprintfA(line + n, "%s %s", listed ? "," : "", nm ? nm : "a player still joining");
-		listed++;
-	}
-	if (all - with > listed)
-		wsprintfA(line + n, " and %d more", all - with - listed);
+	n = wsprintfA(line, LT_PRODUCT ": %d of %d players have it", with, all);
+	lt_list(line, &n, sizeof line, "; without:", 1, without);
+	lt_list(line, &n, sizeof line, "; not known yet:", 0, all - with - without);
 	lt_say(line);
 }
 
 /* the Steam round trip to the member with this PlayFab id, ms (0 = not measured: no IRoN there, or no pong yet) */
 static unsigned lt_ping(const char *id)
 {
-	for (int k = 0; k < SL_PEERS; k++) {
-		const struct sl_peer *p = &slp[k];
-		int i = 0;
-		if (!p->ptr || p->self || !p->pong_at || p->id_len <= 0)
-			continue;
-		for (; i < p->id_len && id[i] && p->id[i] == (unsigned char)id[i]; i++)
-			;
-		if (i == p->id_len && !id[i])
-			return p->srtt ? p->srtt : 1;
-	}
-	return 0;
+	const struct sl_peer *p = lt_sl_peer(id);
+	return p && p->pong_at ? (p->srtt ? p->srtt : 1) : 0;
 }
 
 /* at the countdown, after the summary: the Steam pings to the other IRoN players (core v24), so a slow connection
@@ -268,13 +360,13 @@ static void lt_tick(int setup_open, int setup_opened_now, DWORD now)
 			m->since = now, m->state = LT_UNKNOWN, m->told = 0, m->vname[0] = 0;
 		}
 		m->here = 1;
-		m->state = lt_read_state(lobby, key, m->vname, sizeof m->vname);
+		m->state = lt_read_state(lobby, key, id, m->vname, sizeof m->vname, &m->via_steam);
 		if (!lstrcmpA(id, lt_self))
 			continue; /* this PC: nothing to tell ourselves */
 		const char *name = lt_name(id);
 		if (!name)
 			continue; /* not in the game's player list yet: wait for the name */
-		if (m->state >= LT_OLD ? m->told != m->state : (m->told == 0 && now - m->since >= LT_GRACE_MS))
+		if (m->state >= LT_OLD ? m->told != m->state : (m->state == LT_NONE && m->told == 0 && now - m->since >= LT_GRACE_MS))
 			lt_announce(m, name);
 	}
 	for (int i = 0; i < LT_MEMBERS; i++) /* gone: forget, so a player who comes back is announced again */

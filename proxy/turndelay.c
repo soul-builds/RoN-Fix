@@ -62,9 +62,11 @@ static void td_init(unsigned char *exe)
 typedef long(__stdcall *pf_get_member_prop_fn)(void *, const void *, const char *, const char **);
 typedef long(__stdcall *pf_get_members_fn)(void *, unsigned *, const void **);
 typedef long(__stdcall *pf_get_owner_fn)(void *, const void **);
+typedef long(__stdcall *pf_get_member_keys_fn)(void *, const void *, unsigned *, const char *const **);
 static pf_get_member_prop_fn td_get_member_prop;
 static pf_get_members_fn td_get_members;
 static pf_get_owner_fn td_get_owner;
+static pf_get_member_keys_fn td_get_member_keys; /* optional (lobbytag.c, core v25): which keys a member has posted */
 
 static int td_api(void)
 {
@@ -76,6 +78,7 @@ static int td_api(void)
 		td_get_member_prop = (pf_get_member_prop_fn)GetProcAddress(pf, "PFLobbyGetMemberProperty");
 		td_get_members = (pf_get_members_fn)GetProcAddress(pf, "PFLobbyGetMembers");
 		td_get_owner = (pf_get_owner_fn)GetProcAddress(pf, "PFLobbyGetOwner");
+		td_get_member_keys = (pf_get_member_keys_fn)GetProcAddress(pf, "PFLobbyGetMemberPropertyKeys");
 	}
 #endif
 	return td_get_member_prop && td_get_members && td_get_owner;
@@ -208,6 +211,29 @@ static int td_decide(void *lobby, char *why, int cap)
 static int td_countdown(void) { return td_frozen; }
 
 /* every lobby tick (lobby_tick, after slot_scan) */
+/* the decision from what PlayFab says now: the turn floor written, logged when it changes */
+static void td_retake(DWORD now)
+{
+	char why[128];
+	td_last_read = now;
+	int want = td_decide(td_lobby ? td_lobby : lf_game_lobby, why, sizeof why);
+	if (want != td_active) {
+		if (td_write_floor(want))
+			td_active = want;
+		else
+			logline("NET command delay: could NOT write the turn floor (%s)", want ? "short" : "game's own");
+	}
+	if (want != td_decided || (!want && lstrcmpA(why, td_why))) {
+		if (want)
+			logline("NET short command delay ON for this lobby: the host offers it and every player has RoN-Fix 0.11 "
+			        "(turn floor %u-%u ms)", td_min, td_max);
+		else
+			logline("NET short command delay off for this lobby: %s", why);
+		td_decided = want;
+		lf_strcpy(td_why, why, sizeof td_why);
+	}
+}
+
 static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now)
 {
 	if (setup_opened_now) {
@@ -236,6 +262,8 @@ static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now)
 		countdown |= slots[i].v[10] >= 2 && (slots[i].a[0] || slots[i].b[0]);
 	if (countdown != td_frozen) {
 		td_frozen = countdown;
+		if (countdown && td_capable)
+			td_retake(GetTickCount()); /* core v25: decided again at the tick the countdown shows (gameswitch.c, gs_tick) */
 		if (countdown && td_decided >= 0)
 			logline("NET start countdown: command delay %s for this match (final)", td_active ? "SHORT" : "the game's own");
 	}
@@ -244,24 +272,7 @@ static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now)
 	DWORD now = GetTickCount();
 	if (now - td_last_read < 250)
 		return;
-	td_last_read = now;
-	char why[128];
-	int want = td_decide(td_lobby ? td_lobby : lf_game_lobby, why, sizeof why);
-	if (want != td_active) {
-		if (td_write_floor(want))
-			td_active = want;
-		else
-			logline("NET command delay: could NOT write the turn floor (%s)", want ? "short" : "game's own");
-	}
-	if (want != td_decided || (!want && lstrcmpA(why, td_why))) {
-		if (want)
-			logline("NET short command delay ON for this lobby: the host offers it and every player has RoN-Fix 0.11 "
-			        "(turn floor %u-%u ms)", td_min, td_max);
-		else
-			logline("NET short command delay off for this lobby: %s", why);
-		td_decided = want;
-		lf_strcpy(td_why, why, sizeof td_why);
-	}
+	td_retake(now);
 	if (td_frozen && td_decided >= 0)
 		logline("NET start countdown: command delay %s for this match (final)", td_active ? "SHORT" : "the game's own");
 }

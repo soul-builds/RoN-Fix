@@ -8,8 +8,8 @@
 static unsigned char td_buf[TD_OFF_MAX + 0x10];
 
 /* the fake lobby: members with their ronfix_turn value (0 = never posted it) and, for lobbytag_tests.c, their
- * ronfix_ver value, and the owner */
-struct td_fake_member { const char *id, *val, *ver; };
+ * ronfix_ver value and whether their game has posted its slot (keys starting with '_'), and the owner */
+struct td_fake_member { const char *id, *val, *ver; int slot; };
 static struct td_fake_member td_lob[4];
 static unsigned td_nlob;
 static struct pf_key td_keys[4], td_owner_key;
@@ -34,6 +34,28 @@ static long __stdcall td_fake_member_prop(void *lobby, const void *member, const
 	for (unsigned i = 0; i < td_nlob; i++)
 		if (!lstrcmpA(id, td_lob[i].id)) {
 			*v = !lstrcmpA(key, "ronfix_turn") ? td_lob[i].val : !lstrcmpA(key, "ronfix_ver") ? td_lob[i].ver : 0;
+			return 0;
+		}
+	return (long)0x80070057; /* not a member */
+}
+/* PFLobbyGetMemberPropertyKeys: what a joined member has (name, platform...), the slot keys once its game posted its
+ * slot, and our keys when set */
+static const char *td_mkl[8];
+static long __stdcall td_fake_member_keys(void *lobby, const void *member, unsigned *n, const char *const **keys)
+{
+	(void)lobby;
+	const char *id = ((const struct pf_key *)member)->id;
+	for (unsigned i = 0; i < td_nlob; i++)
+		if (!lstrcmpA(id, td_lob[i].id)) {
+			unsigned k = 0;
+			td_mkl[k++] = "name", td_mkl[k++] = "platform";
+			if (td_lob[i].slot)
+				td_mkl[k++] = "_diff_1", td_mkl[k++] = "_steam_ready_1";
+			if (td_lob[i].val)
+				td_mkl[k++] = "ronfix_turn";
+			if (td_lob[i].ver)
+				td_mkl[k++] = "ronfix_ver";
+			*n = k, *keys = td_mkl;
 			return 0;
 		}
 	return (long)0x80070057; /* not a member */
@@ -255,6 +277,20 @@ static void test_turndelay(void)
 	td_tick(1, 0, 0); /* countdown seen; read throttled */
 	td_tick_now(1, 0, 0);
 	check(td_frozen && td_decided == 1 && td_is_short(), "delay: countdown seen before the first read -> decided once, then frozen");
+	td_tick_now(1, 0, 1);
+
+	/* 6b. core v25: what changed within 250 ms of the countdown still counts, it is decided again at that very tick */
+	td_lobby_ab("2", "1");
+	td_lobby = (void *)0x9000;
+	td_tick_now(1, 0, 0);
+	int was_short = td_active && td_is_short();
+	td_nlob = 3, td_lob[2].id = "CCCC3333CCCC3333", td_lob[2].val = 0;
+	slots[0].v[10] = 2;
+	cap_clear();
+	td_tick(1, 0, 0); /* inside the 250 ms rhythm */
+	check(was_short && td_frozen && !td_active && td_is_own() && count_of("start countdown: command delay the game's own for this match (final)") == 1,
+	      "delay: a change just before the countdown counts: decided again at the tick the countdown shows, then final");
+	slots[0].v[10] = 0;
 	td_tick_now(1, 0, 1);
 
 	/* 7. PlayFab says the lobby is gone: its handle is never used again */

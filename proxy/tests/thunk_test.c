@@ -205,14 +205,17 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_lobbyfix();
 	test_ghostroom();
 	test_soundfix();
+	test_soundswitch();
 	test_turndelay();
 	test_lobbytag();
 	test_lobbyline();
 	test_gameswitch();
 	test_gamerules();
 	test_slotfix();
+	test_rngfix();
 	test_crashlines();
 	test_exefix();
+	test_exefix_jk();
 	test_carry_core();
 	test_carry();
 	test_stage4();
