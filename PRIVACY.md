@@ -36,12 +36,15 @@ problem can be followed across games, but the name or ID cannot be read back fro
 
 ## Other network traffic
 
-IRoN also does two things that send no logs and no personal data:
+IRoN also does three things that send no logs and no personal data:
 
 - **Update checks:** about 20 seconds after the game starts, IRoN downloads its update list from GitHub
   (github.com/soul-builds/RoN-Fix), and new files from there when there is a new version. GitHub sees
   your IP address, as with any download. To switch this off, untick "Keep IRoN up to date" when you install, or
   set `Enabled=0` under `[update]` in `ronfix.ini`.
+- **Interface art pack:** when "Sharper interface art" is ticked in the setup, the setup downloads the pack list
+  and the art pack from GitHub (github.com/soul-builds/IRoN-packs). GitHub sees your IP address, as with any
+  download. Nothing else is sent. Untick the box to remove the pack.
 - **Connection checks with other players:** in a lobby or match, IRoN sends small test messages over Steam's
   network to the other players in the same game who also run IRoN. The messages contain IRoN's version
   number, counters and timings, and which player the game is waiting for. They measure whether Steam's network

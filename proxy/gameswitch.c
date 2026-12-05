@@ -56,7 +56,10 @@
 #define GS_ORIG_HASH 0xc2aa5921u  /* the game's own 13 files (Steam build of 2024-06-20) */
 #define GS_GRID_ORIG 0x1e664726u  /* damage grid, FNV-1a 32: a fresh original start (sha256 501b47ed...) */
 #define GS_GRID_PACK 0x42d62a29u  /* ... a start with pack 1 and fix F (sha256 bc3a34a4...) */
-#define GS_RULES 2                /* the rules (code fixes with the game's own data) this core carries: 1 = core v24 (IRoN 1.2),
+#define GS_RULES 3                /* the rules (code fixes with the game's own data) this core carries. 3 = core v26: the
+                                   * same fixes as 2, and the lobby's decision also holds for a load longer than 30 s
+                                   * (GS_PENDING_MS); a new number because a 1.3 (r2) PC would load the original game
+                                   * after such a load while this one loads the fixes. 1 = core v24 (IRoN 1.2),
                                    * 2 = core v25 (1.3: also R1-R4, random nations and spawn order). Compared exactly, so a
                                    * 1.2 player and a 1.3 player never play a match with different rules. */
 #define GS_GRID_RULES 0x7b911a0au /* ... the game's own data and fix F: measured live 2026-11-29 (tools/frida/gameplay_switch.py
@@ -76,7 +79,12 @@ enum { GS_M_ORIG = 0, GS_M_PACK = 1, GS_M_RULES = 2 };
 #define GS_VA_XML 0xA279E0u       /* C_xml_document_load_com */
 #define GS_VA_SETUP_A 0x584641u   /* e8 ca f5 49 00   call 0xA23C10 (new game) */
 #define GS_VA_SETUP_B 0x5846B7u   /* e8 54 d5 23 00   call 0x7C1C10 (saved game / recording) */
-#define GS_PENDING_MS 30000       /* a session set-up this long after the last countdown tick is not that match */
+#define GS_PENDING_MS 600000      /* a session set-up this long after the last countdown tick is not that match. Was 30 s
+                                   * until core v25 (IRoN 1.3): on 2026-12-01 an 8-player load reached the set-up 39 s after the
+                                   * countdown (one player 38 s behind at the first sync point), so an agreed match would
+                                   * have loaded the original game, and two PCs near the limit could even have split. The
+                                   * set-up comes on every PC at the same point of the load; with other players required
+                                   * (gs_needed) a later solo start never takes the decision, and a new lobby window clears it. */
 
 static int gs_switch, gs_solo;        /* [gamefix] Switch / Solo */
 static int gs_rules_on, gs_rules_ready; /* [gamefix] Rules; this PC can play the rules (code, hooks and data as they must be) */
@@ -832,7 +840,7 @@ static int gs_others(void)
 static int gs_needed(const char **why)
 {
 	static char buf[160];
-	int pending = gs_pending && gs_used_gen != gs_gen && GetTickCount() - gs_pending_at < GS_PENDING_MS;
+	int pending = gs_pending && gs_used_gen != gs_gen && gs_others() && GetTickCount() - gs_pending_at < GS_PENDING_MS;
 	gs_pending = 0;
 	if (pending) {
 		gs_used_gen = gs_gen, gs_await = 0; /* one lobby window starts one match */
@@ -1000,7 +1008,7 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 	static const char *const final[3] = { "the original game", "the gameplay pack", "the IRoN gameplay fixes" };
 	if (!gs_switch && !gs_rules_on)
 		return;
-	if (gs_await && now - gs_await_at >= 20000) {
+	if (gs_await && now - gs_await_at >= GS_PENDING_MS) { /* 20 s until core v26: shorter than a slow load */
 		gs_await = 0;
 		logline("GAMEPLAY note: a lobby closed during its start countdown and no session set-up followed. If a match did start, this PC is playing "
 		        "the rules that were loaded before (%s): please report this.", final[gs_loaded]);

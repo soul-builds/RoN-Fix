@@ -575,15 +575,30 @@ static void test_gameswitch(void)
 	cap_clear();
 	gs_tick(0, 1, 0, t + 51500);
 	gs_tick(0, 0, 0, t + 60000);
+	gs_tick(0, 0, 0, t + 51500 + 90000); /* a slow load is not "no set-up" (core v26; 20 s before) */
 	int early = count_of("GAMEPLAY note");
-	gs_tick(0, 0, 0, t + 71600);
+	gs_tick(0, 0, 0, t + 51500 + GS_PENDING_MS + 100);
 	check(count_of("GAMEPLAY for this match: gameplay pack 1") == 1 && !early && count_of("GAMEPLAY note: a lobby closed during its start countdown and no session set-up followed") == 1,
-	      "switch: lobby closed in its countdown: the match's mode is logged; if no set-up follows within 20 s, that is logged once");
+	      "switch: lobby closed in its countdown: the match's mode is logged; if no set-up follows within 10 minutes, that is logged once");
 	gs_pending_at = GetTickCount() - 40000, gs_pending = 1;
 	zero(seen, sizeof seen); /* back in the menu, alone */
 	gs_solo = 0;
 	reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == 0 && gs_t_loads == again, "switch: a countdown seen long ago does not count for a later single-player session");
+	/* core v26: a slow load (2026-12-01: the set-up came 39 s after the countdown, one player 38 s behind at the first
+	 * sync point) still uses the lobby's decision while other players are connected */
+	seen[0].ptr = gs_t_peer[0], seen[1].ptr = gs_t_peer[1]; /* this PC and one other player */
+	gs_gen++, gs_decided = GS_M_PACK, gs_pending = 1, gs_pending_at = GetTickCount() - 40000;
+	cap_clear();
+	reg = gs_t_setup((void *)gs_setup_a);
+	int slow = reg && gs_loaded == GS_M_PACK && count_of("multiplayer: every player in the lobby has the pack ready") == 1;
+	gs_pending = 1, gs_pending_at = GetTickCount() - 40000; /* the same lobby window's decision is not used twice */
+	cap_clear();
+	reg = gs_t_setup((void *)gs_setup_a);
+	int once = reg && gs_loaded == GS_M_ORIG && count_of("other players are connected, but no start countdown was seen") == 1;
+	check(slow && once, "switch: a load longer than 30 s still uses the lobby's decision (core v26), once per lobby window");
+	zero(seen, sizeof seen);
+	again = gs_t_loads;
 	slots[0].v[10] = 0;
 
 	/* 12. alone: [gamefix] Solo decides; the saved-game path goes through the same switch */
@@ -1019,14 +1034,14 @@ static void test_gamerules(void)
 	/* 1. what this PC says, and what older cores make of it */
 	lt_set_release(24, "1.2");
 	gs_ready = 0, gs_rules_ready = 1, gs_tag();
-	int t1 = !lstrcmpA(lt_val, "24:1.2::r2");
+	int t1 = !lstrcmpA(lt_val, "24:1.2::r3");
 	gs_ready = 1, gs_tag();
-	int t2 = !lstrcmpA(lt_val, "24:1.2:g1:r2");
+	int t2 = !lstrcmpA(lt_val, "24:1.2:g1:r3");
 	gs_ready = gs_rules_ready = 0, gs_tag();
 	int t3 = !lstrcmpA(lt_val, "24:1.2");
 	lt_set_release(24, "");
 	gs_rules_ready = 1, gs_tag();
-	int t4 = !lstrcmpA(lt_val, "24:::r2") && gs_rparse(lt_val) == 2;
+	int t4 = !lstrcmpA(lt_val, "24:::r3") && gs_rparse(lt_val) == 3;
 	lt_set_release(24, "1.2");
 	gs_tag();
 	check(t1 && t2 && t3 && t4, "rules: our lobby value gets a fourth part r2 (with an empty third part without the pack), and loses it when not ready");
@@ -1072,19 +1087,19 @@ static void test_gamerules(void)
 	check(seven, "rules: the other seven data files (help.xml and the like) may differ: the rules only need the six the simulation is built from");
 	gs_init(gs_t_exe(), gs_t_dir);
 	unsigned char *sa = gs_t(GS_VA_SETUP_A);
-	check(gs_rules_ready && !gs_ready && !lstrcmpA(lt_val, "24:1.2::r2") && gs_sites_state(&bad) == 0 && gs_loaded == GS_M_ORIG &&
+	check(gs_rules_ready && !gs_ready && !lstrcmpA(lt_val, "24:1.2::r3") && gs_sites_state(&bad) == 0 && gs_loaded == GS_M_ORIG &&
 	          sa + 5 + *(int *)(sa + 1) == (unsigned char *)(void *)gs_setup_a && has_ci(gs_not, "switch=0"),
-	      "rules: no pack, Switch=0, everything else as expected -> this PC plays the rules (r2); the hooks are in, the fix sites stay original");
+	      "rules: no pack, Switch=0, everything else as expected -> this PC plays the rules (r3); the hooks are in, the fix sites stay original");
 	unsigned h1 = gs_t_code_hash();
 
 	/* 3. the decision */
-	static const char R1[] = "25:1.3::r2", GR[] = "25:1.3:g1:r2";
+	static const char R1[] = "25:1.3.1::r3", GR[] = "25:1.3.1:g1:r3";
 	gs_t_lobby(R1, "24:1.2::r1"); /* a 1.2 player plays rules 1: never mixed with rules 2 */
-	int d0 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 2 (or has not said so yet)");
+	int d0 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 3 (or has not said so yet)");
 	gs_t_lobby(R1, R1);
 	int d1 = d0 && gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES;
 	gs_t_lobby(R1, "23:1.1");
-	int d2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 2 (or has not said so yet)");
+	int d2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 3 (or has not said so yet)");
 	gs_t_lobby(R1, 0);
 	int d3 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG;
 	gs_t_lobby(GR, GR);
@@ -1096,7 +1111,7 @@ static void test_gamerules(void)
 	gs_ready = 0;
 	gs_t_lobby(R1, R1);
 	lf_strcpy(slots[3].a, "CCCC3333CCCC3333", 48);
-	int d7 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with IRoN gameplay fixes 2");
+	int d7 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with IRoN gameplay fixes 3");
 	gs_t_lobby(R1, R1);
 	check(d1 && d2 && d3 && d4 && d5 && d6 && d7,
 	      "rules: everyone r2 -> the rules; one player without them (a 1.2 player's r1 included), or a human slot outside the lobby -> the original, and who; everyone with the pack -> the pack");
@@ -1115,7 +1130,7 @@ static void test_gamerules(void)
 	cap_clear();
 	gs_tick(1, 0, 1, t);
 	gs_tick(1, 0, 0, t + 300);
-	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 2 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
+	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 3 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
 	slots[0].v[10] = 2;
 	gs_tick(1, 0, 0, t + 600);
 	check(l1 && gs_frozen && count_of("GAMEPLAY start countdown: the IRoN gameplay fixes for this match (final)") == 1 && gs_t_said &&
@@ -1125,7 +1140,7 @@ static void test_gamerules(void)
 	int reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == GS_M_RULES && gs_t_order == 12 && gs_t_f_seen == 0x4894 && gs_t_redirect_seen == 0 && gs_t_from_pack == 0 &&
 	          gs_sites_state(&bad) == 1 && gs_grid_seen == gs_grid_want[2] && gs_t_rec_is(5, 1, 2, 0) &&
-	          count_of("GAMEPLAY IRoN gameplay fixes 2 loaded for this session") == 1,
+	          count_of("GAMEPLAY IRoN gameplay fixes 3 loaded for this session") == 1,
 	      "rules: the match's set-up writes the code fixes, reloads the game's own files (no redirect) and checks the rules' damage grid");
 	gs_tick(0, 1, 0, t + 900);
 	slots[0].v[10] = 0;
@@ -1149,7 +1164,7 @@ static void test_gamerules(void)
 	again = gs_t_loads;
 	reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == GS_M_ORIG && !gs_rules_ready && gs_t_loads == again + 2 && gs_t_code_hash() == h1 && !lstrcmpA(lt_val, "24:1.2") &&
-	          count_of("GAMEPLAY switch FAILED: IRoN gameplay fixes 2 did not load as expected") == 1 && count_of("The original rules are loaded again") == 1,
+	          count_of("GAMEPLAY switch FAILED: IRoN gameplay fixes 3 did not load as expected") == 1 && count_of("The original rules are loaded again") == 1,
 	      "rules: the damage grid after loading is not the rules' -> the original loaded again, this PC stops announcing them, logged");
 	gs_grid_want[2] = 0;
 	gs_rules_ready = 1, gs_tag();

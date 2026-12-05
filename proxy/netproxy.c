@@ -54,7 +54,13 @@
  *        Gameplay fixes 2 (gameswitch.c, all or nobody, "r2"): R1 random nations from the generator's high bits (the
  *        game uses its low bits: a random-vs-random 1v1 knows only 72 of 552 pairings), R2 the FFA spawn order's
  *        tie-break likewise (an 8-player FFA had 30 orders, one in half the games), R3 the lobby slot shuffle seeded
- *        from the game's generator instead of the constant 5489.
+ *        from the game's generator instead of the constant 5489, R4 the start order around the map (always the same
+ *        circle of neighbours) from the high bits. Lobby lines: "without IRoN" only when sure (the Steam link counts);
+ *        the end of a wait says "has left the game" for a dropped player. (IRoN 1.3, release 20.)
+ *   v26: gameplay fixes 3 ("r3"): the same fixes, and the lobby's decision also holds when the match takes longer
+ *        than 30 s to load (a slow 8-player load took 39 s on 2026-12-01: an agreed match would have loaded the
+ *        original game). A new number, so it never plays the fixes with 1.3's r2. The end of a wait also says "has
+ *        left the game" when the game cleared the dropped player's entry before its wait loop's last pass.
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -1552,7 +1558,9 @@ static pf_leave_fn pf_leave_orig;
 
 #include "lobbyfix.c" /* host-only lobby fixes: real kick on boot, ban list, ready spam */
 #include "ghostroom.c" /* leave the lobby a failed Create left behind */
+#include "uiscale.c" /* [display] UIScale: the interface drawn larger on big screens */
 #include "soundfix.c" /* quit-crash fix on the game's own dssl.dll, in memory */
+#include "soundpack.c" /* [sound] Pack: the IRoN sound pack, read in place of the game's own sounds */
 
 static long __stdcall w_pf_start(void *h, unsigned *count, const void *const **changes)
 {
@@ -1791,6 +1799,35 @@ static void lobby_tick(void *self)
 	gs_tick(setup != 0, closed_now, opened_now, now);
 }
 
+/* ------------------------------------------------------------------ settings: new defaults for installed copies */
+/* Every IRoN feature on by default (user's decision, 2026-12-03): the short command delay, the Steam transport also
+ * with players without IRoN, the gameplay fixes in single-player, DirectMusic at 48 kHz and the interface size
+ * dropdowns. The code's defaults below cover a ronfix.ini without the key. But installed copies keep their
+ * ronfix.ini, and the setup's merge only adds missing keys, so an older ini that has the key at its old default
+ * ("0") would keep it off: once per PC ([ronfix] Defaults below 1), each such key gets the new value. A key at any
+ * other value (the player's own), or missing, is left alone. No ronfix.ini: nothing written. Returns the keys set. */
+static const struct cfg_change {
+	const char *sec, *key, *old, *val;
+} cfg_changes[] = {
+	{ "netfix", "ShortDelay", "0", "1" }, { "steam", "Mixed", "0", "1" },     { "gamefix", "Solo", "0", "1" },
+	{ "sound", "MixRate", "0", "48000" },  { "display", "UIScale", "0", "1" },
+};
+#define CFG_DEFAULTS 1
+static int cfg_migrate(const char *ini)
+{
+	if (GetFileAttributesA(ini) == INVALID_FILE_ATTRIBUTES || GetPrivateProfileIntA("ronfix", "Defaults", 0, ini) >= CFG_DEFAULTS)
+		return 0;
+	int n = 0;
+	for (unsigned k = 0; k < sizeof cfg_changes / sizeof cfg_changes[0]; k++) {
+		char v[16];
+		GetPrivateProfileStringA(cfg_changes[k].sec, cfg_changes[k].key, "\x01", v, sizeof v, ini);
+		if (!lstrcmpA(v, cfg_changes[k].old) && WritePrivateProfileStringA(cfg_changes[k].sec, cfg_changes[k].key, cfg_changes[k].val, ini))
+			n++;
+	}
+	WritePrivateProfileStringA("ronfix", "Defaults", "1", ini);
+	return n;
+}
+
 /* ------------------------------------------------------------------ the one real export */
 __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 {
@@ -1811,6 +1848,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 		exe_base = (unsigned char *)GetModuleHandleA(NULL);
 		exe_ok = build_is(exe_base, EXE_TIMESTAMP, EXE_IMAGESIZE);
+		int cfg_set = cfg_migrate(ini); /* before any setting is read */
 		report_ms = (int)GetPrivateProfileIntA("netfix", "WaitReportSeconds", 20, ini) * 1000;
 		tel_interval_ms = (int)GetPrivateProfileIntA("telemetry", "Interval", 10, ini) * 1000;
 		probe_steamnet = (int)GetPrivateProfileIntA("probe", "SteamNet", 0, ini);
@@ -1822,18 +1860,18 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		lt_enabled = (int)GetPrivateProfileIntA("lobby", "Tags", 1, ini);
 		ls_enabled = (int)GetPrivateProfileIntA("lobby", "TagLines", 1, ini);
 		ms_enabled = (int)GetPrivateProfileIntA("match", "WaitLines", 1, ini);
-		td_host_wants = (int)GetPrivateProfileIntA("netfix", "ShortDelay", 0, ini);
+		td_host_wants = (int)GetPrivateProfileIntA("netfix", "ShortDelay", 1, ini);
 		td_min = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMin", 200, ini);
 		td_max = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMax", 300, ini);
 		gs_switch = (int)GetPrivateProfileIntA("gamefix", "Switch", 0, ini);
-		gs_solo = (int)GetPrivateProfileIntA("gamefix", "Solo", 0, ini);
+		gs_solo = (int)GetPrivateProfileIntA("gamefix", "Solo", 1, ini);
 		gs_rules_on = (int)GetPrivateProfileIntA("gamefix", "Rules", 1, ini);
 		lstrcpyA(lf_ban_path, dir);
 		lstrcatA(lf_ban_path, "ronfix-bans.txt");
 		sl_enabled = (int)GetPrivateProfileIntA("steam", "Shadow", 1, ini);
 		sl_mirror = (int)GetPrivateProfileIntA("steam", "Mirror", 0, ini);
 		sl_transport = (int)GetPrivateProfileIntA("steam", "Transport", 1, ini); /* stage 2: carry over Steam (on since release 18; each match decides by itself) */
-		sl_mixed = sl_transport && (int)GetPrivateProfileIntA("steam", "Mixed", 0, ini); /* stage 3: also with players without it */
+		sl_mixed = sl_transport && (int)GetPrivateProfileIntA("steam", "Mixed", 1, ini); /* stage 3: also with players without it */
 		sl_selftest = (sl_mirror || sl_transport) && (int)GetPrivateProfileIntA("steam", "SelfTest", 0, ini); /* one-PC testing only */
 		sc_carry_now = sl_selftest && sl_transport && (int)GetPrivateProfileIntA("steam", "CarryNow", 0, ini);
 		s4_on = sl_transport && (int)GetPrivateProfileIntA("steam", "Survive", 1, ini); /* stage 4: keep players PlayFab lost */
@@ -1859,12 +1897,17 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v25, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v27, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
+		if (cfg_set > 0)
+			logline("settings: %d key(s) of an older ronfix.ini set to IRoN's new defaults, once ([ronfix] Defaults=%d)", cfg_set, CFG_DEFAULTS);
 		snd_migrate(); /* before the game loads dssl.dll */
 		snd_xaudio2 = exe_ok && GetPrivateProfileIntA("sound", "XAudio2", 0, ini);
+		snd_mixrate = exe_ok ? GetPrivateProfileIntA("sound", "MixRate", 48000, ini) : 0;
+		uis_init(ini); /* before the game loads d3dgl.dll: the exe's parts now, d3dgl's as it loads */
+		spk_init(ini); /* before the game reads its sounds: the sound pack, if the setup unpacked it */
 		snd_switch_init(); /* also before: the game loads its sound DLL through the slot it changes */
 		if (warmed)
 			logline("startup: crypto warmed at load (BCryptGenRandom status 0x%08lx)", (unsigned long)warm_status);

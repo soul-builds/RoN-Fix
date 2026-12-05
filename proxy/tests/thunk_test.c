@@ -11,9 +11,9 @@
 
 static char *out; static int out_left, fails, passes;
 static void say(const char *s) { while (*s && out_left > 1) { *out++ = *s++; out_left--; } *out = 0; }
-static void check(int ok, const char *what)
+static __attribute__((noinline)) void check(int ok, const char *what) /* one buffer, not one per inlined call */
 {
-	char b[200];
+	char b[1100]; /* wsprintfA writes up to 1024 characters */
 	wsprintfA(b, "%s %s\r\n", ok ? "pass" : "FAIL", what);
 	say(b);
 	if (ok) passes++; else fails++;
@@ -186,12 +186,15 @@ static void test_g3(void)
 #include "lobbyfix_tests.c"
 #include "ghostroom_tests.c"
 #include "soundfix_tests.c"
+#include "uiscale_tests.c"
+#include "soundpack_tests.c"
 #include "turndelay_tests.c"
 #include "lobbytag_tests.c"
 #include "lobbyline_tests.c"
 #include "gameswitch_tests.c"
 #include "exefix_tests.c"
 #include "carry_tests.c"
+#include "defaults_tests.c"
 
 __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 {
@@ -206,6 +209,10 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_ghostroom();
 	test_soundfix();
 	test_soundswitch();
+	test_mixrate();
+	test_defaults();
+	test_uiscale();
+	test_soundpack();
 	test_turndelay();
 	test_lobbytag();
 	test_lobbyline();

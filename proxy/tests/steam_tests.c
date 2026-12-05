@@ -262,6 +262,27 @@ static void test_steam(void)
 	sl_wait_over();
 	check(in_list && gone && netsys_has_peer(ns, 0) == -1 && sl_wait_peer == 0,
 	      "wait lines: the awaited player is looked up in the player list at the end of the wait: there, gone, or not known; forgotten after");
+	/* core v26 (ROBOCOP, 2026-12-01): the game drops him, clears his entry in its player table, and its wait loop passes
+	 * once more before the wait ends: the wait keeps his object, so the end still says he left, with the Steam verdict */
+	sl_test_now = 36100;
+	sl_wait_pass(1, 1000);
+	struct sl_peer *kept_wp = sl_wpeer;
+	set_list(1, peerA, 0);
+	*(unsigned char **)(fw_players + 1 * PLAYER_STRIDE + PLAYER_PEER_OFF) = 0;
+	sl_test_now = 36200;
+	sl_wait_pass(1, 1100);
+	int kept = sl_wait_peer == peerB && sl_wpeer == kept_wp && kept_wp != 0 && netsys_has_peer(ns, sl_wait_peer) == 0;
+	sl_wait_text(st, 1);
+	int verdict = !has(st, "no link to this player");
+	sl_wait_over();
+	sl_test_now = 36300;
+	sl_wait_pass(1, 1000); /* a new wait for a player with no entry: nothing kept from before */
+	int fresh = sl_wait_peer == 0 && sl_wpeer == 0;
+	sl_wait_over();
+	*(unsigned char **)(fw_players + 1 * PLAYER_STRIDE + PLAYER_PEER_OFF) = peerB;
+	set_list(2, peerA, peerB);
+	check(kept && verdict && fresh,
+	      "wait lines: a dropped player's entry cleared before the wait's last pass -> his object is kept to the end of that wait (\"has left the game\", Steam verdict kept); a new wait starts clean");
 	/* waiting for a player the Steam link has no entry for (no RoN-Fix 0.8+ there) */
 	sl_wait_pass(2, 1000);
 	sl_wait_text(st, 0);

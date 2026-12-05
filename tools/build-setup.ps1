@@ -105,7 +105,7 @@ if ($Stage -in 'all', 'setup') {
 	try { Invoke-Rc setup.rc setup.res } finally { Pop-Location }
 	if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 	New-Item -ItemType Directory -Force $out | Out-Null
-	Invoke-Cc -O2 -Wall -municode -mwindows '-Wl,--no-insert-timestamp' -o "$out\IRoN-Setup.exe" "$setup\setup.c" "$setup\setup.res" -lcomctl32 -lole32 -luuid -lshell32 -limagehlp -ladvapi32 -lbcrypt -lurlmon
+	Invoke-Cc -O2 -Wall -municode -mwindows '-Wl,--no-insert-timestamp' -o "$out\IRoN-Setup.exe" "$setup\setup.c" "$setup\setup.res" -lcomctl32 -lole32 -luuid -lshell32 -limagehlp -ladvapi32 -lbcrypt -lurlmon -lwinhttp
 	foreach ($f in 'CrossplayNetLib.dll', 'ronfix-core.dll', 'ronfix-update.dll') { Copy-Item "$build\$f" "$out\$f" }
 }
 

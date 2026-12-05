@@ -101,19 +101,80 @@ static int is_build(const WCHAR *p, DWORD stamp, DWORD size)
 	return pe_build(p, &s, &z) && s == stamp && z == size;
 }
 
-static int game_running(void)
+/* The game's processes, riseofnations.exe and patriots.exe. A game that hangs while quitting loses its window but
+ * stays in the list; Task Manager's first page shows only programs with a window, so the player sees nothing
+ * running (a friend's setup on 2026-12-01). So the setup tells the two apart: G_OPEN = a game with a visible window
+ * that answers (the player closes it), G_STUCK = running with no visible window, or only windows that do not answer
+ * (the window offers to end it), G_NONE = not running. */
+enum { G_NONE = 0, G_OPEN = 1, G_STUCK = 2 };
+static int game_pids(DWORD *pids, int cap)
 {
 	PROCESSENTRY32W e;
-	int found = 0;
+	int n = 0;
 	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	if (snap == INVALID_HANDLE_VALUE)
 		return 0;
 	e.dwSize = sizeof e;
 	for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e))
-		if (!_wcsicmp(e.szExeFile, L"riseofnations.exe") || !_wcsicmp(e.szExeFile, L"patriots.exe"))
-			found = 1;
+		if ((!_wcsicmp(e.szExeFile, L"riseofnations.exe") || !_wcsicmp(e.szExeFile, L"patriots.exe")) && n < cap)
+			pids[n++] = e.th32ProcessID;
 	CloseHandle(snap);
-	return found;
+	return n;
+}
+struct game_windows {
+	const DWORD *pids;
+	int n, shown, hung;
+};
+static BOOL CALLBACK game_window(HWND w, LPARAM lp)
+{
+	struct game_windows *s = (struct game_windows *)lp;
+	DWORD pid = 0;
+	GetWindowThreadProcessId(w, &pid);
+	for (int i = 0; i < s->n; i++)
+		if (pid == s->pids[i] && IsWindowVisible(w)) {
+			s->shown++;
+			s->hung += IsHungAppWindow(w) != 0;
+		}
+	return TRUE;
+}
+static int game_classify(int procs, int shown, int hung)
+{
+	return !procs ? G_NONE : shown > hung ? G_OPEN : G_STUCK;
+}
+static int game_running(void)
+{
+	DWORD pids[16];
+	struct game_windows s = { pids, game_pids(pids, 16), 0, 0 };
+	if (s.n)
+		EnumWindows(game_window, (LPARAM)&s);
+	return game_classify(s.n, s.shown, s.hung);
+}
+/* ends every game process (only when the player said so); 1 = none is left */
+static int game_end(void)
+{
+	DWORD pids[16];
+	int n = game_pids(pids, 16);
+	for (int i = 0; i < n; i++) {
+		HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pids[i]);
+		if (!h)
+			continue;
+		if (TerminateProcess(h, 1))
+			WaitForSingleObject(h, 5000);
+		CloseHandle(h);
+	}
+	return game_pids(pids, 16) == 0;
+}
+#define GAME_STUCK_TEXT L"Rise of Nations is still running in the background, without a window or not responding: it " \
+	L"probably hung while closing. "
+/* the refusal for an install or a restore (`what`: "Install" / "Restore"), for the command line and the elevated copy;
+ * the window asks first and can end a stuck game itself */
+static void say_game_running(int g, const WCHAR *what)
+{
+	if (g == G_STUCK)
+		say(GAME_STUCK_TEXT L"End it in Task Manager (Ctrl+Shift+Esc, \"Details\" tab: riseofnations.exe, \"End task\") or "
+		    L"restart Windows, then press %ls again.", what);
+	else
+		say(L"Rise of Nations is running. Close the game, then press %ls again.", what);
 }
 
 /* ------------------------------------------------------------------ finding the game */
@@ -485,6 +546,7 @@ static int consent_now(const WCHAR *dir)
 }
 
 #include "graphics.c"
+#include "packs.c" /* the interface art pack: downloaded from soul-builds/IRoN-packs when the box is ticked */
 #include "bans.c" /* the ban list: what the "Banned players" window shows and edits */
 #include "../proxy/shortcuts.h" /* Steam's shortcuts to the game show IRoN's icon */
 
@@ -564,8 +626,9 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 	WCHAR p[MAX_PATH], o[MAX_PATH], copy_to[MAX_PATH];
 	int move_orig;
 
-	if (game_running()) {
-		say(L"Rise of Nations is running. Close the game, then press Install again.");
+	int g = game_running();
+	if (g) {
+		say_game_running(g, L"Install");
 		return 1;
 	}
 	switch (game_state(dir)) {
@@ -669,12 +732,47 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 	return 0;
 }
 
+/* What IRoN's interface size left in the game folder (2026-12-03, user: Restore should remove it): the interface art
+ * pack the player unzipped (ronfix\hires: index.txt, the sheets *.rgba.x, cursors\*.cur; its readme in the game
+ * folder, 352 MB in all) and the core's copies of the Options layout and help (ronfix\*-ronfix.xml, and what the game
+ * wrote in place of its own files). Only those names: anything else in those folders stays, and the folders with it. */
+static void art_remove(const WCHAR *dir)
+{
+	static const WCHAR *const files[] = { L"ronfix\\optionswin-ronfix.xml", L"ronfix\\help-ronfix.xml",
+		                              L"ronfix\\game-wrote-help.xml", L"ronfix\\game-wrote-string_lookup.xml",
+		                              L"ronfix\\hires\\index.txt", L"IRoN-interface-art-README.txt" };
+	static const WCHAR *const globs[] = { L"ronfix\\hires\\*.rgba.x", L"ronfix\\hires\\cursors\\*.cur" };
+	WCHAR p[MAX_PATH];
+	for (unsigned k = 0; k < sizeof files / sizeof files[0]; k++)
+		if (path(p, dir, files[k]))
+			DeleteFileW(p);
+	for (unsigned k = 0; k < sizeof globs / sizeof globs[0]; k++) {
+		WIN32_FIND_DATAW fd;
+		HANDLE h;
+		if (!path(p, dir, globs[k]) || (h = FindFirstFileW(p, &fd)) == INVALID_HANDLE_VALUE)
+			continue;
+		WCHAR *name = wcsrchr(p, L'\\') + 1;
+		do {
+			if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && name - p + wcslen(fd.cFileName) < MAX_PATH) {
+				wcscpy(name, fd.cFileName);
+				DeleteFileW(p);
+			}
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+	}
+	if (path(p, dir, L"ronfix\\hires\\cursors")) /* only if empty */
+		RemoveDirectoryW(p);
+	if (path(p, dir, L"ronfix\\hires"))
+		RemoveDirectoryW(p);
+}
+
 static int do_restore(const WCHAR *dir)
 {
 	WCHAR p[MAX_PATH], o[MAX_PATH];
 	static const WCHAR *const names[2] = { L"CrossplayNetLib", L"dssl" };
-	if (game_running()) {
-		say(L"Rise of Nations is running. Close the game, then press Restore again.");
+	int g = game_running();
+	if (g) {
+		say_game_running(g, L"Restore");
 		return 1;
 	}
 	if (game_state(dir) == S_NO_GAME) {
@@ -701,6 +799,8 @@ static int do_restore(const WCHAR *dir)
 	DeleteFileW(p);
 	path(p, dir, L"ronfix\\version.txt");
 	DeleteFileW(p);
+	packs_remove_all(dir); /* the packs the setup installed (each one's own list of files) */
+	art_remove(dir);       /* and an art pack unzipped by hand */
 	int laa = set_laa(dir, L"riseofnations.exe", 0) && set_laa(dir, L"patriots.exe", 0);
 	path(p, dir, L"ronfix.ini");
 	int pack = GetPrivateProfileIntW(L"gamefix", L"Version", 0, p);
@@ -758,9 +858,9 @@ static int run_action(HWND owner, int restore, const WCHAR *dir, int updates, in
 
 /* ------------------------------------------------------------------ window */
 enum { ID_CHANGE = 10, ID_INSTALL, ID_RESTORE, ID_CLOSE, ID_UPDATES, ID_STATUS, ID_DIR, ID_LOGS, ID_LOGS_INFO, ID_BANS, ID_BAN_LIST,
-       ID_BAN_UNBAN, ID_SAC };
+       ID_BAN_UNBAN, ID_SAC, ID_PACKS };
 static WCHAR gamedir[MAX_PATH];
-static HWND h_dir, h_status, h_install, h_restore, h_updates, h_logs, h_bans_text, h_bans, h_sac;
+static HWND h_dir, h_status, h_install, h_restore, h_updates, h_logs, h_bans_text, h_bans, h_sac, h_packs;
 
 /* asks once, before the first install: 1 send, 0 don't, -1 the player closed the question (install cancelled) */
 static int ask_logs(HWND w)
@@ -839,6 +939,8 @@ static void refresh(void)
 	EnableWindow(h_install, s != S_NO_GAME && s != S_WRONG_BUILD);
 	EnableWindow(h_restore, s == S_INSTALLED || s == S_OLD_RONFIX);
 	SendMessageW(h_logs, BM_SETCHECK, consent_now(gamedir) ? BST_CHECKED : BST_UNCHECKED, 0);
+	if (s == S_INSTALLED) /* the box shows what is there; before the first install it keeps the player's choice */
+		SendMessageW(h_packs, BM_SETCHECK, packs_any(gamedir) ? BST_CHECKED : BST_UNCHECKED, 0);
 	SetWindowTextW(h_install, s == S_INSTALLED || s == S_OLD_RONFIX ? (rel >= RONFIX_RELEASE ? L"Reinstall" : L"Update") : L"Install");
 	bans_line();
 	ShowWindow(h_sac, sac_state() == 1 ? SW_SHOW : SW_HIDE);
@@ -1035,14 +1137,17 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 		h_logs = ctl(w, L"BUTTON", L"Send IRoN's logs to help fix the game", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 212, 400, 22,
 		             ID_LOGS, font);
 		ctl(w, L"BUTTON", L"What is sent?", BS_PUSHBUTTON | WS_TABSTOP, 430, 210, 110, 26, ID_LOGS_INFO, font);
-		h_install = ctl(w, L"BUTTON", L"Install", BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP, 20, 252, 150, 32, ID_INSTALL, font);
-		h_restore = ctl(w, L"BUTTON", L"Restore original game", BS_PUSHBUTTON | WS_TABSTOP, 180, 252, 180, 32, ID_RESTORE, font);
-		ctl(w, L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 440, 252, 100, 32, ID_CLOSE, font);
-		h_bans_text = ctl(w, L"STATIC", L"", 0, 20, 302, 410, 20, 0, font);
-		h_bans = ctl(w, L"BUTTON", L"Unban...", BS_PUSHBUTTON | WS_TABSTOP, 440, 298, 100, 26, ID_BANS, font);
+		h_packs = ctl(w, L"BUTTON", L"Sharper interface art (a one-time download of about 350 MB)", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 238,
+		              520, 22, ID_PACKS, font);
+		SendMessageW(h_packs, BM_SETCHECK, BST_CHECKED, 0);
+		h_install = ctl(w, L"BUTTON", L"Install", BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP, 20, 278, 150, 32, ID_INSTALL, font);
+		h_restore = ctl(w, L"BUTTON", L"Restore original game", BS_PUSHBUTTON | WS_TABSTOP, 180, 278, 180, 32, ID_RESTORE, font);
+		ctl(w, L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 440, 278, 100, 32, ID_CLOSE, font);
+		h_bans_text = ctl(w, L"STATIC", L"", 0, 20, 328, 410, 20, 0, font);
+		h_bans = ctl(w, L"BUTTON", L"Unban...", BS_PUSHBUTTON | WS_TABSTOP, 440, 324, 100, 26, ID_BANS, font);
 		ctl(w, L"STATIC", L"To play the original game just once: hold Shift while the game starts, or add -original to "
 		                  L"its launch options in Steam.",
-		    0, 20, 336, 520, 36, 0, font);
+		    0, 20, 362, 520, 36, 0, font);
 		refresh();
 		return 0;
 	}
@@ -1064,11 +1169,26 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 				if (logs < 0)
 					return 0;
 			}
+			/* a game stuck in the background: say so and offer to end it, instead of "close the game" */
+			if (game_running() == G_STUCK) {
+				if (MessageBoxW(w, GAME_STUCK_TEXT L"\n\nEnd it now? (If you are in the middle of a game, choose No and close it "
+				                                   L"from the game.)", L"IRoN", MB_YESNO | MB_ICONQUESTION) != IDYES)
+					return 0;
+				if (!game_end()) {
+					MessageBoxW(w, L"IRoN could not end it. Restart Windows, then try again.", L"IRoN", MB_OK | MB_ICONWARNING);
+					return 0;
+				}
+			}
 			HCURSOR old = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
+			int want_packs = SendMessageW(h_packs, BM_GETCHECK, 0, 0) == BST_CHECKED;
 			int r = run_action(w, restore, gamedir, SendMessageW(h_updates, BM_GETCHECK, 0, 0) == BST_CHECKED, logs);
 			SetCursor(old);
 			refresh();
 			MessageBoxW(w, msg, L"IRoN", MB_OK | (r == 0 ? MB_ICONINFORMATION : MB_ICONWARNING));
+			if (!restore && r == 0) { /* then the interface art pack, as the box says */
+				packs_apply(w, gamedir, want_packs);
+				refresh();
+			}
 			return 0;
 		}
 		case ID_LOGS_INFO: {
@@ -1125,6 +1245,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 	LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
 	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
+	/* the packs, in the elevated copy packs_elevated() starts: --packs "<game>" "<downloads>" / --packs-off "<game>" */
+	if (argc >= 3 && (!wcscmp(argv[1], L"--packs") || !wcscmp(argv[1], L"--packs-off"))) {
+		int installed = 0, r;
+		if (game_state(argv[2]) != S_INSTALLED)
+			r = 42;
+		else if (!wcscmp(argv[1], L"--packs-off"))
+			packs_remove_all(argv[2]), r = 0;
+		else
+			r = argc >= 4 ? packs_install_from(argv[2], argv[3], &installed) : 3;
+		return r;
+	}
 	/* command line mode */
 	if (argc >= 3 && (!wcscmp(argv[1], L"--install") || !wcscmp(argv[1], L"--restore"))) {
 		int updates = 1, quiet = 0, logs = -1;
@@ -1178,7 +1309,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 	wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
 	wc.lpszClassName = L"RoNFixSetup";
 	RegisterClassW(&wc);
-	RECT r = { 0, 0, S(560), S(384) };
+	RECT r = { 0, 0, S(560), S(410) };
 	DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 	AdjustWindowRect(&r, style, FALSE);
 	WCHAR title[64];

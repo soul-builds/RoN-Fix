@@ -92,30 +92,114 @@ static int snd_patch(unsigned char *base)
 typedef HMODULE(WINAPI *snd_loadlib_fn)(LPCWSTR);
 static int snd_xaudio2;               /* [sound] XAudio2 */
 static int snd_on_xa;                 /* xasl.dll was loaded in place of dssl.dll */
+static int snd_xa_on;                 /* XAudio2 asked for and xasl.dll there: the loader redirects */
 static snd_loadlib_fn snd_loadlib;    /* the real LoadLibraryW */
 
-/* path ends in "dssl.dll" (any case) as a whole file name; *at = where that name starts */
-static int snd_ends_dssl(const WCHAR *p, int *at)
+/* path ends in `want` (lower case; any case in the path) as a whole file name; *at = where that name starts */
+static int snd_ends_name(const WCHAR *p, const WCHAR *want, int *at)
 {
-	static const WCHAR want[] = L"dssl.dll";
-	int n = lstrlenW(p);
-	if (n < 8 || (n > 8 && p[n - 9] != L'\\' && p[n - 9] != L'/'))
+	int n = lstrlenW(p), w = lstrlenW(want);
+	if (n < w || (n > w && p[n - w - 1] != L'\\' && p[n - w - 1] != L'/'))
 		return 0;
-	for (int i = 0; i < 8; i++) {
-		WCHAR c = p[n - 8 + i];
+	for (int i = 0; i < w; i++) {
+		WCHAR c = p[n - w + i];
 		if (c >= L'A' && c <= L'Z')
 			c = (WCHAR)(c + 32);
 		if (c != want[i])
 			return 0;
 	}
-	*at = n - 8;
+	*at = n - w;
 	return 1;
+}
+static int snd_ends_dssl(const WCHAR *p, int *at) { return snd_ends_name(p, L"dssl.dll", at); }
+
+/* ------------------------------------------------------------------ DirectSound mixing rate (core v27)
+ * dssl.dll sets its sound up in C_dsslsys_init_directsound (0x10004780) with IDirectMusicPerformance8::InitAudio
+ * (vtable +0xB0), called at 0x10004B5A with the arguments pushed from 0x10004B46: (ppDirectMusic, ppDirectSound, hWnd,
+ * 8 = DMUS_APATH_DYNAMIC_STEREO, 2 pchannels, 0x30, pParams = NULL). With no DMUS_AUDIOPARAMS DirectMusic mixes at its
+ * default 22,050 Hz (measured live 2026-12-03 with tools/frida/sound_rate.py: dwSampleRate 22050, 64 voices). With
+ * [sound] MixRate=<Hz> that call goes through a 14-byte stub that puts IRoN's DMUS_AUDIOPARAMS in place of the NULL
+ * (dwValidData = DMUS_AUDIOPARAMS_SAMPLERATE, fInitNow = TRUE: DirectMusic sets the synthesizer up at once and writes
+ * back what it chose, logged at the next pulse). 48000 was accepted live (sound plays, the same menu sounds recorded
+ * identically): the game's files are ~22 kHz, so this only helps the few 44.1 kHz files and upscaled sound files.
+ * The call site (6 bytes, FF 91 B0 00 00 00) becomes E8 <stub> 90; the stub: mov dword [esp+0x20], &params;
+ * jmp [ecx+0xB0] (ECX still holds the performance's vtable). InitAudio is stdcall: its ret 0x20 lands on the 90.
+ * Applied the moment the game loads dssl.dll (snd_load_library), before it calls its sound system's set-up. */
+#define SND_INITAUDIO_PUSH_RVA 0x4b46 /* push 0 (pParams) / push 0x30 / push 2 */
+#define SND_INITAUDIO_CALL_RVA 0x4b5a /* call [ecx+0xB0] */
+static const char snd_push_hex[] = "6a006a306a02", snd_call_hex[] = "ff91b0000000";
+static unsigned snd_mixrate;          /* [sound] MixRate: 0 = DirectMusic's default (22,050 Hz) */
+static int snd_mix_state;             /* 0 off, 1 patched (waiting for the result), 2 result logged, -1 not applied */
+static DWORD snd_params[10];          /* DMUS_AUDIOPARAMS: dwSize, fInitNow, dwValidData, dwFeatures, dwVoices, dwSampleRate, CLSID */
+static unsigned char *snd_mix_stub;
+
+static int bytes_are(const unsigned char *p, const char *hex);
+
+/* 1 = the call now passes IRoN's parameters, -1 = not applied (logged) */
+static int snd_mix_patch(unsigned char *base)
+{
+	if (!build_is(base, SND_TIMESTAMP, SND_IMAGESIZE)) {
+		logline("SOUND MixRate: dssl.dll is not the build this was made for: DirectMusic's default rate");
+		return -1;
+	}
+	unsigned char *push = base + SND_INITAUDIO_PUSH_RVA, *call = base + SND_INITAUDIO_CALL_RVA;
+	if (!bytes_are(push, snd_push_hex) || !bytes_are(call, snd_call_hex)) {
+		logline("SOUND MixRate: dssl.dll's sound set-up is not as expected: DirectMusic's default rate");
+		return -1;
+	}
+	if (!snd_mix_stub) { /* built once; read-only and executable from then on */
+		unsigned char *s = VirtualAlloc(0, 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+		if (!s) {
+			logline("SOUND MixRate: no memory for the stub (error %lu): DirectMusic's default rate", GetLastError());
+			return -1;
+		}
+		s[0] = 0xC7, s[1] = 0x44, s[2] = 0x24, s[3] = 0x20; /* mov dword [esp+0x20], imm32 */
+		*(DWORD **)(s + 4) = snd_params;
+		s[8] = 0xFF, s[9] = 0xA1;                          /* jmp dword [ecx+0xB0] */
+		*(DWORD *)(s + 10) = 0xB0;
+		DWORD old;
+		VirtualProtect(s, 16, PAGE_EXECUTE_READ, &old);
+		FlushInstructionCache(GetCurrentProcess(), s, 16);
+		snd_mix_stub = s;
+	}
+	snd_params[0] = 40;              /* dwSize */
+	snd_params[1] = 1;               /* fInitNow: set up now and write back what was chosen */
+	snd_params[2] = 4;               /* dwValidData: DMUS_AUDIOPARAMS_SAMPLERATE */
+	snd_params[3] = snd_params[4] = 0;
+	snd_params[5] = snd_mixrate;     /* dwSampleRate */
+	for (int i = 6; i < 10; i++)
+		snd_params[i] = 0;
+	unsigned char b[6] = {0xE8, 0, 0, 0, 0, 0x90};
+	*(int *)(b + 1) = (int)(snd_mix_stub - (call + 5));
+	if (!write_code(call, b, 6)) {
+		logline("SOUND MixRate: could not change dssl.dll's code (error %lu): DirectMusic's default rate", GetLastError());
+		return -1;
+	}
+	logline("SOUND MixRate on ([sound] MixRate=%u): DirectMusic is asked for %u Hz (without it: its default 22,050 Hz)",
+	        snd_mixrate, snd_mixrate);
+	return 1;
+}
+
+/* at the next pulse after the set-up: what DirectMusic chose (fInitNow makes it write the parameters back) */
+static void snd_mix_tick(void)
+{
+	if (snd_mix_state != 1 || snd_params[2] == 4)
+		return; /* not patched, or InitAudio has not run yet (it rewrites dwValidData) */
+	snd_mix_state = 2;
+	logline("SOUND DirectMusic mixes at %lu Hz (asked %u), %lu voices", (unsigned long)snd_params[5], snd_mixrate,
+	        (unsigned long)snd_params[4]);
 }
 
 static HMODULE WINAPI snd_load_library(LPCWSTR path)
 {
 	int at;
-	if (path && !snd_on_xa && snd_ends_dssl(path, &at) && at < MAX_PATH - 9) {
+	if (path && !snd_xa_on && snd_mixrate && !snd_mix_state && snd_ends_dssl(path, &at)) {
+		HMODULE m = snd_loadlib(path);
+		if (m)
+			snd_mix_state = snd_mix_patch((unsigned char *)m);
+		return m;
+	}
+	if (path && snd_xa_on && !snd_on_xa && snd_ends_dssl(path, &at) && at < MAX_PATH - 9) {
 		WCHAR xa[MAX_PATH];
 		lstrcpynW(xa, path, at + 1); /* the folder part (a copy loop here would become memcpy, which this DLL lacks) */
 		lstrcpyW(xa + at, L"xasl.dll");
@@ -127,22 +211,37 @@ static HMODULE WINAPI snd_load_library(LPCWSTR path)
 		}
 		logline("SOUND XAudio2: xasl.dll could not be loaded (error %lu): the game's dssl.dll as usual", GetLastError());
 	}
-	return snd_loadlib(path);
+	HMODULE m = snd_loadlib(path);
+	if (m && path && uis_need_d3d && snd_ends_name(path, L"d3dgl.dll", &at))
+		uis_d3d_loaded(m); /* the interface size: before the game creates its window */
+	return m;
 }
 
 /* at start-up, before the game loads its sound DLL: 1 = the slot now holds snd_load_library */
 static int snd_switch_init(void)
 {
 	char xa[MAX_PATH];
-	if (!snd_xaudio2)
-		return 0;
-	lstrcpyA(xa, dir), lstrcatA(xa, "xasl.dll");
-	if (GetFileAttributesA(xa) == INVALID_FILE_ATTRIBUTES) {
-		logline("SOUND XAudio2: there is no xasl.dll in the game folder: DirectSound as usual");
-		return 0;
+	int use_xa = 0;
+	if (snd_mixrate && (snd_mixrate < 11025 || snd_mixrate > 96000)) {
+		logline("SOUND MixRate=%u is outside 11025..96000: DirectMusic's default rate", snd_mixrate);
+		snd_mixrate = 0;
 	}
-	if (GetModuleHandleA("dssl.dll") || GetModuleHandleA("xasl.dll")) {
-		logline("SOUND XAudio2: the game had loaded its sound DLL already: from the next start");
+	if (snd_xaudio2) {
+		lstrcpyA(xa, dir), lstrcatA(xa, "xasl.dll");
+		if (GetFileAttributesA(xa) == INVALID_FILE_ATTRIBUTES) {
+			logline("SOUND XAudio2: there is no xasl.dll in the game folder: DirectSound as usual");
+		} else {
+			use_xa = 1;
+			if (snd_mixrate) {
+				logline("SOUND MixRate is for DirectSound (dssl.dll): with XAudio2 it has nothing to do");
+				snd_mixrate = 0;
+			}
+		}
+	}
+	if (!use_xa && !snd_mixrate && !uis_need_d3d)
+		return 0;
+	if ((use_xa || snd_mixrate) && (GetModuleHandleA("dssl.dll") || GetModuleHandleA("xasl.dll"))) {
+		logline("SOUND %s: the game had loaded its sound DLL already: from the next start", use_xa ? "XAudio2" : "MixRate");
 		return 0;
 	}
 	HMODULE k32 = GetModuleHandleA("kernel32.dll"), kb = GetModuleHandleA("kernelbase.dll");
@@ -158,13 +257,16 @@ static int snd_switch_init(void)
 		logline("SOUND XAudio2: could not change the game's library loader (error %lu): DirectSound as usual", GetLastError());
 		return 0;
 	}
-	logline("SOUND XAudio2 on ([sound] XAudio2=1): the game loads its own xasl.dll in place of dssl.dll");
+	snd_xa_on = use_xa;
+	if (use_xa)
+		logline("SOUND XAudio2 on ([sound] XAudio2=1): the game loads its own xasl.dll in place of dssl.dll");
 	return 1;
 }
 
 /* every check_pulse until decided: the game loads dssl.dll at start-up, long before anyone quits */
 static void snd_tick(void)
 {
+	snd_mix_tick();
 	if (snd_state)
 		return;
 	if (snd_on_xa) {

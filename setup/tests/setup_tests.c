@@ -25,6 +25,16 @@ __declspec(dllexport) int __stdcall setup_test_run(int action, const WCHAR *dir,
 }
 
 
+/* the game-running check: action 0 = game_running() (G_NONE 0, G_OPEN 1, G_STUCK 2), 1 = game_end() (1 = none left) */
+__declspec(dllexport) int __stdcall setup_test_game(int action)
+{
+	return action ? game_end() : game_running();
+}
+__declspec(dllexport) int __stdcall setup_test_classify(int procs, int shown, int hung)
+{
+	return game_classify(procs, shown, hung);
+}
+
 /* the ban list as the "Banned players" window reads it: one line per ban, "name<TAB>date<TAB>ids<LF>"; returns the
  * count (-1 = too big) */
 __declspec(dllexport) int __stdcall setup_test_bans_list(const WCHAR *dir, WCHAR *out, int cap)
@@ -74,3 +84,16 @@ __declspec(dllexport) void __stdcall setup_test_refuse_loader(int on) { test_ref
 
 /* used by the window code only, which this test build leaves out */
 __attribute__((used)) static void *const window_only[] = { (void *)find_game, (void *)installed_release, (void *)consent_known, (void *)consent_now, (void *)sac_state, (void *)sac_text };
+
+/* the art and sound packs (packs.c): key = the test script's own public key (a 72-byte BCRYPT_ECCPUBLIC_BLOB) in place
+ * of IRoN's; remove 1 = take every pack out. Returns how many packs were installed, or minus the reason. */
+__declspec(dllexport) int __stdcall setup_test_packs(const WCHAR *dir, const WCHAR *dldir, const unsigned char *key, int remove)
+{
+	packs_test_key = key;
+	if (remove) {
+		packs_remove_all(dir);
+		return 0;
+	}
+	int n = 0, r = packs_install_from(dir, dldir, &n);
+	return r ? -r : n;
+}

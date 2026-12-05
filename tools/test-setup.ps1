@@ -22,7 +22,10 @@ if ($Dll) {
 		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_bans_list(string dir, System.Text.StringBuilder o, int cap);' +
 		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_bans_unban(string dir, int row);' +
 		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern void setup_test_shortcut(string progs, string target, int appStart);' +
-		'[DllImport(@"' + $Dll + '")] public static extern void setup_test_refuse_loader(int on);')
+		'[DllImport(@"' + $Dll + '")] public static extern void setup_test_refuse_loader(int on);' +
+		'[DllImport(@"' + $Dll + '")] public static extern int setup_test_game(int action);' +
+		'[DllImport(@"' + $Dll + '")] public static extern int setup_test_classify(int procs, int shown, int hung);' +
+		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_packs(string dir, string dldir, byte[] key, int remove);')
 }
 $steam = 'C:\Program Files (x86)\Steam\steamapps\common\Rise of Nations'
 $g = Join-Path ([IO.Path]::GetTempPath()) ('ronfix-setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -213,11 +216,84 @@ try {
 		Remove-Item $bf
 	}
 
+	# the art and sound packs the setup downloads (setup/packs.c): a signed list, then each pack's files checked before
+	# they are written; the test packs are synthetic (tools/make-pack-test.py), the key is this script's own
+	if ($Dll) {
+		$pk = Join-Path (Split-Path $PSScriptRoot) 'setup\tests\packs'
+		$dl = Join-Path ([IO.Path]::GetTempPath()) ('ronfix-packs-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+		New-Item -ItemType Directory $dl | Out-Null
+		Copy-Item "$pk\test-1.irpk", "$pk\bad-1.irpk" $dl
+		$key = [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256)
+		$pub = $key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+		$ecdsa = New-Object Security.Cryptography.ECDsaCng $key
+		$ecdsa.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
+		function PackList($lines) { $b = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n") + "`n"); [IO.File]::WriteAllBytes("$dl\packs.txt", $b); [IO.File]::WriteAllBytes("$dl\packs.txt.sig", $ecdsa.SignData($b)) }
+		function PackLine($v, $file) { $f = Get-Item "$dl\$file"; "art $v $($f.Length) $((Get-FileHash $f.FullName).Hash.ToLower()) art-$v/$file Test pack" }
+		$want = Get-Content "$pk\test-1.txt" | Where-Object { $_ } | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ F = Join-Path $g ($a[0] -replace '/', '\'); N = [long]$a[1]; H = $a[2] } }
+		function PackFilesOk { foreach ($w in $want) { if (-not (Test-Path $w.F) -or (Get-Item $w.F).Length -ne $w.N -or (Get-FileHash $w.F).Hash.ToLower() -ne $w.H) { return $false } }; $true }
+		function PackFilesGone { foreach ($w in $want) { if (Test-Path $w.F) { return $false } }; -not (Test-Path "$g\ronfix\packs\art.txt") }
+
+		PackList @('# test', (PackLine 1 'test-1.irpk'))
+		$n = [S.T]::setup_test_packs($g, $dl, $pub, 0)
+		Check ($n -eq 1 -and (PackFilesOk) -and (Get-Content "$g\ronfix\packs\art.txt")[0] -eq 'version 1') "packs: a signed list and its pack: every file written as listed (FLAC sounds as WAV, stored files as they are) ($n)"
+		Check ([S.T]::setup_test_packs($g, $dl, $pub, 0) -eq 0 -and (PackFilesOk)) 'packs: the same version again: nothing to do'
+		[IO.File]::WriteAllBytes("$dl\packs.txt.sig", (New-Object byte[] 64))
+		Check ([S.T]::setup_test_packs($g, $dl, $null, 0) -eq -30) 'packs: a list without a good signature (IRoN''s keys) is refused'
+		PackList @((PackLine 2 'test-1.irpk') -replace ' [0-9a-f]{64} ', (' ' + ('0' * 64) + ' '))
+		Check ([S.T]::setup_test_packs($g, $dl, $pub, 0) -eq -31 -and (PackFilesOk)) 'packs: a pack that does not match its list is refused, the installed one stays'
+		PackList @((PackLine 2 'bad-1.irpk'))
+		$n = [S.T]::setup_test_packs($g, $dl, $pub, 0)
+		Check ($n -eq -14 -and (PackFilesGone) -and -not (Test-Path (Join-Path (Split-Path $g) 'evil.txt')) -and -not (Test-Path "$g\evil.txt")) "packs: a pack with a name outside ronfix\hires / ronfix\sounds is refused, nothing of it left ($n)"
+		PackList @((PackLine 1 'test-1.irpk'))
+		[void][S.T]::setup_test_packs($g, $dl, $pub, 0)
+		Check ((PackFilesOk) -and [S.T]::setup_test_packs($g, $dl, $pub, 1) -eq 0 -and (PackFilesGone)) 'packs: unticked: exactly the files the pack wrote are removed'
+		[void][S.T]::setup_test_packs($g, $dl, $pub, 0)  # in place for the restore below
+		Remove-Item $dl -Recurse -Force
+	}
+
+	# what the interface size leaves: the art pack the player unzipped, its readme, IRoN's Options copies; plus one
+	# file of the player's own in the pack's folder, which must stay (and the folder with it)
+	$hi = "$g\ronfix\hires"; New-Item -ItemType Directory "$hi\cursors" -Force | Out-Null
+	$art = @("$hi\index.txt", "$hi\sc_main_cursor.rgba.x", "$hi\CTW-longbanner.rgba.x", "$hi\cursors\101.cur", "$hi\cursors\101@24.cur",
+	         "$g\IRoN-interface-art-README.txt", "$g\ronfix\optionswin-ronfix.xml", "$g\ronfix\help-ronfix.xml",
+	         "$g\ronfix\game-wrote-help.xml", "$g\ronfix\game-wrote-string_lookup.xml")
+	foreach ($f in $art) { [IO.File]::WriteAllText($f, 'x') }
+	[IO.File]::WriteAllText("$hi\my-notes.txt", 'mine')
+
 	$code = Run @('--restore', "`"$g`"")
 	Check ($code -eq 0) "restore: exit 0 ($lastmsg)"
+	$left = @($art | Where-Object { Test-Path $_ })
+	Check ($left.Count -eq 0 -and -not (Test-Path "$hi\cursors") -and (Test-Path "$hi\my-notes.txt")) "restore: the art pack, its readme and IRoN's Options copies removed; the player's own file stays ($($left -join ', '))"
+	if ($Dll) { Check ((PackFilesGone) -and -not (Test-Path "$g\ronfix\sounds")) 'restore: the packs the setup installed are removed too' }
+	Remove-Item "$hi\my-notes.txt"; Remove-Item $hi
 	$same = $true; foreach ($f in $orig.Keys) { if ((Get-Sha "$g\$f") -ne $orig[$f]) { $same = $false; "  differs: $f" } }
 	Check $same 'restore: riseofnations.exe, patriots.exe, CrossplayNetLib.dll, dssl.dll byte for byte the originals'
 	Check (-not (Test-Path "$g\CrossplayNetLib_orig.dll") -and -not (Test-Path "$g\ronfix-core.dll") -and -not (Test-Path "$g\ronfix-update.dll") -and -not (Test-Path "$g\ronfix\version.txt") -and -not (Test-Path "$g\dxgi.dll") -and -not (Test-Path "$g\reshade-shaders")) 'restore: no RoN-Fix code (and no graphics) left in the game folder'
+
+	# a game stuck in the background (2026-12-01: a friend's setup said "running" while his Task Manager showed no game):
+	# a process named riseofnations.exe without any window, made from a copy of Windows' ping
+	if (Get-Process riseofnations, patriots -ErrorAction SilentlyContinue) { 'SKIP stuck game: a real Rise of Nations is running' } else {
+		$fake = Join-Path $g 'fakebin'; New-Item -ItemType Directory $fake | Out-Null
+		Copy-Item "$env:WINDIR\System32\PING.EXE" "$fake\riseofnations.exe"
+		$psi = New-Object Diagnostics.ProcessStartInfo "$fake\riseofnations.exe", '-n 120 127.0.0.1'
+		$psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true
+		$fp = [Diagnostics.Process]::Start($psi)
+		try {
+			Start-Sleep -Milliseconds 500
+			$before = Get-Sha "$g\CrossplayNetLib.dll"
+			$code = Run @('--install', "`"$g`"", '--no-shortcut')
+			Check ($code -eq 1 -and $lastmsg -match 'in the background' -and $lastmsg -match 'Task Manager' -and (Get-Sha "$g\CrossplayNetLib.dll") -eq $before) "stuck game: install refused, nothing changed, the message says where it runs and what to do ($lastmsg)"
+			if ($Dll) {
+				Check ([S.T]::setup_test_game(0) -eq 2) 'stuck game: a game process without a window counts as stuck, not as an open game'
+				Check ([S.T]::setup_test_classify(0, 0, 0) -eq 0 -and [S.T]::setup_test_classify(1, 1, 0) -eq 1 -and [S.T]::setup_test_classify(2, 1, 0) -eq 1 -and
+				       [S.T]::setup_test_classify(1, 0, 0) -eq 2 -and [S.T]::setup_test_classify(1, 2, 2) -eq 2) 'stuck game: open = a visible window that answers; no window, or only windows that do not answer = stuck'
+				# game_end() ends every game process: only while the stand-in is the only one (a real game started meanwhile stays)
+				if (@(Get-Process riseofnations, patriots -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $fp.Id }).Count) { 'SKIP stuck game end: a real Rise of Nations started meanwhile' } else {
+					Check ([S.T]::setup_test_game(1) -eq 1 -and $fp.WaitForExit(5000) -and [S.T]::setup_test_game(0) -eq 0) 'stuck game: ended when the player says so, then not running'
+				}
+			}
+		} finally { if (-not $fp.HasExited) { $fp.Kill() }; $fp.Dispose() }
+	}
 
 	# another game build: refused, nothing changed
 	$b = [IO.File]::ReadAllBytes("$g\riseofnations.exe"); $e = [BitConverter]::ToInt32($b, 0x3C); $b[$e + 8] = $b[$e + 8] -bxor 1
