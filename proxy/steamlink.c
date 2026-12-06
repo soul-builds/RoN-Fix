@@ -776,6 +776,18 @@ static void sl_wait_line(int player, unsigned ms, char *out)
 		hint = p->w_got ? ": their game still answers over Steam" : p->w_sent >= 3 ? ": no answer from their game over Steam either" : "";
 	wsprintfA(out, "IRoN: waiting for %s (%u s)%s", sl_wait_name, ms / 1000, hint);
 }
+/* core v29: repeated short stalls caused by one player (netproxy.c stall_note) */
+static void sl_stall_line(int player, int n, char *out)
+{
+	char name[48];
+	unsigned char *peer = sl_peer_of_player(player);
+	name[0] = 0;
+	if (peer)
+		read_refstr(peer + PEER_NAME, name, sizeof name);
+	if (!name[0])
+		wsprintfA(name, "player %d", player + 1);
+	wsprintfA(out, "IRoN: the game keeps waiting for %s (%d short stalls in the last minute)", name, n);
+}
 /* the end of a wait. gone: 0 = that player is still in the game's player list (his turn data came), 1 = he is not
  * (dropped or quit; before core v25 this said "is back" then too), -1 = not known */
 static void sl_wait_back_line(char *out, int gone)

@@ -210,6 +210,12 @@ try {
 		Check ($code -eq 2 -and [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($bf)) -ceq $want -and -not (Test-Path "$bf.new")) 'bans: file held open the whole time -> "not changed" message, file untouched'
 		[void][S.T]::setup_test_bans_unban($g, 0); $code = [S.T]::setup_test_bans_unban($g, 0)
 		Check ($code -eq 0 -and -not (Test-Path $bf) -and (Bans) -eq 0) 'bans: last ban gone -> the file is deleted (comments and the broken id with it)'
+		# PlayFab ids without leading zeros (15 hex digits for 6% of players, as short as one) are ids; a Steam ID cut
+		# short is not
+		[IO.File]::WriteAllBytes($bf, (BanBytes "ABCDEF012345678  # Dee, banned 2026-11-23`r`nF  # Eve, banned 2026-11-24`r`n765611980000000  # cut short`r`n"))
+		$n = Bans; $rows = $banlist.TrimEnd("`n") -split "`n"
+		Check ($n -eq 2 -and $rows[0] -eq "Dee`t2026-11-23`tABCDEF012345678" -and $rows[1] -eq "Eve`t2026-11-24`tF") "bans: 15- and 1-digit PlayFab ids are listed, a Steam ID cut short is not ($($banlist -replace "`n", ' | '))"
+		Remove-Item $bf -ErrorAction SilentlyContinue
 		[IO.File]::WriteAllBytes($bf, (BanBytes (('3545F0E8065EBCDC  # ' + ('x' * 80) + "`r`n") * 900)))
 		$before = Get-Sha $bf
 		Check ((Bans) -eq -1 -and [S.T]::setup_test_bans_unban($g, 0) -eq 1 -and (Get-Sha $bf) -eq $before) 'bans: a file over 64 KB is left alone (edit it in Notepad)'

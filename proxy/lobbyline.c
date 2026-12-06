@@ -87,6 +87,7 @@ typedef void(THISCALL *ms_add_fn)(void *win, const void *text, int, int, int, co
 static ms_add_fn ms_add;
 static const void *ms_arg;
 static void *const *ms_win_pp; /* exe 0x00C06208: -> the message window (tests point it at their own) */
+static void (*si_show)(const char *line); /* steaminfo.c's lines in the lobby, this PC only; NULL = log only */
 static unsigned ms_shown;
 static const struct ls_site ms_site = { { 0x55, 0x8b, 0xec, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xff, 0x68, 0, 0, 0, 0 }, 0x0fff };
 
@@ -125,18 +126,21 @@ static void ls_init(unsigned char *exe)
 		logline("MATCH lines: who the game waits for is shown in the match's message area on this PC only ([match] WaitLines=1)");
 	} else
 		logline(ms_enabled ? "MATCH lines: in the log only: the game's message window code is not what was expected" : "MATCH lines: in the log only ([match] WaitLines=0)");
-	if (!lt_enabled)
-		return; /* no lobby tags at all ([lobby] Tags=0): nothing to show in the lobby */
-	if (!ls_enabled) {
+	int tags = lt_enabled && ls_enabled;
+	if (lt_enabled && !ls_enabled)
 		logline("LOBBY tag lines: in the log only ([lobby] TagLines=0)");
-		return;
-	}
+	if (!tags && !si_enabled)
+		return; /* nothing to show in the lobby */
 	if (!ls_check(add, ctor, fr)) {
-		logline("LOBBY tag lines: in the log only: the game's chat line code is not what was expected");
+		logline("LOBBY lines: in the log only: the game's chat line code is not what was expected");
 		return;
 	}
 	ls_add = (ls_add_fn)add, ls_ctor = (ls_ctor_fn)ctor, ls_free = (ls_free_fn)fr;
 	ls_empty = exe + (LS_VA_EMPTY - 0x400000u);
+	if (si_enabled)
+		si_show = ls_show; /* [lobby] PlayerInfo: its own switch, whatever Tags and TagLines say */
+	if (!tags)
+		return;
 	lt_show = ls_show;
 	logline("LOBBY tag lines: shown in the lobby's chat on this PC only (nothing is sent to other players)");
 }

@@ -2,15 +2,23 @@
  * Included by netproxy.c after the lobby logging (it reuses its slot table and peer list scans and its PlayFab
  * wrappers). reverse/lobby-boot-ban.md has the analysis: the game's "Boot Player" only clears the slot, the
  * booted player stays in the PlayFab lobby and the P2P network (the ghost), and nothing can ban anyone. The fix is
- * PlayFab's own PFLobbyForceRemoveMember(game lobby, member, preventRejoin = TRUE), which only the lobby owner (the
- * host) may call. The member-removed event then cleans the player out on every client through the game's
- * normal "member left" path, so only the host needs RoN-Fix for this.
- *   - Boot -> real kick: a slot cleared while that player is still connected, and not back in a slot 1.5 s later.
- *     Shift held while booting = ban as well (added to ronfix-bans.txt).
- *   - Ban list ronfix-bans.txt (game folder): PlayFab entity ids (16 hex) or Steam ID64s, '#' starts a comment.
- *     A listed player is removed as soon as PlayFab reports him joining (before he gets a slot), or when he shows
- *     up in the network list.
- *   - Ready spam: SpamKick ready toggles (0 <-> 1) within 5 s from one slot removes that player.
+ * PlayFab's own PFLobbyForceRemoveMember(game lobby, member, preventRejoin), which only the lobby owner (the host) may
+ * call. The member-removed event then cleans the player out on every client through the game's normal "member left"
+ * path, so only the host needs RoN-Fix for this. preventRejoin is set ONLY for banned players: a booted or spamming
+ * player may join again (the user, 2026-12-06: "people are allowed to join back once booted; the whole point of a ban
+ * is that they can't join back until they have been unbanned").
+ *   - Boot (core v28): seen the moment the host chooses it (the slot's type byte +0x34 turns 7,
+ *     C_setup_set_slot_value 0x5BA970). A booted player whose game is still connected 1.5 s later (the ghost) is
+ *     removed, free to join again. Before v28 the boot was only noticed when the slot cleared and the ban waited for
+ *     a ghost; a booted player's own game leaves within 0.1-0.5 s (every boot in the logs, 2026-12-05), so a Shift
+ *     ban was never written.
+ *   - Ban: Shift held while choosing Boot, or the slot menu's own "Ban (IRoN)" entry (core v28, [lobby]
+ *     BanEntry=1): his entity id and Steam ID go to ronfix-bans.txt at once, and he is kept out of every room this PC
+ *     hosts until he is unbanned.
+ *   - Ban list ronfix-bans.txt (game folder): PlayFab entity ids (1-16 hex) or Steam ID64s, '#' starts a comment.
+ *     A listed player is removed with preventRejoin as soon as PlayFab reports him joining (before he gets a slot),
+ *     or when he shows up in the network list.
+ *   - Ready spam: SpamKick ready toggles (0 <-> 1) within 5 s from one slot removes that player (free to rejoin).
  * Acts only: as host, in the lobby (setup window open), never once the start countdown runs or the game started
  * (netsys flag 0x40), never on this PC's player, only through the game lobby's handle (the one we post lobby data
  * to as host / created), at most one removal per 500 ms. [lobby] Fixes=1 (0 = off), BootKick=1, SpamKick=12.
@@ -20,7 +28,8 @@
 
 #define LF_BOOT_GRACE_MS 1500
 #define LF_GAP_MS 500
-#define LF_MAXBANS 256
+#define LF_MAXBANS 4096       /* ids; the setup's Unban window takes a file of up to 64 KB (setup/bans.c BAN_FILE_MAX) */
+#define LF_BAN_FILE_MAX 65536
 
 static int lf_enabled = 1, lf_bootkick = 1, lf_spamkick = 12;
 static void *lf_game_lobby;
@@ -32,12 +41,26 @@ static DWORD lf_ban_check, lf_last_kick;
 
 struct lf_kick {
 	char id[24], name[48], why[64];
-	int ban, done;
+	int ban, done; /* ban: removed with preventRejoin (banned players only) */
 	DWORD at;
 };
 static struct lf_kick lf_q[8];
-static char lf_kicked[16][24]; /* removed from this lobby already (PlayFab keeps them out) */
+static char lf_kicked[16][24]; /* removed from this lobby with preventRejoin already (PlayFab keeps them out) */
 static int lf_nkicked;
+
+/* core v28: boots seen in the slot table (slot_scan), handled in lf_tick; the boots of the last moments, while the
+ * booted player's own game is still leaving (an entry is dropped once he has left, or was removed as a ghost) */
+struct lf_boot {
+	char id[24], steam[24], name[48];
+	int ban, used;
+	DWORD at;
+};
+static struct lf_boot lf_pend[8];     /* by slot */
+static struct lf_boot lf_booted[16];  /* booted, his game not seen leaving yet */
+static int lf_nbooted;
+static DWORD lf_ban_click[8];         /* per slot: the host chose Ban (IRoN), or Boot with Shift held (GetTickCount) */
+#define LF_BAN_CLICK_MS 3000
+static int lf_banentry = 1, lf_menu_ok; /* [lobby] BanEntry; the slot menu's click is watched (lf_menu_install) */
 
 static void lf_strcpy(char *d, const char *s, int cap)
 {
@@ -47,13 +70,20 @@ static void lf_strcpy(char *d, const char *s, int cap)
 	d[i] = 0;
 }
 
-static int lf_is_hex16(const char *s)
+/* a PlayFab entity id: 1 to 16 hex digits. PlayFab drops leading zeros (35 of 590 ids in the user's log have 15 or
+ * 14, and the user says ids can be as short as one character, 2026-12-06); before core v28 only exactly 16 counted, so
+ * those players could be neither kicked nor banned. Never a Steam ID cut short (digits only, starting 7656). */
+static int lf_is_entity(const char *s)
 {
-	int n = 0;
-	for (; s[n]; n++)
-		if (!((s[n] >= '0' && s[n] <= '9') || (s[n] >= 'A' && s[n] <= 'F') || (s[n] >= 'a' && s[n] <= 'f')))
+	int n = 0, dec = 1;
+	for (; s[n]; n++) {
+		char c = s[n];
+		if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')))
 			return 0;
-	return n == 16;
+		if (c < '0' || c > '9')
+			dec = 0;
+	}
+	return n >= 1 && n <= 16 && !(dec && n >= 4 && s[0] == '7' && s[1] == '6' && s[2] == '5' && s[3] == '6');
 }
 
 static int lf_is_steamid(const char *s)
@@ -77,19 +107,25 @@ static void lf_bans_load(DWORD now)
 	}
 	if (lf_nbans && a.ftLastWriteTime.dwLowDateTime == lf_ban_time.dwLowDateTime && a.ftLastWriteTime.dwHighDateTime == lf_ban_time.dwHighDateTime)
 		return;
-	lf_ban_time = a.ftLastWriteTime;
-	static char buf[16384];
+	static char buf[LF_BAN_FILE_MAX + 1];
 	DWORD got = 0;
 	HANDLE f = CreateFileA(lf_ban_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
 	if (f == INVALID_HANDLE_VALUE)
-		return;
-	ReadFile(f, buf, sizeof buf - 1, &got, NULL);
+		return; /* the time stamp is kept only after a read: the next check tries again */
+	BOOL ok = ReadFile(f, buf, LF_BAN_FILE_MAX, &got, NULL);
 	CloseHandle(f);
+	if (!ok)
+		return;
+	lf_ban_time = a.ftLastWriteTime;
 	buf[got] = 0;
 	lf_nbans = 0;
+	int skipped = 0;
+	if (a.nFileSizeHigh || a.nFileSizeLow > LF_BAN_FILE_MAX)
+		logline("LOBBY ban list: ronfix-bans.txt is larger than %d KB: only its first %d KB are read, later bans are NOT enforced",
+		        LF_BAN_FILE_MAX / 1024, LF_BAN_FILE_MAX / 1024);
 	/* every id on a line counts (a line may hold the entity id AND the Steam ID); '#' to the end of the line is a
 	 * comment */
-	for (char *p = buf; *p && lf_nbans < LF_MAXBANS;) {
+	for (char *p = buf; *p;) {
 		char w[32];
 		int n = 0;
 		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
@@ -105,10 +141,16 @@ static void lf_bans_load(DWORD now)
 			p++;
 		}
 		w[n] = 0;
-		if (n && (lf_is_hex16(w) || lf_is_steamid(w)))
-			lf_strcpy(lf_bans[lf_nbans++], w, 24);
+		if (n && (lf_is_entity(w) || lf_is_steamid(w))) {
+			if (lf_nbans < LF_MAXBANS)
+				lf_strcpy(lf_bans[lf_nbans++], w, 24);
+			else
+				skipped++;
+		}
 	}
 	logline("LOBBY ban list: %d entr%s from ronfix-bans.txt", lf_nbans, lf_nbans == 1 ? "y" : "ies");
+	if (skipped)
+		logline("LOBBY ban list FULL: %d more id(s) in ronfix-bans.txt are NOT enforced (at most %d)", skipped, LF_MAXBANS);
 }
 
 static int lf_banned(const char *id)
@@ -133,11 +175,15 @@ static void lf_ban_add(const char *entity, const char *steam, const char *name)
 		return;
 	WriteFile(f, line, (DWORD)n, &w, NULL);
 	CloseHandle(f);
-	if (lf_nbans < LF_MAXBANS && entity[0])
+	int room = LF_MAXBANS - lf_nbans;
+	if (room > 0 && entity[0])
 		lf_strcpy(lf_bans[lf_nbans++], entity, 24);
 	if (lf_nbans < LF_MAXBANS && steam[0])
 		lf_strcpy(lf_bans[lf_nbans++], steam, 24);
-	logline("LOBBY ban list: %s added", name);
+	if (room > 0)
+		logline("LOBBY ban list: %s added", name);
+	else
+		logline("LOBBY ban list FULL: %s written to ronfix-bans.txt but NOT enforced (at most %d ids)", name, LF_MAXBANS);
 }
 
 static int lf_was_kicked(const char *id)
@@ -148,10 +194,26 @@ static int lf_was_kicked(const char *id)
 	return 0;
 }
 
-/* queue a removal (entity id = 16 hex PlayFab id) */
+/* the entry of a player booted from this room (by entity id or Steam ID), 0 = none */
+static struct lf_boot *lf_booted_find(const char *id, const char *steam)
+{
+	for (int k = 0; k < lf_nbooted && k < 16; k++)
+		if ((id && id[0] && !lstrcmpiA(id, lf_booted[k].id)) || (steam && steam[0] && lf_booted[k].steam[0] && !lstrcmpiA(steam, lf_booted[k].steam)))
+			return &lf_booted[k];
+	return 0;
+}
+static void lf_room_reset(void)
+{
+	lf_nkicked = 0;
+	lf_nbooted = 0;
+	for (int i = 0; i < 8; i++)
+		lf_ban_click[i] = 0;
+}
+
+/* queue a removal (entity id = PlayFab id, lf_is_entity) */
 static void lf_kick(const char *id, const char *name, const char *why, int ban)
 {
-	if (!lf_enabled || !id || !lf_is_hex16(id) || !lstrcmpiA(id, pf_user) || lf_was_kicked(id))
+	if (!lf_enabled || !id || !lf_is_entity(id) || !lstrcmpiA(id, pf_user) || lf_was_kicked(id))
 		return;
 	for (int k = 0; k < 8; k++)
 		if (lf_q[k].id[0] && !lf_q[k].done && !lstrcmpiA(lf_q[k].id, id))
@@ -197,19 +259,19 @@ static int lf_may_act(void *self, const char **reason)
 }
 
 /* PlayFab events (from pf_log_change / pf_log_post, main thread) */
-static void lf_on_lobby_created(void *lobby) { lf_game_lobby = lobby, lf_nkicked = 0; }
+static void lf_on_lobby_created(void *lobby) { lf_game_lobby = lobby, lf_room_reset(); }
 static void lf_on_lobby_data_post(void *lobby) /* only the owner writes lobby data */
 {
 	if (lobby != lf_game_lobby) {
 		lf_game_lobby = lobby;
-		lf_nkicked = 0;
+		lf_room_reset();
 	}
 }
 static void lf_on_lobby_gone(void *lobby)
 {
 	if (lobby == lf_game_lobby) {
 		lf_game_lobby = 0;
-		lf_nkicked = 0;
+		lf_room_reset();
 		for (int k = 0; k < 8; k++)
 			lf_q[k].id[0] = 0;
 	}
@@ -218,7 +280,32 @@ static void lf_on_member_added(void *lobby, const char *id)
 {
 	lf_bans_load(GetTickCount());
 	if (lobby == lf_game_lobby && lf_banned(id))
-		lf_kick(id, id, "on the ban list", 0);
+		lf_kick(id, id, "on the ban list", 1);
+}
+
+/* slot_scan: the slot's type byte turned 7 = the host chose Boot for that player (C_setup_set_slot_value writes it
+ * at the click). Seen on every PC; lf_tick acts on it only as host. shift: Shift held at the scan, up to 100 ms after
+ * the click: counted only when the click itself could not be watched (lf_menu_ok = 0); otherwise a capital letter typed
+ * in the chat right after a plain Boot would ban. With the hook, Shift is read at the click (lf_cmd_hook). */
+static void lf_on_boot(int i, const char *entity, const char *platform, const char *name, int shift)
+{
+	if (i < 0 || i > 7 || !lf_enabled)
+		return;
+	struct lf_boot *p = &lf_pend[i];
+	lf_strcpy(p->id, entity, 24);
+	lf_strcpy(p->steam, lf_is_steamid(platform) ? platform : "", 24);
+	lf_strcpy(p->name, name && name[0] ? name : entity, 48);
+	/* the mark is the click's tick with bit 0 set (never 0): its age from that tick with bit 0 cleared, else a scan in
+	 * the same clock tick as an even-numbered click came out at -1 = 4294967295 ms and the ban was lost */
+	p->ban = (shift && !lf_menu_ok) || (lf_ban_click[i] && GetTickCount() - (lf_ban_click[i] & ~1u) < LF_BAN_CLICK_MS);
+	p->used = 1;
+	lf_ban_click[i] = 0;
+}
+/* slot_scan: slot i was cleared or another player took it: a Ban or Shift mark never outlives its player */
+static void lf_on_slot_gone(int i)
+{
+	if (i >= 0 && i < 8)
+		lf_ban_click[i] = 0;
 }
 
 /* slot table events (from slot_scan) */
@@ -231,14 +318,165 @@ static void lf_on_spam(const char *entity, const char *name, int flips)
 	lf_kick(entity, name, why, 0);
 }
 
+/* ---- core v28: "Ban (IRoN)" in each slot's dropdown, host only ([lobby] BanEntry=1)
+ * The slot dropdowns are filled in code (C_init_setup_slot_tables 0x5BF490: SetupWin +0x20BC + 4 * slot, the game's
+ * add-entry call 0x526FA0; multiplayer rows 0 player, 4 open, 5 closed, 7 Boot, 1-3). The game greys Boot unless this
+ * PC is host and the slot holds another human (C_sync_lobby_settings_to_players 0x5B44B0, entry +0x38 value 4).
+ * The lobby tick adds one row with a value the game never uses and copies Boot's grey state onto it. A choice goes
+ * N_commit_selection 0x527BB0 -> SetupWin vtable +0x398 (slot 0xB3AEDC) = C_handle_setup_command 0x5C3DB0(control,
+ * value), which for a slot (control < 8) calls C_setup_set_slot_value: that slot is swapped for lf_cmd_hook, which
+ * turns IRoN's value into Boot (7) after noting the ban; IRoN's value never reaches the game, which would send it to
+ * every PC as the slot type. */
+#define LF_BAN_VALUE 0x40
+#define LF_EX(va) (exe_base + ((DWORD)(va) - 0x400000u))
+typedef int(THISCALL *lf_add_fn)(void *, void *, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
+typedef int(THISCALL *lf_cmd_fn)(void *, int, int);
+static lf_add_fn lf_add;
+static lf_cmd_fn lf_cmd_orig;
+static const DWORD *lf_colors;   /* the game's row colours (0x00EBEA04, three dwords) */
+static void **lf_netsys_global;  /* the exe's netsys pointer (0x00E335C8) */
+static unsigned char lf_gs[0x14]; /* the row's text as a game string */
+static const WCHAR lf_ban_text[] = L"Ban (IRoN)";
+
+static unsigned char *lf_entry(unsigned char *combo, int value)
+{
+	int n = 0;
+	unsigned char **arr = 0;
+	if (!safe_read(combo + 0x274, &n, 4) || !safe_read(combo + 0x280, &arr, 4) || !arr || n <= 0 || n > 64)
+		return 0;
+	for (int k = 0; k < n; k++) {
+		unsigned char *e = 0;
+		int v = -1;
+		if (safe_read(arr + k, &e, 4) && e && safe_read(e + 0x18, &v, 4) && v == value)
+			return e;
+	}
+	return 0;
+}
+static int lf_is_host(void)
+{
+	unsigned char *ns = 0;
+	unsigned flags = 0;
+	return lf_netsys_global && safe_read(lf_netsys_global, &ns, 4) && ns && safe_read(ns + NETSYS_FLAGS, &flags, 4) && (flags & 1);
+}
+/* SetupWin vtable +0x398 (thiscall: control, value; the game's returns 0, so the dropdown keeps its value) */
+static int THISCALL lf_cmd_hook(void *self, int control, int value)
+{
+	int slot = control >= 0 && control < 8;
+	if (slot && value == LF_BAN_VALUE) {
+		if (!lf_is_host()) {
+			logline("LOBBY Ban (IRoN) chosen for slot %d while not the host: ignored", control);
+			return 0;
+		}
+		lf_ban_click[control] = GetTickCount() | 1;
+		logline("LOBBY slot %d: the host chose Ban (IRoN): boot and ban", control);
+		value = 7;
+	} else if (slot && value == 7 && LF_SHIFT_HELD())
+		lf_ban_click[control] = GetTickCount() | 1; /* Boot with Shift, read at the click itself */
+	/* the slot already reads 7 (booted a moment ago, his game not gone yet): no new change for slot_scan to see, so
+	 * the ban asked for now is handed over here */
+	struct slot_seen *s = slot ? &slots[control] : 0;
+	int already = s && slots_valid && (s->a[0] || s->b[0]) && s->v[4] == 7;
+	int r = lf_cmd_orig(self, control, value);
+	if (already && value == 7 && lf_ban_click[control])
+		lf_on_boot(control, s->a, s->b, slot_who(s->a, s->b), 0);
+	return r;
+}
+/* every lobby tick: the row in each slot dropdown, greyed where Boot is */
+static void lf_menu_tick(void *self)
+{
+	unsigned flags = 0;
+	unsigned char *setup = 0, mode = 0;
+	if (!lf_menu_ok || !lf_banentry || !lf_enabled)
+		return;
+	if (!safe_read((char *)self + NETSYS_FLAGS, &flags, 4) || !(flags & 1) || (flags & 0x40))
+		return;
+	if (!safe_read(exe_base + RVA_SETUPWIN_PTR, &setup, 4) || !setup || !safe_read(setup + 0x1f24, &mode, 1) || (mode & 2))
+		return;
+	for (int i = 0; i < 8; i++) {
+		unsigned char *combo = 0;
+		if (!safe_read(setup + 0x20bc + 4 * i, &combo, 4) || !combo)
+			continue;
+		unsigned char *boot = lf_entry(combo, 7), *ours = lf_entry(combo, LF_BAN_VALUE);
+		if (!boot)
+			continue;
+		if (!ours) {
+			unsigned short n = (unsigned short)lstrlenW(lf_ban_text);
+			unsigned char sflag = 0;
+			safe_read(LF_EX(0x00cc2311), &sflag, 1);
+			*(const WCHAR **)lf_gs = lf_ban_text;
+			*(unsigned short *)(lf_gs + 4) = n, *(unsigned short *)(lf_gs + 6) = 0, *(unsigned short *)(lf_gs + 8) = n;
+			lf_gs[10] = 1, lf_gs[11] = sflag;
+			*(DWORD *)(lf_gs + 12) = 0, *(DWORD *)(lf_gs + 16) = 0;
+			lf_add(combo, lf_gs, LF_BAN_VALUE, lf_colors[0], lf_colors[1], lf_colors[2], lf_colors[0], lf_colors[1], lf_colors[2], 0, 0);
+			if (!(ours = lf_entry(combo, LF_BAN_VALUE)))
+				continue;
+		}
+		DWORD fb = *(DWORD *)(boot + 0x38), fo = *(DWORD *)(ours + 0x38), want = (fo & ~4u) | (fb & 4u);
+		if (want != fo)
+			*(DWORD *)(ours + 0x38) = want;
+	}
+}
+/* SEH prologue: push ebp / mov ebp,esp / push -1 / push <handler> / mov eax,fs:[0] (the handler relocated) */
+static int lf_seh_at(DWORD va, DWORD handler)
+{
+	unsigned char *p = LF_EX(va);
+	return bytes_are(p, "558bec6aff68") && *(unsigned char **)(p + 6) == LF_EX(handler) && p[10] == 0x64 && p[11] == 0xa1;
+}
+/* at start-up (exe build checked): 1 = the row is offered and its click caught */
+static int lf_menu_install(void)
+{
+	unsigned char *cmd = LF_EX(0x005c3db0), *lea = LF_EX(0x005bf4dd), *ish = LF_EX(0x005c3e19);
+	unsigned char **slot = (unsigned char **)LF_EX(0x00b3aedc);
+	if (!lf_seh_at(0x00526fa0, 0x00a7d928) || !lf_seh_at(0x005c3db0, 0x00a86cf0) || !lf_seh_at(0x005bf490, 0x00a86a53) ||
+	    !bytes_are(lea, "8d87bc200000") || !bytes_are(ish, "8b0d") || *(unsigned char **)(ish + 2) != LF_EX(0x00e335c8) || *slot != cmd)
+		return 0;
+	lf_add = (lf_add_fn)LF_EX(0x00526fa0);
+	lf_cmd_orig = (lf_cmd_fn)cmd;
+	lf_colors = (const DWORD *)LF_EX(0x00ebea04);
+	lf_netsys_global = (void **)LF_EX(0x00e335c8);
+	void *hook = (void *)lf_cmd_hook;
+	return write_code((unsigned char *)slot, (const unsigned char *)&hook, 4);
+}
+
 /* every lobby tick (main thread) */
 static void lf_tick(void *self, DWORD now)
 {
 	const char *reason = "";
+	unsigned nsflags = 0;
 	if (!lf_enabled)
 		return;
+	lf_menu_tick(self);
 	lf_bans_load(now);
-	if (!lf_may_act(self, &reason)) {
+	int host = safe_read((char *)self + NETSYS_FLAGS, &nsflags, 4) && (nsflags & 1);
+	int may = lf_may_act(self, &reason);
+	/* boots chosen since the last tick, as host: a ban is written at once, also while nothing may be removed right
+	 * now (the start countdown: the host can still boot then); only a removal waits */
+	for (int i = 0; i < 8; i++) {
+		struct lf_boot *p = &lf_pend[i];
+		if (!p->used)
+			continue;
+		p->used = 0;
+		if (!host) /* a boot on another PC's screen */
+			continue;
+		if (!lf_is_entity(p->id) || !lstrcmpiA(p->id, pf_user)) {
+			logline("LOBBY boot of %s (slot %d) not handled: no usable PlayFab id", p->name, i);
+			continue;
+		}
+		if (p->ban && !lf_banned(p->id))
+			lf_ban_add(p->id, p->steam, p->name);
+		struct lf_boot *b = lf_booted_find(p->id, p->steam);
+		if (!b && lf_nbooted < 16)
+			b = &lf_booted[lf_nbooted++];
+		if (b) {
+			*b = *p;
+			b->at = now;
+		}
+		int held = p->ban && lf_banned(p->id);
+		logline("LOBBY %s booted from slot %d%s%s%s", p->name, i,
+		        held ? ": banned (ronfix-bans.txt), kept out until unbanned" : p->ban ? ": the ban could NOT be enforced" : ": free to join again",
+		        held && !may ? "; the removal waits: " : "", held && !may ? reason : "");
+	}
+	if (!may) {
 		for (int k = 0; k < 8; k++)
 			if (lf_q[k].id[0] && !lf_q[k].done) {
 				logline("LOBBY not removing %s (%s): %s", lf_q[k].name, lf_q[k].why, reason);
@@ -246,33 +484,58 @@ static void lf_tick(void *self, DWORD now)
 			}
 		return;
 	}
-	/* boot -> real kick: cleared slot, player still connected and not back in a slot */
+	/* a player whose slot cleared while he stayed connected 1.5 s (the ghost): removed now, free to join again
+	 * unless banned */
 	for (int g = 0; lf_bootkick && g < 8; g++) {
 		struct ghost_watch *w = &ghosts[g];
 		if (!w->peer || w->kick_queued || now - w->since < LF_BOOT_GRACE_MS)
 			continue;
-		char id[40];
+		char id[40], steam[40];
 		unsigned flags = 0;
 		w->kick_queued = 1;
 		if (!safe_read(w->peer + PEER_FLAGS, &flags, 4) || (flags & 4))
 			continue;
 		read_wstring(w->peer + PEER_ID, id, sizeof id);
-		if (w->ban) {
-			char steam[40];
-			read_wstring(w->peer + 0x5c, steam, sizeof steam);
-			lf_ban_add(id, lf_is_steamid(steam) ? steam : "", w->name);
-		}
-		lf_kick(id, w->name, w->ban ? "booted with Shift: banned" : "booted by the host", w->ban);
+		read_wstring(w->peer + 0x5c, steam, sizeof steam);
+		int banned = lf_banned(id) || lf_banned(steam);
+		lf_kick(id, w->name, banned ? "booted, on the ban list" : "booted by the host", banned);
 	}
-	/* banned players already in the network list */
+	/* recent boots: forgotten once the booted player's game has left the network list; one still connected 1.5 s
+	 * after the boot (a ghost whose slot did not clear) is removed, free to join again unless banned */
+	for (int j = 0; j < lf_nbooted;) {
+		struct lf_boot *b = &lf_booted[j];
+		int k = 0;
+		char steam[40];
+		for (; k < 8; k++) {
+			steam[0] = 0;
+			if (seen[k].ptr)
+				read_wstring(seen[k].ptr + 0x5c, steam, sizeof steam);
+			if (seen[k].ptr && ((b->id[0] && !lstrcmpiA(seen[k].id, b->id)) || (b->steam[0] && !lstrcmpiA(steam, b->steam))))
+				break;
+		}
+		if (k < 8 && now - b->at < LF_BOOT_GRACE_MS) {
+			j++;
+			continue;
+		}
+		if (k < 8) {
+			int banned = lf_banned(seen[k].id) || lf_banned(steam);
+			if (lf_bootkick || banned)
+				lf_kick(seen[k].id, seen[k].name, banned ? "booted, on the ban list" : "booted, still connected", banned);
+		}
+		*b = lf_booted[--lf_nbooted]; /* done with this boot */
+	}
+	/* banned players in the network list (not while a boot of theirs is still in its first 1.5 s: a removal then would
+	 * reach him before the game's own boot) */
 	for (int k = 0; lf_nbans && k < 8; k++) {
 		char steam[40];
 		unsigned flags = 0;
 		if (!seen[k].ptr || !safe_read(seen[k].ptr + PEER_FLAGS, &flags, 4) || (flags & 4))
 			continue;
 		read_wstring(seen[k].ptr + 0x5c, steam, sizeof steam);
+		if (lf_booted_find(seen[k].id, steam))
+			continue;
 		if (lf_banned(seen[k].id) || lf_banned(steam))
-			lf_kick(seen[k].id, seen[k].name, "on the ban list", 0);
+			lf_kick(seen[k].id, seen[k].name, "on the ban list", 1);
 	}
 	/* one removal per LF_GAP_MS */
 	if (now - lf_last_kick < LF_GAP_MS)
@@ -286,11 +549,12 @@ static void lf_tick(void *self, DWORD now)
 			const char *id, *type;
 		} key = { kid, "title_player_account" };
 		lf_strcpy(kid, q->id, 24);
-		long hr = pf_remove_orig ? pf_remove_orig(lf_game_lobby, &key, 1, NULL) : -1;
-		logline("LOBBY KICK %s (%s): removed from the PlayFab lobby, rejoin blocked -> %08lx", q->name, q->why, hr);
+		long hr = pf_remove_orig ? pf_remove_orig(lf_game_lobby, &key, q->ban ? 1 : 0, NULL) : -1;
+		logline("LOBBY KICK %s (%s): removed from the PlayFab lobby, %s -> %08lx", q->name, q->why,
+		        q->ban ? "rejoin blocked" : "free to join again", hr);
 		q->done = 1;
 		lf_last_kick = now;
-		if (hr >= 0 && lf_nkicked < 16)
+		if (hr >= 0 && q->ban && lf_nkicked < 16)
 			lf_strcpy(lf_kicked[lf_nkicked++], q->id, 24);
 		break;
 	}

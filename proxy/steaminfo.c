@@ -1,0 +1,176 @@
+/* ------------------------------------------------------------------ player info in the lobby (core v29), THIS PC ONLY
+ * Included at the end of netproxy.c, after lobbyline.c. The user (2026-12-04): "RoN lobbies suffer from a lot of
+ * smurfing ... if there was a way to display someone's steam account name or something it would be of help."
+ * For every other Steam player in the lobby, one line in the lobby's chat on THIS PC only: his Steam level and, when
+ * his Steam lets other players see them, the game's own counts of games played and won (STAT_GAMES_PLAYED /
+ * STAT_GAMES_WON, the counts the Game Browser's player panel shows; C_steam_get_user_stat 0x5970D0 reads them through
+ * ISteamUserStats +0x48, the same call as the flat export used here). Facts only, never a verdict: a new real player
+ * looks like a smurf on paper. Each player is also marked "played with" in Steam, so he is one click away in this
+ * user's Steam "recent players" list (his profile: account age, other games, as far as he shows them).
+ * Measured live 2026-12-06 (tools/frida/steaminfo_probe.py, the game at its main menu, read only): the levels of 6 of
+ * 6 players from the log arrived within 3 s of RequestUserInformation; the game counts of 1 of 6 (the others' are
+ * not shown to other players). So the line waits up to SI_WAIT_MS for the counts, then says they are hidden.
+ * Steam is asked through the game's own steam_api.dll (flat exports, cdecl, CSteamID passed as 64 bits), on the
+ * game's main thread (the lobby tick, every second), only while a lobby window is open. Nothing is sent to other
+ * players and nothing in the game changes. [lobby] PlayerInfo=1 (0 = off). */
+
+#define SI_WAIT_MS 8000
+#define SI_EVERY_MS 1000
+#define SI_PLAYERS 8
+
+typedef void *(__cdecl *si_client_fn)(void);
+typedef int(__cdecl *si_handle_fn)(void);
+typedef void *(__cdecl *si_generic_fn)(void *, int, int, const char *);
+typedef unsigned char(__cdecl *si_reqinfo_fn)(void *, unsigned long long, unsigned char);
+typedef int(__cdecl *si_level_fn)(void *, unsigned long long);
+typedef void(__cdecl *si_played_fn)(void *, unsigned long long);
+typedef unsigned long long(__cdecl *si_reqstats_fn)(void *, unsigned long long);
+typedef unsigned char(__cdecl *si_getstat_fn)(void *, unsigned long long, const char *, int *);
+
+static int si_enabled = 1;  /* [lobby] PlayerInfo */
+static int si_state;        /* 0 not tried, 1 ready, -1 not possible */
+static void *si_friends, *si_stats;
+static si_reqinfo_fn si_req_info;
+static si_level_fn si_level;
+static si_played_fn si_played_with;
+static si_reqstats_fn si_req_stats;
+static si_getstat_fn si_get_stat;
+static DWORD si_last;
+
+struct si_player {
+	unsigned long long sid;
+	DWORD asked;
+	int told, here;
+};
+static struct si_player si_p[SI_PLAYERS];
+
+/* the 17-digit Steam ID64 as text -> its number; 0 = not one */
+static unsigned long long si_parse(const char *s)
+{
+	unsigned long long v = 0;
+	int n = 0;
+	for (; s[n]; n++) {
+		if (s[n] < '0' || s[n] > '9')
+			return 0;
+		v = v * 10 + (unsigned)(s[n] - '0');
+	}
+	return n == 17 && s[0] == '7' && s[1] == '6' ? v : 0;
+}
+
+/* Steam's interfaces and the flat calls, once; 0 = not possible (logged once) */
+static int si_init(void)
+{
+	if (si_state)
+		return si_state > 0;
+#ifndef RONFIX_TEST
+	HMODULE sa = GetModuleHandleA("steam_api.dll");
+	si_client_fn client_fn = sa ? (si_client_fn)GetProcAddress(sa, "SteamClient") : 0;
+	si_handle_fn user_fn = sa ? (si_handle_fn)GetProcAddress(sa, "SteamAPI_GetHSteamUser") : 0;
+	si_handle_fn pipe_fn = sa ? (si_handle_fn)GetProcAddress(sa, "SteamAPI_GetHSteamPipe") : 0;
+	si_generic_fn generic = sa ? (si_generic_fn)GetProcAddress(sa, "SteamAPI_ISteamClient_GetISteamGenericInterface") : 0;
+	if (sa) {
+		si_req_info = (si_reqinfo_fn)GetProcAddress(sa, "SteamAPI_ISteamFriends_RequestUserInformation");
+		si_level = (si_level_fn)GetProcAddress(sa, "SteamAPI_ISteamFriends_GetFriendSteamLevel");
+		si_played_with = (si_played_fn)GetProcAddress(sa, "SteamAPI_ISteamFriends_SetPlayedWith");
+		si_req_stats = (si_reqstats_fn)GetProcAddress(sa, "SteamAPI_ISteamUserStats_RequestUserStats");
+		si_get_stat = (si_getstat_fn)GetProcAddress(sa, "SteamAPI_ISteamUserStats_GetUserStat");
+	}
+	void *client = client_fn ? client_fn() : 0;
+	int user = user_fn ? user_fn() : 0, pipe = pipe_fn ? pipe_fn() : 0;
+	if (client && user && pipe && generic) {
+		si_friends = generic(client, user, pipe, "SteamFriends015");
+		si_stats = generic(client, user, pipe, "STEAMUSERSTATS_INTERFACE_VERSION011");
+	}
+#endif
+	if (!si_friends || !si_req_info || !si_level) {
+		logline("LOBBY player info off: Steam's friends interface is not reachable");
+		si_state = -1;
+		return 0;
+	}
+	si_state = 1;
+	logline("LOBBY player info on ([lobby] PlayerInfo=1): Steam level%s of each player, in the lobby on this PC only",
+	        si_stats && si_req_stats && si_get_stat ? " and games played / won where his Steam shows them" : "");
+	return 1;
+}
+
+/* the game's counts; 1 = his Steam shows them */
+static int si_counts(unsigned long long sid, int *played, int *won)
+{
+	*played = *won = -1;
+	if (!si_stats || !si_get_stat)
+		return 0;
+	if (!(si_get_stat(si_stats, sid, "STAT_GAMES_PLAYED", played) & 0xff))
+		return 0;
+	if (!(si_get_stat(si_stats, sid, "STAT_GAMES_WON", won) & 0xff))
+		*won = -1;
+	return *played >= 0;
+}
+
+/* the line for one player (out: 200 bytes) */
+static void si_line(const char *name, int level, int have, int played, int won, char *out)
+{
+	int n = wsprintfA(out, "IRoN: %s: Steam level %d%s", name, level, level ? "" : " (or hidden)");
+	if (have && won >= 0)
+		wsprintfA(out + n, ", %d games played, %d won", played, won);
+	else if (have)
+		wsprintfA(out + n, ", %d games played", played);
+	else
+		wsprintfA(out + n, ", game counts hidden");
+}
+
+/* the lobby tick (main thread) */
+static void si_tick(int setup_open, int setup_opened_now, DWORD now)
+{
+	if (setup_opened_now)
+		for (int i = 0; i < SI_PLAYERS; i++)
+			si_p[i].sid = 0;
+	if (!si_enabled || !setup_open || now - si_last < SI_EVERY_MS)
+		return;
+	si_last = now;
+	if (!si_init())
+		return;
+	for (int i = 0; i < SI_PLAYERS; i++)
+		si_p[i].here = 0;
+	for (int k = 0; k < 8; k++) {
+		char steam[40];
+		unsigned flags = 0;
+		if (!seen[k].ptr || !safe_read(seen[k].ptr + PEER_FLAGS, &flags, 4) || (flags & 4) || !seen[k].name[0])
+			continue;
+		read_wstring(seen[k].ptr + 0x5c, steam, sizeof steam);
+		unsigned long long sid = si_parse(steam);
+		if (!sid)
+			continue; /* no Steam account (Xbox / Microsoft Store): nothing to ask */
+		struct si_player *p = 0, *free_p = 0;
+		for (int i = 0; i < SI_PLAYERS; i++) {
+			if (si_p[i].sid == sid)
+				p = &si_p[i];
+			else if (!si_p[i].sid && !free_p)
+				free_p = &si_p[i];
+		}
+		if (!p) {
+			if (!(p = free_p))
+				continue;
+			p->sid = sid, p->asked = now, p->told = 0;
+			si_req_info(si_friends, sid, 0);
+			if (si_stats && si_req_stats)
+				si_req_stats(si_stats, sid);
+			if (si_played_with)
+				si_played_with(si_friends, sid);
+		}
+		p->here = 1;
+		if (p->told)
+			continue;
+		int played, won, have = si_counts(sid, &played, &won), level = si_level(si_friends, sid);
+		if (!(level > 0 && have) && now - p->asked < SI_WAIT_MS)
+			continue; /* give Steam a few seconds */
+		char line[200];
+		si_line(seen[k].name, level, have, played, won, line);
+		logline("LOBBY info: %s", line);
+		if (si_show)
+			si_show(line);
+		p->told = 1;
+	}
+	for (int i = 0; i < SI_PLAYERS; i++) /* gone: forget, so a player who comes back is shown again */
+		if (si_p[i].sid && !si_p[i].here)
+			si_p[i].sid = 0;
+}

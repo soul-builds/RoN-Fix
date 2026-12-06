@@ -34,7 +34,11 @@ static int ban_is_id(const char *s, int n)
 		if (c < '0' || c > '9')
 			dec = 0;
 	}
-	return (n == 16 && hex) || (n == 17 && dec && s[0] == '7' && s[1] == '6');
+	/* a PlayFab entity id has 1 to 16 hex digits (leading zeros dropped), never a Steam ID cut short; a Steam ID64 has
+	 * 17 digits (as lf_is_entity / lf_is_steamid in proxy/lobbyfix.c) */
+	if (n >= 1 && n <= 16 && hex)
+		return !(dec && n >= 4 && s[0] == '7' && s[1] == '6' && s[2] == '5' && s[3] == '6');
+	return n == 17 && dec && s[0] == '7' && s[1] == '6';
 }
 
 /* UTF-8 (what the core writes), the ANSI code page for a hand-edited file that is not UTF-8 */

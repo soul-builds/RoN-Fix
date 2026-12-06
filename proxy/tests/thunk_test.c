@@ -184,6 +184,8 @@ static void test_g3(void)
 #include "steam_tests.c"
 #include "rfx_tests.c"
 #include "lobbyfix_tests.c"
+#include "steaminfo_tests.c"
+#include "oos_tests.c"
 #include "ghostroom_tests.c"
 #include "soundfix_tests.c"
 #include "uiscale_tests.c"
@@ -206,6 +208,9 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_mirror();
 	test_rfx();
 	test_lobbyfix();
+	test_steaminfo();
+	test_oos();
+	test_match_lines();
 	test_ghostroom();
 	test_soundfix();
 	test_soundswitch();

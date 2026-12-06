@@ -62,16 +62,17 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 
 ## Lobby tools (when you host)
 
-Only the host needs IRoN for these; everyone else simply sees the player leave.
+Only the host needs IRoN for these; everyone else simply sees the player leave. In every lobby, a line per player
+on your screen also gives (from 2.1) his Steam level and, when his Steam shows them, his games played and won.
 
 - **Boot Player really removes the player.** The game's own boot only emptied the slot and could leave a
-  "ghost" behind. Now the booted player leaves the lobby for everyone and can't rejoin that lobby.
-- **Shift + Boot Player bans.** The player is added to `ronfix-bans.txt` in the game folder and is removed
-  whenever they join one of your lobbies again. You can also add PlayFab IDs or Steam IDs (64-bit numbers)
-  to that file by hand, one per line.
+  "ghost" behind. Now the booted player leaves the lobby for everyone. He may join again.
+- **Ban (IRoN)** (from 2.1), a row in each player's dropdown (or hold Shift while you boot): the player is removed and added
+  to `ronfix-bans.txt` in the game folder, and is removed whenever he joins one of your lobbies again, until you
+  unban him. You can also add PlayFab IDs or Steam IDs (64-bit numbers) to that file by hand, one per line.
 - **Unban:** open **IRoN** from the Start menu and press **Unban...**, pick the player and press **Unban**.
-  It works within a few seconds, also while the game runs. Someone you removed from the room that is open
-  right now can join again from your next room.
+  It works within a few seconds, also while the game runs. A room that already turned him away while he was
+  banned stays closed to him; he can join the next room you open.
 - **Ready-click spam:** a player who toggles ready 12 times within 5 seconds is removed.
 - **Ghost rooms:** sometimes the game's **Create** gives up and drops you back in the Game Browser while your
   new room stays listed with you as host, so you can't host again. IRoN leaves that ghost room for you a
@@ -79,15 +80,26 @@ Only the host needs IRoN for these; everyone else simply sees the player leave.
 
 These can be switched off under `[lobby]` in `ronfix.ini`.
 
-## Shorter command delay (test, when you host)
+## Shorter command delay (when you host)
 
 The game never makes a turn shorter than 400 ms, or 600 ms with 8 players, however fast everyone's connection
-is. That is how long a click takes to become an order. IRoN can lower that to 200-300 ms:
+is. That is how long a click takes to become an order. In lobbies you host, IRoN lowers that to 200-300 ms:
 
-- The host adds `ShortDelay=1` under `[netfix]` in `ronfix.ini` (in the game folder).
 - It is only used when **every** player in the lobby has IRoN (or RoN-Fix 0.11 to 0.15). Otherwise the game's own
   delay stays, so you can still play with anyone.
-- Slow connections still get longer turns, as before.
+- The turn keeps that length for the whole match, as in the original game: a player whose data comes late makes
+  everybody wait a moment.
+- `ShortDelay=0` under `[netfix]` in `ronfix.ini` switches it off.
+
+## In a match
+
+- **Who the game waits for** (your screen only): while the game waits for a player, a line says who, and whether his game still
+  answers over Steam. From 2.1, a player the game keeps stopping for (three times in a minute) is named too.
+- **The drop vote** (from 2.1): if you have not voted 10 seconds after a player dropped, IRoN votes for you:
+  to let the AI take over when nobody has voted, or the others' option when they all chose the same. When they disagree it
+  takes its vote back, so it never outvotes anybody. Click an option to vote yourself.
+- **Out of sync** (from 2.1): a line on your screen says whose game differs from the others.
+- **Malformed messages** (from 2.1) that would crash every game in the match are refused, and the sender named.
 
 ## Better graphics (removed in 0.13)
 

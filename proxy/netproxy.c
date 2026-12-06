@@ -61,6 +61,15 @@
  *        than 30 s to load (a slow 8-player load took 39 s on 2026-12-01: an agreed match would have loaded the
  *        original game). A new number, so it never plays the fixes with 1.3's r2. The end of a wait also says "has
  *        left the game" when the game cleared the dropped player's entry before its wait loop's last pass.
+ *   v27: interface size ([display] UIScale / Cursor), [sound] MixRate, the sound pack loader, every IRoN feature on
+ *        by default (IRoN 2.0, release 22).
+ *   v28: a booted player is kept out of the host's room (seen at the boot itself: before, the kick waited 1.5 s and
+ *        the booted player's own game had always left by then, so he could rejoin and Shift + Boot banned nobody),
+ *        and a "Ban (IRoN)" row in each slot's dropdown for the host (lobbyfix.c).
+ *   v29: each other player's Steam level and game counts in the lobby, this PC only (steaminfo.c, anti-smurf); at an
+ *        out-of-sync, who differs from the majority or reported it (oos_report); the one message that crashes every game
+ *        (a command package with a negative length) refused, other malformed ones logged with the sender; a booted
+ *        player may join again, only a ban keeps him out; PlayFab ids of 1-16 hex digits.
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -256,9 +265,11 @@ static int build_is(const void *base, DWORD stamp, DWORD size)
 }
 
 /* ------------------------------------------------------------------ logging wrappers */
+static void oos_report(int frame); /* core v29, below: who went out of sync, on screen and in the log */
 static int THISCALL w_send_desync(void *self, int frame)
 {
 	logline("send_desync frame=%d", frame);
+	oos_report(frame); /* before the game resets every player's reported frame */
 	return ((m1)orig_vt[14])(self, frame);
 }
 
@@ -275,6 +286,7 @@ static void sl_data_poll(void);
 /* carry (steamcarry.c, stages 2 and 3): 1 = sent over Steam here, *ret is the result, no PlayFab call */
 static int sc_out(void *ns, const unsigned char *peer, const void *data, int len, int *ret);
 
+static void av_note_out(const unsigned char *d, int len); /* core v29: the drop vote */
 /* slot 22: broadcast(buf, len, flag), ret 0xC (0x10017910; the DLL ignores flag). With our vtable copy in place
  * the network DLL's own packets (pulse, ready flag, desync ...) come through here too. */
 static unsigned long bc_count, bc_bytes, bc_last_report;
@@ -282,6 +294,7 @@ static int THISCALL w_broadcast(void *self, int data, int len, int flag)
 {
 	if (len == 5 && data && *(const unsigned char *)data == 0x0A)
 		bar_ours(GetTickCount());
+	av_note_out((const unsigned char *)(UINT_PTR)data, len); /* the player's own drop vote */
 	if (len > 0 && len <= 16 && data) {
 		char hx[64];
 		hexbytes(hx, (const unsigned char *)data, len);
@@ -319,10 +332,12 @@ static int THISCALL w_send_to_peer(void *self, int data, int len, int peer, int 
 }
 
 static void s4_match_end(void); /* steamcarry.c: stage 4's rejoin window back to the game's own */
+static void match_end_reset(void); /* core v29: the drop vote and the short stalls */
 static int THISCALL w_disconnect(void *self, int flag)
 {
 	logline("disconnect %d", flag & 0xff);
 	s4_match_end();
+	match_end_reset();
 	return ((m1)orig_vt[31])(self, flag);
 }
 
@@ -776,6 +791,34 @@ static void ms_show(const char *line); /* lobbyline.c: a line in the match's mes
 static int wait_shown;                 /* this wait's line is on the screen */
 static DWORD wait_line_at[8];          /* per player: when the last wait line was shown (at most one per 30 s) */
 
+/* core v29: repeated short stalls. A wait under 3 s gets no line, but several in a row are the stutter players
+ * feel and cannot pin on anyone (the research of 2026-12-06: one PC stalled 1.5-2 s six times in a minute, every
+ * other player waiting on it, and nothing reached the screen). The game itself says whom it waits for (slot 62), so
+ * every wait of 1 s or more is counted per player; at STALL_N within STALL_WINDOW_MS one line names him, at most one
+ * per STALL_EVERY_MS. This PC only, read only. Part of [match] WaitLines. */
+#define STALL_N 3
+#define STALL_WINDOW_MS 60000
+#define STALL_EVERY_MS 120000
+static DWORD stall_at[8][STALL_N];     /* per player: when his last waits started (ring); reset at the match's end */
+static unsigned stall_k[8];
+static DWORD stall_line_at[8];
+static void sl_stall_line(int player, int n, char *out); /* steamlink.c */
+/* a new wait for `player` started now: 1 = say so (out: the line) */
+static int stall_note(int player, DWORD now, char *out)
+{
+	if (player < 0 || player > 7)
+		return 0;
+	stall_at[player][stall_k[player]++ % STALL_N] = now ? now : 1;
+	int n = 0;
+	for (int j = 0; j < STALL_N; j++)
+		n += stall_at[player][j] && now - stall_at[player][j] < STALL_WINDOW_MS;
+	if (n < STALL_N || (stall_line_at[player] && now - stall_line_at[player] < STALL_EVERY_MS))
+		return 0;
+	stall_line_at[player] = now ? now : 1;
+	sl_stall_line(player, n, out);
+	return 1;
+}
+
 /* slot 62: notify_waiting_on_player(player, ms_waited), every pass of the wait loop after 1 s */
 static int THISCALL w_waiting(void *self, int player, int ms)
 {
@@ -789,6 +832,11 @@ static int THISCALL w_waiting(void *self, int player, int ms)
 		wait_player = player;
 		wait_last_log = now;
 		wait_shown = 0;
+		char sline[200];
+		if (stall_note(player, now, sline)) {
+			logline("MATCH line: %s", sline);
+			ms_show(sline); /* says nothing with [match] WaitLines=0 */
+		}
 	} else if (now - wait_last_log >= 1000) {
 		sl_wait_text(st, 0);
 		logline("  still waiting player=%d waited=%d ms%s", player, ms, st);
@@ -822,6 +870,290 @@ static int netsys_has_peer(void *self, const unsigned char *peer)
 	return 0;
 }
 
+/* ---- core v29: the drop vote, cast for this player after a few seconds (feature research 2026-12-06, 'drop-vote';
+ * reviewed three times, every finding checked in the decompile; reverse/lag-features-2026-12-06.md). After a drop
+ * the game opens its drop window (the static MPDropWin 0xEB4B60, run modal at 0x959C29) and freezes until every
+ * remaining human picks the same option (drop_vote_receive 0x958C20 applies at once), or 90 s after the first vote
+ * (drop_vote_timeout 0x958A20, on each PC's own clock DAT_00EAE3D4 = timeGetTime of the first vote it received:
+ * plurality, option 3 one vote extra, the lower option wins a tie). With nobody voting there is no clock and the
+ * game waits for ever (40 s on 2026-12-02, until the user voted). IRoN votes for its player through the game's own
+ * call, 0x950510(voter, choice) (stdcall; the button's call at 0x95ABC9 passes [0xC06210]+0x2A0): it broadcasts
+ * {0x0D, voter, choice} exactly like a click, and the echo records it. The rule keeps the outcome the players' own
+ * votes give:
+ *  - nobody else has voted: option 3, the AI takes over (what the timeout takes when only the bonus counts): it starts
+ *    the clock, and where everybody left has IRoN the votes agree and the vote ends at once;
+ *  - everybody else who voted chose the same option 0-3: that one (the timeout would pick it too);
+ *  - they disagree (or chose 4/5): IRoN takes its vote back (choice -1, which the game stores and ignores).
+ * So IRoN votes never outvote anyone, not even each other's. It looks again whenever the votes change (once its last
+ * vote's echo is back), and stops for the vote as soon as the player's own click goes out (av_note_out).
+ * Guards:
+ *  - only while this PC's drop window is open (on the modal window stack, 0xE3339C): during a load the vote is
+ *    pending but the window opens only at the first turn, and opening it zeroes the clock (0x959BFC). Ranked matches
+ *    have their own window (MPDROPWINRANKED in interface.xml): no automatic vote there;
+ *  - the voters are the game's own: a player object, flag 1, none of 0x100/0xD0/0x18, not one of the dropped players
+ *    the vote is about (the list at DAT_00EAE40C); like the button (0x95AB9F), no vote from a PC whose network player
+ *    has flag 8 (CrossplayNetLib 0x10027140: +0x20 & 8); never when no other human is left;
+ *  - against a split (each PC applies the result only to the players it has dropped itself, 0x958D80): the delay
+ *    starts again when another player is dropped into the vote here, and while a remaining player has been reported
+ *    lost by any PC in the last 30 s (a new bit at DAT_00EAE3D8, set by 0x958EF0; the bits stay until the session
+ *    ends, so only a new one counts) IRoN casts nothing (taking a vote back stays allowed: -1 never completes an
+ *    agreement);
+ *  - nothing changes in the last 5 s of the 90 s (each PC applies what it sees at its own deadline, so a change then
+ *    could split the result): IRoN's standing vote then counts as it is;
+ *  - at most 3 casts per vote (two IRoN PCs whose voters differ could otherwise flip each other): then only taking
+ *    the vote back.
+ * [match] AutoVoteSeconds=10 (0 = off). */
+#define RVA_VOTES 0xaae3b4        /* DAT_00EAE3B4[8]: each player's vote, -1 = none */
+#define RVA_VOTE_CLOCK 0xaae3d4   /* DAT_00EAE3D4: timeGetTime of the first vote this PC received, 0 = no clock */
+#define RVA_DROP_MASK 0xaae3d8    /* DAT_00EAE3D8[8]: per player, a bit for each player who reported him lost */
+#define RVA_VOTE_PENDING 0xaae400 /* DAT_00EAE400: how many dropped players the vote is about */
+#define RVA_VOTE_LIST 0xaae40c    /* DAT_00EAE40C: -> their player indexes (int[DAT_00EAE400]) */
+#define RVA_VOTE_SEND 0x550510    /* 0x950510 */
+#define RVA_NETSYS 0xa335c8       /* DAT_00E335C8: the network system (CrossplayNetLibSys) */
+#define RVA_MODAL_STACK 0xa3339c  /* DAT_00E3339C[4]: the open modal windows (pushed by 0xA55460) */
+#define RVA_MODAL_COUNT 0xa33504  /* DAT_00E33504 */
+#define RVA_DROP_WIN 0xab4b60     /* the drop window, MPDropWin */
+#define AV_NONE (-2)
+#define AV_REPORT_HOLD_MS 30000
+#define AV_LAST_MS 5000           /* no change in the last 5 s of the vote's 90 s */
+#define AV_MAX_CASTS 3
+typedef void(__stdcall *av_send_fn)(int, int);
+typedef DWORD(WINAPI *av_clock_fn)(void);
+static int av_seconds = 10;
+static av_send_fn av_send;
+static av_clock_fn av_clock;  /* winmm timeGetTime: the clock of the vote's 90 s */
+static int av_seen;           /* the vote's count of dropped players when last looked at (0 = no vote open) */
+static DWORD av_seen_at;      /* when the vote was first seen pending here */
+static DWORD av_open_at;      /* when the vote (or its last growth) was seen with the window open; 0 = not yet */
+static int av_sent = AV_NONE; /* what IRoN last sent for this player in this vote: 0-3, -1 = taken back, AV_NONE = nothing */
+static int av_casts;          /* casts of 0-3 in this vote */
+static int av_stop;           /* this vote: hands off (the player voted himself, nobody else is left, or no vote is taken) */
+static int av_sending;        /* inside av_send: IRoN's own vote passing w_broadcast */
+static int av_said;           /* this vote's one-off log lines said: 1 no window, 2 last seconds */
+static DWORD av_first_vote_at; /* av_clock when a vote was first seen in this vote (another PC's clock may be older) */
+static DWORD av_hold_said;
+static unsigned char av_mask[8];
+static DWORD av_mask_at[8];   /* per player: when a PC last reported him lost (a new bit in his mask) */
+static int av_init(void)
+{
+	unsigned char *p = exe_base + RVA_VOTE_SEND;
+	HMODULE wm = GetModuleHandleA("winmm.dll");
+	if (!exe_ok || !bytes_are(p, "558bec51833d") || *(unsigned char **)(p + 6) != exe_base + RVA_NETSYS || !bytes_are(p + 10, "00c645fc0d") ||
+	    !wm || !(av_clock = (av_clock_fn)(void *)GetProcAddress(wm, "timeGetTime")))
+		return 0;
+	av_send = (av_send_fn)p;
+	return 1;
+}
+/* 1 = the game's vote button would send this PC's vote (0x95AB9F: no network system or no local network player, or
+ * that player's flag 8 clear), 0 = it would not, or that player's code is not the one known */
+static int av_may_vote(void)
+{
+	unsigned char *ns = 0, *me = 0, *fn = 0, code[7];
+	void **vt = 0;
+	unsigned fl = 0;
+	if (!safe_read(exe_base + RVA_NETSYS, &ns, 4) || !ns)
+		return 1;
+	if (!safe_read(ns + 0x28, &me, 4) || !me)
+		return 1;
+	if (!safe_read(me, &vt, 4) || !vt || !safe_read(vt + 4, &fn, 4) || !fn || !safe_read(fn, code, sizeof code) ||
+	    !bytes_are(code, "8b412083e008c3") || !safe_read(me + 0x20, &fl, 4))
+		return 0;
+	return !(fl & 8);
+}
+/* 1 = this PC's drop window is open (on the modal window stack) */
+static int av_window_open(void)
+{
+	int n = 0;
+	unsigned char *st[4];
+	if (!safe_read(exe_base + RVA_MODAL_COUNT, &n, 4) || n <= 0 || n > 4 || !safe_read(exe_base + RVA_MODAL_STACK, st, 4 * n))
+		return 0;
+	for (int i = 0; i < n; i++)
+		if (st[i] == exe_base + RVA_DROP_WIN)
+			return 1;
+	return 0;
+}
+/* 1 = the vote's 90 s may run out within AV_LAST_MS on some PC (the earlier of this PC's clock and the first vote
+ * seen here, as another PC's clock may have started before this one's) */
+static int av_last_seconds(void)
+{
+	DWORD clock = 0, base = 0;
+	if (safe_read(exe_base + RVA_VOTE_CLOCK, &clock, 4) && clock)
+		base = clock;
+	if (av_first_vote_at && (!base || (int)(av_first_vote_at - base) < 0))
+		base = av_first_vote_at;
+	return base && av_clock() - base > 90000 - AV_LAST_MS;
+}
+/* w_broadcast: a vote going out that IRoN is not sending is the player's own click (0x950510 has one caller, the
+ * button): hands off for this vote, also when its echo has not come back yet */
+static void av_note_out(const unsigned char *d, int len)
+{
+	if (len == 3 && d && d[0] == 0x0D && !av_sending && av_seen && !av_stop) {
+		logline("VOTE: this player voted %d himself: IRoN leaves his vote alone", (signed char)d[2]);
+		av_stop = 1;
+	}
+}
+static void av_forget(void)
+{
+	av_seen = 0, av_seen_at = 0, av_open_at = 0, av_sent = AV_NONE, av_casts = 0, av_stop = 0, av_said = 0, av_first_vote_at = 0, av_hold_said = 0;
+}
+/* the match has ended (netsys slot 31): forget its vote, its reports, its short stalls and its message counts */
+static void sus_reset(void); /* the message checks' counts, per match */
+static void match_end_reset(void)
+{
+	av_forget();
+	for (int i = 0; i < 8; i++) { /* volatile: no memset (no CRT in the core) */
+		((volatile unsigned char *)av_mask)[i] = 0, ((volatile DWORD *)av_mask_at)[i] = 0;
+		for (int j = 0; j < STALL_N; j++)
+			((volatile DWORD *)stall_at[i])[j] = 0;
+		((volatile unsigned *)stall_k)[i] = 0, ((volatile DWORD *)stall_line_at)[i] = 0;
+	}
+	sus_reset();
+}
+/* every tick (main thread; the game runs netsys slot 15 on every pass of its pump, also while the vote is open) */
+static void av_tick(DWORD now)
+{
+	int pending = 0, local = -1, votes[8], others = 0, list[8], agreed = AV_NONE, hold = -1;
+	unsigned char *gi = 0, *players = 0, *lp = 0, mask[8];
+	if (!av_send || av_seconds <= 0)
+		return;
+	if (safe_read(exe_base + RVA_DROP_MASK, mask, 8))
+		for (int i = 0; i < 8; i++) {
+			if (mask[i] & ~av_mask[i])
+				av_mask_at[i] = now ? now : 1;
+			av_mask[i] = mask[i];
+		}
+	if (!safe_read(exe_base + RVA_VOTE_PENDING, &pending, 4))
+		return;
+	if (pending <= 0 || pending > 8) {
+		if (av_seen)
+			av_forget();
+		return;
+	}
+	if (pending != av_seen) { /* a vote opened, or another player was dropped into it: the delay starts (again) */
+		if (av_seen && !av_stop)
+			logline("VOTE: another player was dropped into the vote (%d now): IRoN waits %d s again", pending, av_seconds);
+		if (!av_seen)
+			av_seen_at = now ? now : 1;
+		av_seen = pending, av_open_at = 0;
+	}
+	if (av_stop)
+		return;
+	if (!av_window_open()) {
+		if (av_sent == AV_NONE) {
+			av_open_at = 0; /* still loading: the window opens at the first turn */
+			if (!(av_said & 1) && now - av_seen_at > 120000) {
+				logline("VOTE: a vote has been open here for 2 minutes without its window: no automatic vote");
+				av_said |= 1;
+			}
+		}
+		return;
+	}
+	if (!av_open_at)
+		av_open_at = now ? now : 1;
+	int gated = now - av_open_at < (DWORD)av_seconds * 1000;
+	if (gated && av_sent == AV_NONE)
+		return;
+	if (!safe_read(exe_base + RVA_GAMEINFO_PTR, &gi, 4) || !gi || !safe_read(gi + 0x2a0, &local, 4) || local < 0 || local > 7 ||
+	    !safe_read(exe_base + RVA_VOTES, votes, sizeof votes) || !safe_read(exe_base + RVA_PLAYERS_PTR, &players, 4) || !players ||
+	    !safe_read(exe_base + RVA_VOTE_LIST, &lp, 4) || !lp || !safe_read(lp, list, 4 * pending))
+		return;
+	for (int i = 0; i < 8 && !av_first_vote_at; i++)
+		if (votes[i] >= 0)
+			av_first_vote_at = av_clock() ? av_clock() : 1;
+	if (av_sent == AV_NONE && votes[local] != -1) {
+		logline("VOTE: this player voted %d himself", votes[local]);
+		av_stop = 1;
+		return;
+	}
+	if (av_sent != AV_NONE && votes[local] != av_sent)
+		return; /* IRoN's last vote is still on its way back */
+	if (!av_may_vote()) {
+		logline("VOTE: the game takes no vote from this PC now: none cast");
+		av_stop = 1;
+		return;
+	}
+	if (av_mask_at[local] && now - av_mask_at[local] < AV_REPORT_HOLD_MS)
+		hold = local;
+	for (int i = 0; i < 8; i++) { /* drop_vote_receive's voters */
+		unsigned short fl = 0;
+		unsigned char *peer = 0;
+		int dropped = 0;
+		for (int k = 0; k < pending; k++)
+			dropped |= list[k] == i;
+		if (i == local || dropped || !safe_read(players + i * PLAYER_STRIDE + 0x74, &fl, 2) ||
+		    !safe_read(players + i * PLAYER_STRIDE + PLAYER_PEER_OFF, &peer, 4) || !peer || !(fl & 1) || (fl & 0x1d8))
+			continue;
+		others++;
+		if (av_mask_at[i] && now - av_mask_at[i] < AV_REPORT_HOLD_MS)
+			hold = i;
+		if (votes[i] >= 0 && votes[i] <= 5)
+			agreed = agreed == AV_NONE || agreed == votes[i] ? votes[i] : -1;
+	}
+	if (!others) {
+		if (av_sent == AV_NONE) {
+			logline("VOTE: no other player is left to vote: the choice is this player's");
+			av_stop = 1;
+		}
+		return;
+	}
+	int want = agreed == AV_NONE ? 3 : agreed >= 0 && agreed <= 3 ? agreed : -1, why = 0;
+	if (want == av_sent || (want == -1 && av_sent == AV_NONE))
+		return;
+	if (av_last_seconds()) {
+		if (!(av_said & 2))
+			logline("VOTE: under %d s left of the vote's 90 s: IRoN's vote stays as it is", AV_LAST_MS / 1000);
+		av_said |= 2;
+		return;
+	}
+	if (gated || hold >= 0) {
+		if (av_sent < 0) { /* nothing standing: wait */
+			if (hold >= 0 && (!av_hold_said || now - av_hold_said >= 10000)) {
+				logline("VOTE: waiting: player %d was reported lost %u s ago, his drop may still be under way on other PCs", hold,
+				        (unsigned)((now - av_mask_at[hold]) / 1000));
+				av_hold_said = now ? now : 1;
+			}
+			return;
+		}
+		want = -1, why = 1; /* a standing vote: take it back now (-1 never completes an agreement) */
+	}
+	if (want >= 0 && av_casts >= AV_MAX_CASTS) {
+		if (av_sent < 0) {
+			logline("VOTE: IRoN's vote changed %d times in this vote: only the players decide now", AV_MAX_CASTS);
+			av_stop = 1;
+			return;
+		}
+		want = -1, why = 2;
+	}
+	if (want == av_sent)
+		return;
+	char line[160];
+	logline("VOTE: this PC votes %d for its player (%d other voter(s); %s)", want, others,
+	        why == 1   ? "a drop is under way: IRoN's vote taken back"
+	        : why == 2 ? "changed too often: IRoN's vote taken back"
+	        : agreed == AV_NONE ? "none had voted"
+	        : want >= 0 ? "as all who voted did"
+	                    : "they disagree: IRoN's vote taken back");
+	av_sending = 1;
+	av_send(local, want);
+	av_sending = 0;
+	if (want >= 0)
+		av_casts++;
+	if (want == -1)
+		lstrcpyA(line, why ? "IRoN: took back the vote it cast for you; click an option to vote yourself"
+		                   : "IRoN: took back the vote it cast for you: the other players chose differently");
+	else if (av_sent != AV_NONE && agreed == AV_NONE)
+		lstrcpyA(line, "IRoN: voted again for you to let the AI take over (no other vote counts now); click an option to vote yourself");
+	else if (av_sent != AV_NONE)
+		lstrcpyA(line, "IRoN: changed your vote to the other players' choice; click an option to vote yourself");
+	else if (agreed == AV_NONE)
+		wsprintfA(line, "IRoN: after %d s, voted for you to let the AI take over; click another option to change it", av_seconds);
+	else
+		wsprintfA(line, "IRoN: voted for you as the other players did, after %d s; click another option to change it", av_seconds);
+	av_sent = want;
+	logline("MATCH line: %s", line);
+	ms_show(line);
+}
+
 /* slot 15 check_pulse, every tick: notices that a wait has ended */
 static void telemetry_tick(void *self);
 static void snd_tick(void); /* quit-crash fix in memory (soundfix.c) */
@@ -837,6 +1169,7 @@ static int THISCALL w_check_pulse(void *self)
 	if (exe_ok) {
 		steam_tick(self);
 		sl_data_poll(); /* mirror: Steam's frames of this pass, before the game takes PlayFab's (w_pop) */
+		av_tick(GetTickCount());
 	}
 	if (wait_player >= 0 && GetTickCount() - wait_last_call > 1500) {
 		char st[512];
@@ -1159,7 +1492,7 @@ static void read_refstr(const unsigned char *p, char *out, int outlen)
 /* ---- network player list */
 struct peer_seen { unsigned char *ptr; DWORD since; char name[48], id[40]; };
 static struct peer_seen seen[8];
-struct ghost_watch { unsigned char *peer; DWORD since; int warned, kick_queued, ban; char a[48], b[48], name[48]; };
+struct ghost_watch { unsigned char *peer; DWORD since; int warned, kick_queued; char a[48], b[48], name[48]; };
 static struct ghost_watch ghosts[8]; /* by slot */
 /* lobby fixes (lobbyfix.c, included further down) */
 static void lf_on_spam(const char *entity, const char *name, int flips);
@@ -1167,6 +1500,8 @@ static void lf_on_lobby_created(void *lobby);
 static void lf_on_lobby_data_post(void *lobby);
 static void lf_on_lobby_gone(void *lobby);
 static void lf_on_member_added(void *lobby, const char *id);
+static void lf_on_boot(int i, const char *entity, const char *platform, const char *name, int shift);
+static void lf_on_slot_gone(int i);
 /* ghost room clean-up (ghostroom.c, included after lobbyfix.c) */
 static void gr_on_created(void *lobby, DWORD now);
 static void gr_on_joined(void *lobby, DWORD now);
@@ -1179,6 +1514,9 @@ static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now);
 static int td_countdown(void); /* the host's start countdown runs (membership locked) */
 /* lobby tags (lobbytag.c, included at the end): who in the lobby has RoN-Fix */
 static int lt_enabled;
+/* player info in the lobby (steaminfo.c, included at the end): Steam level and game counts, this PC only */
+static int si_enabled;
+static void si_tick(int setup_open, int setup_opened_now, DWORD now);
 static void lt_set_release(unsigned release, const char *name);
 static void lt_rewrite(const void *user, const void **mu);
 static void lt_tick(int setup_open, int setup_opened_now, DWORD now);
@@ -1313,7 +1651,7 @@ static void slot_scan(const unsigned char *table, DWORD now)
 		int changed_player = lstrcmpA(a, s->a) || lstrcmpA(b, s->b);
 		if (slots_valid && !changed_player && bytes_eq(v, s->v, 11)) continue;
 		int was = s->a[0] || s->b[0], now_taken = a[0] || b[0], ready_changed = v[10] != s->v[10];
-		unsigned old_ready = s->v[10];
+		unsigned old_ready = s->v[10], old_type = s->v[4];
 		lstrcpyA(olda, s->a); lstrcpyA(oldb, s->b);
 		for (int j = 0; j < 11; j++) s->v[j] = v[j];
 		lstrcpyA(s->a, a); lstrcpyA(s->b, b);
@@ -1328,12 +1666,16 @@ static void slot_scan(const unsigned char *table, DWORD now)
 		else if (changed_player) lstrcatA(what, " [player changed]");
 		slot_line(i, s, now, what);
 		if (ready_changed && now_taken && old_ready <= 1 && v[10] <= 1) slot_flip(i, s, now); /* 2..12 = start countdown */
+		/* core v28: the type byte +0x34 turned 7 = the host chose Boot for this player (lobbyfix.c) */
+		if ((was && !now_taken) || (now_taken && changed_player))
+			lf_on_slot_gone(i);
+		if (was && now_taken && !changed_player && old_type != 7 && v[4] == 7)
+			lf_on_boot(i, a, b, slot_who(a, b), LF_SHIFT_HELD());
 		if (was && !now_taken) {
 			unsigned char *peer = peer_matching(olda, oldb);
 			if (peer) {
 				struct ghost_watch *g = &ghosts[i];
 				g->peer = peer; g->since = now; g->warned = 0; g->kick_queued = 0;
-				g->ban = LF_SHIFT_HELD(); /* the host booted with Shift held: ban (lobbyfix.c) */
 				lstrcpyA(g->a, olda); lstrcpyA(g->b, oldb);
 				lstrcpynA(g->name, slot_who(olda, oldb), sizeof g->name);
 				logline("LOBBY slot %d cleared (boot or leave) while %s is still connected: watching", i, g->name);
@@ -1714,11 +2056,218 @@ static void bar_arrival(int idx, int is_local, const char *name, DWORD now)
 	else
 		logline("LOAD sync point %d: player %d (%s) arrived before this PC", k, idx, name);
 }
+/* ---- core v29: who went out of sync (reverse/feature-requests-2026-12-05.md section 4, stage 1; read only).
+ * check_turn_checksums 0x94C800 compares every player's checksum for the turn (DAT_00cbee90[8], game player index)
+ * and the frame each player's game reported out of sync (player object +0xA8, set by message 0x87; -1 = none); at
+ * its limit it calls netsys slot 14 (w_send_desync) and only then resets the +0xA8 fields. So here both are still
+ * there. The game itself only compares with the first player's checksum; this names the side that differs from
+ * the majority, and who reported. Players without an object (dropped) do not count. A line in the match's message
+ * area on this PC and one in the log; the game goes on as before. */
+#define RVA_TURN_CHECKSUMS 0x8bee90 /* DAT_00cbee90[8] */
+#define RVA_CUR_FRAME 0xa8ff84      /* DAT_00E8FF84: the frame now; the game counts a report only up to it */
+#define PEER_DESYNC 0xa8
+#define OOS_LINE 256 /* the screen line's buffer; its names take at most OOS_NAMES + 5 bytes: under ms_show's 199 */
+/* 1 = that player is this PC (the network object's flag 4, never the name: a player may call himself "this PC") */
+static int oos_who(unsigned char *peer, int i, char *out, int cap)
+{
+	unsigned fl = 0;
+	out[0] = 0;
+	if (peer && safe_read(peer + PEER_FLAGS, &fl, 4) && (fl & 4)) {
+		lstrcpynA(out, "this PC", cap);
+		return 1;
+	}
+	if (peer)
+		read_refstr(peer + PEER_NAME, out, cap);
+	if (!out[0])
+		wsprintfA(out, "player %d", i + 1);
+	return 0;
+}
+/* adds the k-th name to a list of at most 3 whole names and OOS_NAMES bytes; ", ..." where one more does not fit
+ * (*cut: the list has been cut; a flag, not the text, as a name may end in "...") */
+#define OOS_NAMES 130
+static void oos_add(char *list, int *cut, int k, const char *who)
+{
+	int n = lstrlenA(list), w = lstrlenA(who);
+	if (*cut)
+		return;
+	if (k < 3 && n + (k ? 2 : 0) + w <= OOS_NAMES)
+		wsprintfA(list + n, "%s%s", k ? ", " : "", who);
+	else {
+		lstrcpyA(list + n, k ? ", ..." : "...");
+		*cut = 1;
+	}
+}
+/* cs: the 8 checksums; peer: the 8 player objects (0 = none); rep: their reported frames, cur: the frame now (a
+ * report counts when 0 <= rep <= cur, as in check_turn_checksums). line: the screen line (out, OOS_LINE bytes; "" =
+ * nothing to say), log: the log line (out, 700 bytes) */
+static void oos_judge(const unsigned *cs, unsigned char *const *peer, const int *rep, int cur, char *line, char *log)
+{
+	unsigned best = 0;
+	int bestn = 0, voters = 0, tie = 0, local_differs = 0, n = 0, nd = 0, nr = 0, dcut = 0, rcut = 0;
+	char who[48], differ[300], reported[300];
+	differ[0] = reported[0] = line[0] = 0;
+	for (int i = 0; i < 8; i++) {
+		if (!peer[i] || !cs[i])
+			continue;
+		voters++;
+		int c = 0;
+		for (int j = 0; j < 8; j++)
+			c += peer[j] && cs[j] == cs[i];
+		if (c > bestn)
+			best = cs[i], bestn = c;
+	}
+	for (int i = 0; i < 8; i++)
+		if (peer[i] && cs[i] && cs[i] != best) {
+			int c = 0;
+			for (int j = 0; j < 8; j++)
+				c += peer[j] && cs[j] == cs[i];
+			tie |= c == bestn;
+		}
+	n = wsprintfA(log, "OOS: checksums");
+	for (int i = 0; i < 8; i++)
+		if (peer[i])
+			n += wsprintfA(log + n, " p%d=%08x%s", i, cs[i], rep[i] >= 0 && rep[i] <= cur ? "(reported)" : "");
+	for (int i = 0; i < 8; i++) {
+		if (!peer[i])
+			continue;
+		int me = oos_who(peer[i], i, who, sizeof who);
+		if (cs[i] && cs[i] != best) {
+			oos_add(differ, &dcut, nd, who);
+			nd++;
+			local_differs |= me;
+		}
+		if (rep[i] >= 0 && rep[i] <= cur) {
+			oos_add(reported, &rcut, nr, who);
+			nr++;
+		}
+	}
+	wsprintfA(log + n, "; majority %08x (%d of %d)%s; differs: %s; reported by: %s", best, bestn, voters, tie ? " TIE" : "",
+	          nd ? differ : "nobody", nr ? reported : "nobody");
+	if (voters < 2 && !nr)
+		return;
+	if (tie)
+		wsprintfA(line, "IRoN: out of sync: the games disagree, no majority");
+	else if (nd == 1 && local_differs)
+		wsprintfA(line, "IRoN: out of sync: your game differs from the other %d", bestn); /* not "X's game": a name may be anything */
+	else if (nd == 1)
+		wsprintfA(line, "IRoN: out of sync: %s's game differs from the other %d", differ, bestn);
+	else if (nd > 1)
+		wsprintfA(line, "IRoN: out of sync: the games of %s differ from the other %d", differ, bestn);
+	else if (nr)
+		wsprintfA(line, "IRoN: out of sync reported by %s; the checksums here agree", reported);
+}
+static void oos_report(int frame)
+{
+	unsigned cs[8];
+	unsigned char *players = 0, *peer[8];
+	int rep[8], cur = 0;
+	char line[OOS_LINE], log[700];
+	if (!exe_ok || !safe_read(exe_base + RVA_TURN_CHECKSUMS, cs, sizeof cs) || !safe_read(exe_base + RVA_PLAYERS_PTR, &players, 4) || !players ||
+	    !safe_read(exe_base + RVA_CUR_FRAME, &cur, 4))
+		return;
+	for (int i = 0; i < 8; i++) {
+		peer[i] = 0, rep[i] = -1;
+		if (safe_read(players + i * PLAYER_STRIDE + PLAYER_PEER_OFF, &peer[i], 4) && peer[i] && !safe_read(peer[i] + PEER_DESYNC, &rep[i], 4))
+			rep[i] = -1;
+	}
+	oos_judge(cs, peer, rep, cur, line, log);
+	logline("%s (frame %d)", log, frame);
+	if (line[0]) {
+		logline("MATCH line: %s", line);
+		ms_show(line);
+	}
+}
+
+/* ---- core v29: messages that crash or corrupt the game (feature-requests-2026-12-05.md section 4; the handlers trust
+ * what other games send). Each is logged with its sender. Only one is refused: a command package (type 7: u32 seq at
+ * +1, player at +5, int16 data length at +6, data at +8) whose length is NEGATIVE, which the handler hands to
+ * memcpy(entry + 0x12, buf + 8, (short)len) (0x940085: movzx, cwde, call 0x55E0AC) as about 4 GB: a sure crash on
+ * every PC that takes it. It is dropped the way the game drops a message from a player no longer in the list
+ * (sender NULL), so a PC with IRoN survives what crashes the others. The rest is logged only: a type-7 length over
+ * the 518 bytes a turn entry holds (536-byte ring entries), a type-7 player index of 8 or more, a vote (0x0D) whose
+ * voter index of 8 to 10 (drop_vote_receive 0x958C20 writes 0xEAE3B4 + voter * 4 unchecked: the vote timer and the
+ * lost-player bits, which change drops on every PC that takes it: every PC or none), a command package shorter than
+ * its 8-byte header. Refused too: a vote whose voter index is 11 or more, which overwrites the drop module's two
+ * Array<int> headers (0xEAE3E0, 0xEAE3FC: vtable, count, capacity, data), its packet array and its init flag; the
+ * next drop then writes through a null or wild pointer in every game that took it (review 2026-12-06).
+ * The dispatcher switches on the type byte without bit 0x40 (0x950FB5: and ecx, 0xffffffbf), so 0x47 is a command
+ * package and 0x4D a vote too. A message shorter than its header is still handled: pop copies only its own bytes into
+ * the game's message buffer (2056 bytes, at least 8 here), and the handler reads the rest of the header from what the
+ * last message left there, so for type 7 the length checked is the one in the buffer, as the handler will read it.
+ * A package with the relay bit (player byte +5 bit 7) is not handled here but sent on to every other player
+ * (0x9510E5 -> netsys slot 22): refusing a negative one spares them too. */
+#define SUS_KINDS 6
+static unsigned sus_n[SUS_KINDS];
+static int sus_shown; /* this match's "blocked" line is on the screen */
+static const char *const sus_what[SUS_KINDS] = {"a command package with a negative length (crashes every game that takes it)",
+                                                "a command package longer than a turn entry holds",
+                                                "a command package for a player index of 8 or more",
+                                                "a drop vote with a voter index of 8 or more",
+                                                "a command package shorter than its header",
+                                                "a drop vote with a voter index of 11 or more (crashes every game that takes it)"};
+/* b: the game's message buffer (at least 8 bytes; a message shorter than that, even an empty one, is handled with the
+ * bytes the last one left there), len: this message's length. -1 = nothing wrong, else the kind (0 and 5 = refuse) */
+static int sus_kind(const unsigned char *b, unsigned len)
+{
+	unsigned type = b[0] & 0xbf;
+	if (type == 7) {
+		short dlen = *(const short *)(b + 6);
+		if (dlen < 0)
+			return 0;
+		if (len < 8)
+			return 4;
+		if (dlen > 518 || (unsigned)dlen + 8 > len)
+			return 1;
+		if (!(b[5] & 0x80) && b[5] >= 8)
+			return 2;
+	}
+	if (type == 0x0D && b[1] >= 11)
+		return 5;
+	if (type == 0x0D && b[1] >= 8)
+		return 3;
+	return -1;
+}
+static void sus_reset(void)
+{
+	for (int k = 0; k < SUS_KINDS; k++)
+		((volatile unsigned *)sus_n)[k] = 0; /* volatile: no memset */
+	sus_shown = 0;
+}
+static void sus_check(void *self, void *buf, void **sender, unsigned *len)
+{
+	int k = sus_kind((const unsigned char *)buf, *len);
+	if (k < 0)
+		return;
+	char name[48];
+	name[0] = 0;
+	unsigned char *peer = (unsigned char *)*sender;
+	read_refstr(peer + PEER_NAME, name, sizeof name);
+	if (!name[0])
+		lstrcpyA(name, "?");
+	unsigned c = ++sus_n[k];
+	int refuse = k == 0 || k == 5;
+	if (c <= 5 || c % 100 == 0)
+		logline("SUSPICIOUS message from %s: %s, %u so far in this match%s", name, sus_what[k], c, refuse ? "; refused" : "");
+	if (refuse) {
+		*sender = 0; /* the game throws away a message without a sender */
+		if (!sus_shown) {
+			char line[160];
+			wsprintfA(line, "IRoN: blocked a message from %s that would have crashed the game", name);
+			logline("MATCH line: %s", line);
+			ms_show(line);
+			sus_shown = 1;
+		}
+	}
+	(void)self;
+}
+
 /* slot 23: pop one received message: char pop(this, void *buf, peer **sender, unsigned *len), ret 0xc */
 typedef int(THISCALL *pop_fn)(void *, void *, void **, unsigned *);
 static int THISCALL w_pop(void *self, void *buf, void **sender, unsigned *len)
 {
 	int r = ((pop_fn)orig_vt[23])(self, buf, sender, len);
+	if ((r & 0xff) && exe_ok && buf && len && sender && *sender)
+		sus_check(self, buf, sender, len);
 	if ((r & 0xff) && buf && len && sender && *sender)
 		sl_mirror_party((const unsigned char *)*sender, (const unsigned char *)buf, *len);
 	if ((r & 0xff) && lobby_log && buf && len && *len == 5 && *(unsigned char *)buf == 0x0A) {
@@ -1796,6 +2345,7 @@ static void lobby_tick(void *self)
 	td_tick(setup != 0, closed_now, opened_now);
 	sc_lobby(self, setup != 0, opened_now, closed_now, td_countdown()); /* carry: switch at the start countdown */
 	lt_tick(setup != 0, opened_now, now);
+	si_tick(setup != 0, opened_now, now);
 	gs_tick(setup != 0, closed_now, opened_now, now);
 }
 
@@ -1856,10 +2406,13 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		lf_enabled = (int)GetPrivateProfileIntA("lobby", "Fixes", 1, ini);
 		lf_bootkick = (int)GetPrivateProfileIntA("lobby", "BootKick", 1, ini);
 		lf_spamkick = (int)GetPrivateProfileIntA("lobby", "SpamKick", 12, ini);
+		lf_banentry = (int)GetPrivateProfileIntA("lobby", "BanEntry", 1, ini);
 		gr_enabled = (int)GetPrivateProfileIntA("lobby", "GhostRoom", 1, ini);
 		lt_enabled = (int)GetPrivateProfileIntA("lobby", "Tags", 1, ini);
 		ls_enabled = (int)GetPrivateProfileIntA("lobby", "TagLines", 1, ini);
+		si_enabled = (int)GetPrivateProfileIntA("lobby", "PlayerInfo", 1, ini);
 		ms_enabled = (int)GetPrivateProfileIntA("match", "WaitLines", 1, ini);
+		av_seconds = (int)GetPrivateProfileIntA("match", "AutoVoteSeconds", 10, ini);
 		td_host_wants = (int)GetPrivateProfileIntA("netfix", "ShortDelay", 1, ini);
 		td_min = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMin", 200, ini);
 		td_max = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMax", 300, ini);
@@ -1897,7 +2450,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v27, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v29, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
@@ -1944,6 +2497,11 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		        td_host_wants ? "on when hosting ([netfix] ShortDelay=1)" : "off when hosting ([netfix] ShortDelay=0)", td_min, td_max);
 		if (exe_ok)
 			ls_init(exe_base); /* the lobby tags on screen, if the game's chat line code is as expected */
+		if (exe_ok && av_seconds > 0)
+			logline(av_init() ? "VOTE: after a drop, %d s on, this PC votes for its player unless he voted: for the AI to take over when nobody "
+			                    "has voted, the others' option when they agree, none when they disagree ([match] AutoVoteSeconds)"
+			                  : "VOTE: automatic drop vote NOT possible (unexpected code at the vote call)",
+			        av_seconds);
 		if (exe_ok)
 			gs_init(exe_base, dir); /* after lt_set_release: it adds its part to our lobby tag */
 		gs_log_start();
@@ -1951,9 +2509,13 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			pf_hooks_install();
 		else
 			logline("lobby logging and fixes off (%s)", exe_ok ? "ronfix.ini [lobby] Log=0, Fixes=0" : "unknown exe build");
+		if (exe_ok && lf_enabled && lf_banentry)
+			lf_menu_ok = lf_menu_install();
 		if (exe_ok && lf_enabled)
-			logline("lobby fixes on (as host): boot = real kick%s, ban list ronfix-bans.txt (Shift + boot adds), ready spam kick at %d toggles in 5 s",
-			        lf_bootkick ? "" : " OFF", lf_spamkick);
+			logline("lobby fixes on (as host): a booted player is really removed (he may join again)%s, ban list ronfix-bans.txt (Shift + Boot%s adds), "
+			        "ready spam kick at %d toggles in 5 s", lf_bootkick ? "" : " OFF",
+			        lf_menu_ok ? " or the slot menu's Ban (IRoN)" : !lf_banentry ? "; Ban (IRoN) entry off" : "; Ban (IRoN) entry NOT possible (unexpected code)",
+			        lf_spamkick);
 		if (exe_ok)
 			logline("ghost room clean-up %s", gr_enabled ? "on: a room that Create left behind is left again ([lobby] GhostRoom=1)" : "off ([lobby] GhostRoom=0)");
 	}
@@ -2448,4 +3010,5 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #include "turndelay.c" /* shorter command delay: all players agree through PlayFab member data */
 #include "lobbytag.c"  /* who in the lobby has RoN-Fix, from the same member data */
 #include "lobbyline.c" /* ... and those lines in the lobby's chat list, on this PC only */
+#include "steaminfo.c" /* each player's Steam level and game counts in the lobby, this PC only (anti-smurf) */
 #include "gameswitch.c" /* the gameplay pack per match: loaded at session set-up when every player has it */
