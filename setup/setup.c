@@ -15,6 +15,7 @@
  *                    [--result <file>]
  *   (--graphics <anything> is still accepted and ignored: 0.13 dropped better graphics, every install removes 0.12's)
  *   IRoN-Setup.exe --restore "<game folder>" [--quiet] [--result <file>]
+ *   IRoN-Setup.exe --taunts "<game folder>" "<pack.zip>" / --taunt-pack "<game folder>" "<downloads>"   (taunts.c)
  * Exit code 0 = done, 1 = refused (message says why), 2 = needs admin rights, 3 = bad arguments. */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -547,6 +548,7 @@ static int consent_now(const WCHAR *dir)
 
 #include "graphics.c"
 #include "packs.c" /* the interface art pack: downloaded from soul-builds/IRoN-packs when the box is ticked */
+#include "taunts.c" /* the Rise of Babel taunts: downloaded from soul-builds/IRoN-packs when the box is ticked */
 #include "bans.c" /* the ban list: what the "Banned players" window shows and edits */
 #include "../proxy/shortcuts.h" /* Steam's shortcuts to the game show IRoN's icon */
 
@@ -800,6 +802,7 @@ static int do_restore(const WCHAR *dir)
 	path(p, dir, L"ronfix\\version.txt");
 	DeleteFileW(p);
 	packs_remove_all(dir); /* the packs the setup installed (each one's own list of files) */
+	tp_remove(dir);        /* the taunts (proxy/taunt_pack.h) */
 	art_remove(dir);       /* and an art pack unzipped by hand */
 	int laa = set_laa(dir, L"riseofnations.exe", 0) && set_laa(dir, L"patriots.exe", 0);
 	path(p, dir, L"ronfix.ini");
@@ -1114,6 +1117,21 @@ static void bans_window(HWND owner)
 	bans_line();
 }
 
+/* a game stuck in the background: say so and offer to end it, instead of "close the game"; 1 = go on */
+static int end_stuck_game(HWND w)
+{
+	if (game_running() != G_STUCK)
+		return 1;
+	if (MessageBoxW(w, GAME_STUCK_TEXT L"\n\nEnd it now? (If you are in the middle of a game, choose No and close it "
+	                                   L"from the game.)", L"IRoN", MB_YESNO | MB_ICONQUESTION) != IDYES)
+		return 0;
+	if (!game_end()) {
+		MessageBoxW(w, L"IRoN could not end it. Restart Windows, then try again.", L"IRoN", MB_OK | MB_ICONWARNING);
+		return 0;
+	}
+	return 1;
+}
+
 static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
 	switch (m) {
@@ -1169,24 +1187,17 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 				if (logs < 0)
 					return 0;
 			}
-			/* a game stuck in the background: say so and offer to end it, instead of "close the game" */
-			if (game_running() == G_STUCK) {
-				if (MessageBoxW(w, GAME_STUCK_TEXT L"\n\nEnd it now? (If you are in the middle of a game, choose No and close it "
-				                                   L"from the game.)", L"IRoN", MB_YESNO | MB_ICONQUESTION) != IDYES)
-					return 0;
-				if (!game_end()) {
-					MessageBoxW(w, L"IRoN could not end it. Restart Windows, then try again.", L"IRoN", MB_OK | MB_ICONWARNING);
-					return 0;
-				}
-			}
+			if (!end_stuck_game(w))
+				return 0;
 			HCURSOR old = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
 			int want_packs = SendMessageW(h_packs, BM_GETCHECK, 0, 0) == BST_CHECKED;
 			int r = run_action(w, restore, gamedir, SendMessageW(h_updates, BM_GETCHECK, 0, 0) == BST_CHECKED, logs);
 			SetCursor(old);
 			refresh();
 			MessageBoxW(w, msg, L"IRoN", MB_OK | (r == 0 ? MB_ICONINFORMATION : MB_ICONWARNING));
-			if (!restore && r == 0) { /* then the interface art pack, as the box says */
+			if (!restore && r == 0) { /* then the interface art pack as its box says, and the taunts (every IRoN player has them) */
 				packs_apply(w, gamedir, want_packs);
+				taunts_apply(w, gamedir);
 				refresh();
 			}
 			return 0;
@@ -1255,6 +1266,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 		else
 			r = argc >= 4 ? packs_install_from(argv[2], argv[3], &installed) : 3;
 		return r;
+	}
+	/* the taunts: --taunt-pack "<game>" "<downloads>" (the hosted pack, in the elevated copy taunts.c starts),
+	 * --taunts "<game>" "<pack.zip>" (a .zip given by hand: tests, a newer pack before it is hosted) */
+	if (argc >= 4 && (!wcscmp(argv[1], L"--taunt-pack") || !wcscmp(argv[1], L"--taunts"))) {
+		if (game_state(argv[2]) != S_INSTALLED)
+			return 42;
+		return !wcscmp(argv[1], L"--taunts") ? taunts_install(argv[2], argv[3], NULL) : taunts_from_download(argv[2], argv[3], NULL);
 	}
 	/* command line mode */
 	if (argc >= 3 && (!wcscmp(argv[1], L"--install") || !wcscmp(argv[1], L"--restore"))) {

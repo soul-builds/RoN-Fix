@@ -36,7 +36,7 @@ problem can be followed across games, but the name or ID cannot be read back fro
 
 ## Other network traffic
 
-IRoN also does three things that send no logs and no personal data:
+IRoN also does four things that send no logs and no personal data:
 
 - **Update checks:** about 20 seconds after the game starts, IRoN downloads its update list from GitHub
   (github.com/soul-builds/RoN-Fix), and new files from there when there is a new version. GitHub sees
@@ -45,6 +45,9 @@ IRoN also does three things that send no logs and no personal data:
 - **Interface art pack:** when "Sharper interface art" is ticked in the setup, the setup downloads the pack list
   and the art pack from GitHub (github.com/soul-builds/IRoN-packs). GitHub sees your IP address, as with any
   download. Nothing else is sent. Untick the box to remove the pack.
+- **Taunts** (from 2.2): once, IRoN (and the setup, when you press Install) downloads the list of the Rise of Babel
+  taunts and the taunt pack from GitHub (github.com/soul-builds/IRoN-packs). GitHub sees your IP address, as with
+  any download. Nothing else is sent.
 - **Connection checks with other players:** in a lobby or match, IRoN sends small test messages over Steam's
   network to the other players in the same game who also run IRoN. The messages contain IRoN's version
   number, counters and timings, and which player the game is waiting for. They measure whether Steam's network

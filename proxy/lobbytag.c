@@ -17,16 +17,18 @@
  *      up on it (24 s). Anything else is not known yet, and nothing is said about it. The Steam link only ever
  *      changes these lines: what a match uses (gameswitch.c, turndelay.c) is decided from the keys alone, which
  *      every PC sees alike;
- *   3. each player is announced once (again if what is known changes), and when the host's start countdown begins
- *      one line sums the lobby up:
+ *   3. each player is noted once (again if what is known changes), and when the host's start countdown begins one
+ *      line sums the lobby up, in ronfix-net.log only:
  *        LOBBY tag: <name> has IRoN 1.0
  *        LOBBY tag: <name> has an older version (RoN-Fix 0.11 to 0.15)
  *        LOBBY tag: <name> plays without IRoN
  *        LOBBY tag: IRoN: 3 of 4 players have it; without: <name>
  *        LOBBY tag: IRoN: 3 of 5 players have it; without: <name>; not known yet: <name>
  *      (players read "IRoN", the name since 1.0 = release 16; the releases up to 0.15 were called RoN-Fix)
- * The lines go to ronfix-net.log and, when lt_show is set, onto the screen of THIS PC only. Nothing is sent to the
- * other players beyond the member key, no name and no chat text is changed, and the simulation is not touched.
+ * On the screen, lobbyrow.c shows the same knowledge (core v32): "[IRoN 2.2]" in front of the name in the player's
+ * row and the rest in the game's help box for that row. Up to core v31 these lines were drawn in the lobby's chat;
+ * the user (2026-12-14): "No more messages in the chat saying who has what or doesn't. Too much clutter." Nothing is
+ * sent to the other players beyond the member key, and the simulation is not touched.
  * [lobby] Tags=1 (default) / 0 = off: no key posted, nothing read, nothing shown. */
 
 #define LT_KEY "ronfix_ver"
@@ -38,7 +40,6 @@
 enum { LT_UNKNOWN = -1, LT_NONE = 0, LT_OLD = 1 }; /* any other state = that release number */
 
 static int lt_enabled = 1;                /* [lobby] Tags */
-static void (*lt_show)(const char *line); /* draws one line in the lobby on this PC only; NULL = log only */
 static char lt_val[24];                   /* what we post, "" = nothing (release not known) */
 static char lt_self[40];                  /* our own PlayFab id, noted from our member posts */
 struct lt_member {
@@ -123,13 +124,6 @@ static void lt_rewrite(const void *user, const void **mu)
 	*mu = lt_mu;
 }
 
-static void lt_say(const char *line)
-{
-	logline("LOBBY tag: %s", line);
-	if (lt_show)
-		lt_show(line);
-}
-
 /* the player's name as the game shows it, from the network DLL's player list; 0 = not known (yet) */
 static const char *lt_name(const char *id)
 {
@@ -184,7 +178,7 @@ static void lt_relname(int rel, char *name, int cap)
 	static const struct {
 		int rel;
 		const char *name;
-	} known[] = { { 16, "1.0" }, { 17, "1.1" }, { 18, "1.1" }, { 19, "1.2" }, { 20, "1.3" } };
+	} known[] = { { 16, "1.0" }, { 17, "1.1" }, { 18, "1.1" }, { 19, "1.2" }, { 20, "1.3" }, { 22, "2.0" }, { 23, "2.1" } };
 	char own[16];
 	name[0] = 0;
 	if (lt_val[0] && lt_parse(lt_val, own, sizeof own) == rel && own[0]) { /* the same release as ours */
@@ -235,8 +229,6 @@ static void lt_announce(struct lt_member *m, const char *name)
 	else
 		wsprintfA(line, "%s has " LT_PRODUCT " (release %d)", name, m->state);
 	logline("LOBBY tag: %s%s", line, m->via_steam ? " (from the Steam link: its lobby data does not say it yet)" : "");
-	if (lt_show)
-		lt_show(line);
 	m->told = m->state == LT_NONE ? -1 : m->state;
 }
 
@@ -280,13 +272,13 @@ static void lt_summary(void)
 	if (all < 2)
 		return;
 	if (with == all) {
-		lt_say(LT_PRODUCT ": every player in this lobby has it");
+		logline("LOBBY tag: " LT_PRODUCT ": every player in this lobby has it");
 		return;
 	}
 	n = wsprintfA(line, LT_PRODUCT ": %d of %d players have it", with, all);
 	lt_list(line, &n, sizeof line, "; without:", 1, without);
 	lt_list(line, &n, sizeof line, "; not known yet:", 0, all - with - without);
-	lt_say(line);
+	logline("LOBBY tag: %s", line);
 }
 
 /* the Steam round trip to the member with this PlayFab id, ms (0 = not measured: no IRoN there, or no pong yet) */
@@ -315,7 +307,7 @@ static void lt_pings(void)
 		listed++;
 	}
 	if (listed)
-		lt_say(line);
+		logline("LOBBY tag: %s", line);
 }
 
 /* every lobby tick (lobby_tick, after td_tick) */

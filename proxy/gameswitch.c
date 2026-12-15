@@ -836,6 +836,133 @@ static int gs_others(void)
 	return 0;
 }
 
+/* ---------------------------------------------------------------- recordings play back with their own rules
+ * (2026-12-14, user: a player said IRoN "messed up the replays"; core v32). A recording (.rcx) re-runs the match's
+ * commands through the simulation, so it plays back right only under the rules the match ran with. Before, a recording
+ * opened from the menu took the rule for a game alone ([gamefix] Solo=1: the fixes), so every recording of a match
+ * with players without IRoN played back wrong. Now: when the game writes a .rcx (at the match's end, fix D's
+ * c_finish_recording), the rules then loaded are noted in ronfix\recordings.txt ("<mode><TAB><file name>"; mode =
+ * "original", "rules <N>" or "pack <N>"); when one is loaded (the game record's string +0x53C, length +0x544: the
+ * branch of 0x584637), its note decides, and a recording IRoN has no note of (from another PC, older than this, renamed)
+ * plays as the original game, as most matches are played. A note for other fixes than this core's (another IRoN
+ * version) cannot be played right: the original game, and the log says so. */
+static int lr_read(const void *ref, WCHAR *out, int cap); /* lobbyrow.c */
+static char gs_rec_index[MAX_PATH + 32];
+static int (*gs_rec_next)(DWORD *sp);
+static int gs_rec_on;
+static WCHAR gs_rec_last[MAX_PATH];
+
+/* the file name of a path to a recording (*.rcx), lower case; 0 = not a recording */
+static int gs_rec_base(const WCHAR *p, WCHAR *out, int cap)
+{
+	int n = 0, b = 0;
+	const volatile WCHAR *q = p; /* a plain loop becomes a call to wcslen, which the core does not have */
+	while (q[n])
+		n++;
+	for (int i = 0; i < n; i++)
+		if (p[i] == L'\\' || p[i] == L'/')
+			b = i + 1;
+	if (n - b < 5 || n - b >= cap || p[n - 4] != L'.' || (p[n - 3] | 32) != L'r' || (p[n - 2] | 32) != L'c' || (p[n - 1] | 32) != L'x')
+		return 0;
+	for (int i = b; i <= n; i++)
+		out[i - b] = p[i] >= L'A' && p[i] <= L'Z' ? (WCHAR)(p[i] + 32) : p[i];
+	return 1;
+}
+static const char *gs_rec_word(int mode)
+{
+	static char w[24];
+	if (mode == GS_M_RULES)
+		wsprintfA(w, "rules %d", GS_RULES);
+	else if (mode == GS_M_PACK)
+		wsprintfA(w, "pack %d", GS_PACK);
+	else
+		lf_strcpy(w, "original", sizeof w);
+	return w;
+}
+/* the CreateFileW hook's part: the game writes a recording -> its rules are noted */
+static int gs_rec_cf(DWORD *sp)
+{
+	WCHAR base[MAX_PATH];
+	if ((sp[2] & (GENERIC_WRITE | GENERIC_ALL)) && gs_rec_base((const WCHAR *)sp[1], base, MAX_PATH)) {
+		int same = 1;
+		for (int i = 0; same && (base[i] || gs_rec_last[i]); i++)
+			same = base[i] == gs_rec_last[i];
+		if (!same) {
+			char line[MAX_PATH * 3 + 32], name[MAX_PATH * 3];
+			for (int i = 0; i < MAX_PATH; i++)
+				if (!(gs_rec_last[i] = base[i]))
+					break;
+			WideCharToMultiByte(CP_UTF8, 0, base, -1, name, sizeof name, NULL, NULL);
+			int n = wsprintfA(line, "%s\t%s\r\n", gs_rec_word(gs_loaded), name);
+			HANDLE f = CreateFileA(gs_rec_index, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+			DWORD w;
+			if (f != INVALID_HANDLE_VALUE)
+				WriteFile(f, line, (DWORD)n, &w, NULL), CloseHandle(f);
+			logline("GAMEPLAY recording: %s, noted as played with %s", name, gs_rec_word(gs_loaded));
+		}
+	}
+	return gs_rec_next ? gs_rec_next(sp) : 0;
+}
+/* the word in a note (n characters at s) is the one for that mode */
+static int gs_rec_is(const char *s, DWORD n, int mode)
+{
+	const char *w = gs_rec_word(mode);
+	DWORD k = 0;
+	while (k < n && w[k] && s[k] == w[k])
+		k++;
+	return k == n && !w[k];
+}
+/* the rules a recording was noted with: GS_M_*, -1 = no note, -2 = other fixes than this core's */
+static int gs_rec_mode(const WCHAR *base)
+{
+	char name[MAX_PATH * 3];
+	DWORD n = 0;
+	int found = -1;
+	WideCharToMultiByte(CP_UTF8, 0, base, -1, name, sizeof name, NULL, NULL);
+	char *t = (char *)uis_read_file(gs_rec_index, &n);
+	for (DWORD i = 0; t && i < n;) {
+		DWORD e = i, tab;
+		while (e < n && t[e] != '\n')
+			e++;
+		DWORD end = e > i && t[e - 1] == '\r' ? e - 1 : e;
+		for (tab = i; tab < end && t[tab] != '\t'; tab++)
+			;
+		int k = 0;
+		while (tab + 1 + k < end && name[k] && t[tab + 1 + k] == name[k])
+			k++;
+		if (tab < end && !name[k] && tab + 1 + k == end) { /* the last note of that name counts */
+			DWORD wl = tab - i;
+			found = gs_rec_is(t + i, wl, GS_M_ORIG) ? GS_M_ORIG : gs_rec_is(t + i, wl, GS_M_RULES) ? GS_M_RULES
+			      : gs_rec_is(t + i, wl, GS_M_PACK) ? GS_M_PACK : -2;
+		}
+		i = e + 1;
+	}
+	if (t)
+		HeapFree(GetProcessHeap(), 0, t);
+	return found;
+}
+/* a recording is being loaded: its file name (lower case); 0 = no file, or a saved game */
+static int gs_rec_loading(WCHAR *base)
+{
+	unsigned char *rec = 0;
+	unsigned short len = 0;
+	WCHAR path[MAX_PATH];
+	return gs_rec_on && safe_read(gs_at(0x00C061EC), &rec, 4) && rec && safe_read(rec + 0x544, &len, 2) && len &&
+	       lr_read(rec + 0x53C, path, MAX_PATH) && gs_rec_base(path, base, MAX_PATH);
+}
+/* at start-up: the notes' file, and the hook's part (the CreateFileW hook of uiscale.c) */
+static void gs_rec_init(void)
+{
+	wsprintfA(gs_rec_index, "%sronfix\\recordings.txt", dir);
+	if (!uis_cf_attach()) {
+		logline("GAMEPLAY recordings: their rules are not noted (Windows' CreateFileW is not as expected): a recording plays back as a game alone");
+		return;
+	}
+	gs_rec_next = uis_cf_more;
+	uis_cf_more = gs_rec_cf;
+	gs_rec_on = 1;
+}
+
 /* which rules the session being set up needs, and why (static text) */
 static int gs_needed(const char **why)
 {
@@ -863,6 +990,22 @@ static int gs_needed(const char **why)
 	if (gs_others()) {
 		*why = "other players are connected, but no start countdown was seen in a lobby";
 		return GS_M_ORIG;
+	}
+	WCHAR rec[MAX_PATH];
+	if (gs_rec_loading(rec)) {
+		int m = gs_rec_mode(rec);
+		if (m == GS_M_RULES && gs_rules_ready)
+			*why = "a recording, noted as played with the IRoN gameplay fixes";
+		else if (m == GS_M_PACK && gs_ready)
+			*why = "a recording, noted as played with the gameplay pack";
+		else {
+			*why = m == GS_M_ORIG ? "a recording, noted as played with the original game"
+			     : m == -1      ? "a recording IRoN has no note of (another PC's, or older): played as the original game"
+			     : m == -2      ? "a recording noted with other gameplay fixes than this IRoN's: it cannot play back right; the original game"
+			                    : "a recording of fixes this PC cannot load now: the original game";
+			m = GS_M_ORIG;
+		}
+		return m;
 	}
 	*why = gs_solo ? "no other player: [gamefix] Solo=1" : "no other player: [gamefix] Solo=0";
 	return !gs_solo ? GS_M_ORIG : gs_ready ? GS_M_PACK : GS_M_RULES;
@@ -976,12 +1119,10 @@ static void gs_log_start(void)
 		logline("GAMEPLAY switch: off ([gamefix] Switch=0)");
 }
 
-/* the countdown froze the decision: the log, and for the fixes a line in the lobby (this PC only, like the tags) */
+/* the countdown froze the decision: the log (the lobby shows it in the help box of this PC's row, lobbyrow.c) */
 static void gs_final(const char *what)
 {
 	logline("GAMEPLAY start countdown: %s for this match (final)", what);
-	if (gs_decided == GS_M_RULES && lt_show)
-		lt_show(LT_PRODUCT " gameplay fixes are on for this match: every player has them");
 }
 
 /* the decision from what PlayFab says now; logged when it changes */

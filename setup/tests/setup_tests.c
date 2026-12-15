@@ -97,3 +97,29 @@ __declspec(dllexport) int __stdcall setup_test_packs(const WCHAR *dir, const WCH
 	int n = 0, r = packs_install_from(dir, dldir, &n);
 	return r ? -r : n;
 }
+
+/* a taunt pack (taunts.c): zip = the player's file, 0 = remove the pack. Returns how many taunts are in, or minus the
+ * reason; out gets what the player is told. cancel 1 = as if the player had pressed Cancel right away */
+__declspec(dllexport) int __stdcall setup_test_taunts(const WCHAR *dir, const WCHAR *zip, int cancel, WCHAR *out, int cap)
+{
+	out[0] = 0;
+	if (!zip) {
+		tp_remove(dir);
+		return tp_count(dir);
+	}
+	struct packs_progress pr = { 0, 0, cancel };
+	int r = taunts_install(dir, zip, &pr);
+	taunts_say(r, tp_count(dir));
+	lstrcpynW(out, msg, cap);
+	return r ? -r : tp_count(dir);
+}
+
+/* the hosted pack as the setup installs it once downloaded: the signed list (taunts.txt + .sig, the test script's key)
+ * and the .zip it names in dldir. Returns how many taunts are in, or minus the reason; *version = the pack's version in */
+__declspec(dllexport) int __stdcall setup_test_taunt_pack(const WCHAR *dir, const WCHAR *dldir, const unsigned char *key, int *version)
+{
+	packs_test_key = key;
+	int r = taunts_from_download(dir, dldir, NULL);
+	*version = tp_version(dir);
+	return r ? -r : tp_count(dir);
+}

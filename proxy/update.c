@@ -13,7 +13,8 @@
  * loaded DLLs. Only RoN-Fix's own files can be targets (target_ok). No CRT.
  *
  * After the update check it also removes the ReShade that RoN-Fix 0.12's "better graphics" option installed
- * (graphics_cleanup): the setup has done that since 0.13, but players who only ever update never run the setup. */
+ * (graphics_cleanup): the setup has done that since 0.13, but players who only ever update never run the setup.
+ * Since v5 it also fetches the Rise of Babel taunts once (taunts_update), for the same players. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
@@ -21,10 +22,12 @@
 #include "update_keys.h"
 #include "graphics012.h"
 #include "shortcuts.h"
+#include "taunt_pack.h"
 
 /* v2 (RoN-Fix 0.15): a release Windows refused is tried again only after a week
  * v3: removes 0.12's better graphics (ReShade) for players who only ever update */
-#define UPDATER_VERSION 4 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once */
+#define UPDATER_VERSION 5 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once
+                            * 5 (IRoN 2.2): the Rise of Babel taunts, fetched once */
 #define REFUSED_RETRY_DAYS 7
 #define FEED_DEFAULT L"https://github.com/soul-builds/RoN-Fix/releases/latest/download/"
 #define AGENT L"RoN-Fix-updater/1"
@@ -1047,6 +1050,106 @@ static int shortcuts_once(void)
 	return n;
 }
 
+/* ------------------------------------------------------------------ the Rise of Babel taunts, once
+ * (2026-12-14, user: "available for all IRoN users"; hosted in soul-builds/IRoN-packs, the user's choice). The signed
+ * list releases/download/taunt-list/taunts.txt (+ .sig, the update keys) has one line:
+ *   taunts <version> <bytes> <sha256> <path under releases/download/> <title>
+ * When it names a newer version than ronfix\taunts\pack.txt, the .zip is fetched into ronfix\pending, checked against
+ * the list's size and SHA-256 and unpacked by taunt_pack.h; the core adds the taunts to the game's list from the next
+ * start (every IRoN player has them: the user's choice, not an option). Not with [sound] Taunts=0 (troubleshooting), never over a
+ * pack of the player's own, at most one try a day after a failure. ronfix.ini [update] PacksUrl = another place. */
+#define PACKS_DEFAULT L"https://github.com/soul-builds/IRoN-packs/releases/download/"
+#define TAUNTS_MAX (128u * 1024 * 1024)
+static int taunts_update(void)
+{
+	static char list[4100];
+	unsigned char sig[66], want[32], got[32];
+	WCHAR base[300], url[600], file[MAX_PATH], wpath[220];
+	DWORD status = 0, version = 0, size = 0;
+	char *w[6];
+	if (!GetPrivateProfileIntW(L"sound", L"Taunts", 1, ini))
+		return -1;
+	int have = tp_version(gdir), today = day_number();
+	if (have < 0 || GetPrivateProfileIntW(L"sound", L"TauntTry", 0, ini) == today)
+		return -1;
+	GetPrivateProfileStringW(L"update", L"PacksUrl", PACKS_DEFAULT, base, 280, ini);
+	int bl = lstrlenW(base);
+	if (bl && base[bl - 1] != '/')
+		base[bl++] = '/', base[bl] = 0;
+	wjoin(url, 600, base, L"taunt-list/taunts.txt", 0);
+	long n = http_get(url, list, sizeof list - 1, INVALID_HANDLE_VALUE, 0, &status);
+	if (n < 0) {
+		if (status) /* there is no list (yet): nothing to say */
+			ulogf("taunts: no list at the packs' address (HTTP %lu)", status);
+		return 1;
+	}
+	list[n] = 0;
+	wjoin(url, 600, base, L"taunt-list/taunts.txt.sig", 0);
+	if (http_get(url, (char *)sig, 65, INVALID_HANDLE_VALUE, 0, &status) != 64 || !sig_ok(list, (DWORD)n, sig)) {
+		ulogf("taunts: the list's signature does not match IRoN's keys: nothing fetched");
+		return 2;
+	}
+	/* the one line: taunts <version> <bytes> <sha256> <path> <title> */
+	char *line = list, *e;
+	while (*line == '#' || *line == '\r' || *line == '\n')
+		while (*line && *line++ != '\n')
+			;
+	for (e = line; *e && *e != '\r' && *e != '\n'; e++)
+		;
+	*e = 0;
+	int k = words(line, w);
+	if (k < 5 || !streq(w[0], "taunts") || !parse_dec(w[1], &version) || !parse_dec(w[2], &size) || size > TAUNTS_MAX ||
+	    lstrlenA(w[3]) != 64 || lstrlenA(w[4]) > 200) {
+		ulogf("taunts: the list is not as expected: nothing fetched");
+		return 2;
+	}
+	for (int i = 0; i < 32; i++) {
+		int hi = hexval(w[3][2 * i]), lo = hexval(w[3][2 * i + 1]);
+		if (hi < 0 || lo < 0)
+			return 2;
+		want[i] = (unsigned char)(hi << 4 | lo);
+	}
+	for (const char *c = w[4]; *c; c++)
+		if (!name_char(*c) && *c != '/')
+			return 2;
+	for (const char *c = w[4]; *c; c++)
+		if (c[0] == '.' && c[1] == '.')
+			return 2;
+	if ((int)version <= have)
+		return 0;
+	widen(w[4], wpath, 220);
+	wjoin(url, 600, base, wpath, 0);
+	WCHAR dir[MAX_PATH], day[16];
+	wjoin(dir, MAX_PATH, gdir, L"ronfix\\pending", 0);
+	CreateDirectoryW(dir, NULL);
+	wjoin(file, MAX_PATH, gdir, L"ronfix\\pending\\taunts.zip", 0);
+	wsprintfW(day, L"%d", today);
+	WritePrivateProfileStringW(L"sound", L"TauntTry", day, ini); /* until it is in: one try a day */
+	ulogf("taunts: fetching the Rise of Babel taunts %lu (%lu bytes)", version, size);
+	BCRYPT_HASH_HANDLE h;
+	HANDLE f = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (f == INVALID_HANDLE_VALUE || !sha_begin(&h)) {
+		if (f != INVALID_HANDLE_VALUE)
+			CloseHandle(f), DeleteFileW(file);
+		ulogf("taunts: could not write ronfix\\pending (error %lu)", GetLastError());
+		return 4;
+	}
+	n = http_get(url, 0, TAUNTS_MAX, f, h, &status);
+	CloseHandle(f);
+	int hashed = sha_end(h, got), r = 0;
+	if (n != (long)size || !hashed || !tp_same(got, want, 32)) {
+		ulogf("taunts: the download stopped or does not match the list (got %ld of %lu bytes, HTTP %lu): next try tomorrow", n, size, status);
+		r = 4;
+	} else if ((r = tp_install(gdir, file, (int)version, 0)) != 0)
+		ulogf("taunts: could not unpack them (reason %d): next try tomorrow", r);
+	else {
+		ulogf("taunts: the Rise of Babel taunts %lu are in (%d taunts), used from the next game start", version, tp_count(gdir));
+		WritePrivateProfileStringW(L"sound", L"TauntTry", NULL, ini);
+	}
+	DeleteFileW(file);
+	return r;
+}
+
 /* ------------------------------------------------------------------ export */
 /* Returns 0 up to date or updated, 1 no feed, 2 manifest refused, 3 other game build, 4 download failed, 6 Windows
  * would refuse a new DLL (not installed),
@@ -1060,6 +1163,7 @@ __declspec(dllexport) int __cdecl ronfix_update(const WCHAR *gamedir, HANDLE log
 	int r = update_check();
 	graphics_cleanup(); /* after the check: a new release is fetched whatever happens here; before the upload: its lines go along */
 	shortcuts_once();
+	taunts_update(); /* before the upload: its lines go along */
 	upload_logs();
 	return r;
 }

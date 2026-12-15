@@ -25,7 +25,9 @@ if ($Dll) {
 		'[DllImport(@"' + $Dll + '")] public static extern void setup_test_refuse_loader(int on);' +
 		'[DllImport(@"' + $Dll + '")] public static extern int setup_test_game(int action);' +
 		'[DllImport(@"' + $Dll + '")] public static extern int setup_test_classify(int procs, int shown, int hung);' +
-		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_packs(string dir, string dldir, byte[] key, int remove);')
+		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_packs(string dir, string dldir, byte[] key, int remove);' +
+		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_taunts(string dir, string zip, int cancel, System.Text.StringBuilder o, int cap);' +
+		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_taunt_pack(string dir, string dldir, byte[] key, out int version);')
 }
 $steam = 'C:\Program Files (x86)\Steam\steamapps\common\Rise of Nations'
 $g = Join-Path ([IO.Path]::GetTempPath()) ('ronfix-setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -257,6 +259,77 @@ try {
 		Remove-Item $dl -Recurse -Force
 	}
 
+	# a taunt pack from the player's own .zip (setup/taunts.c). The sounds here are made up: a RIFF header and a tag
+	if ($Dll) {
+		Add-Type -AssemblyName System.IO.Compression
+		$td = Join-Path ([IO.Path]::GetTempPath()) ('ronfix-taunt-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+		New-Item -ItemType Directory $td | Out-Null
+		function Wav([string]$tag) { $b = New-Object byte[] 400; [Text.Encoding]::ASCII.GetBytes('RIFF').CopyTo($b, 0); [Text.Encoding]::ASCII.GetBytes('WAVE').CopyTo($b, 8); [Text.Encoding]::ASCII.GetBytes($tag).CopyTo($b, 44); , $b }
+		function Zip($file, $entries) { # name, bytes, name, bytes, ...
+			$fs = [IO.File]::Create("$td\$file"); $za = New-Object IO.Compression.ZipArchive $fs, ([IO.Compression.ZipArchiveMode]::Create)
+			for ($i = 0; $i -lt $entries.Count; $i += 2) { $s = $za.CreateEntry($entries[$i]).Open(); $s.Write($entries[$i + 1], 0, $entries[$i + 1].Length); $s.Dispose() }
+			$za.Dispose(); $fs.Dispose()
+		}
+		function Taunts($zip, $cancel = 0) { $sb = New-Object System.Text.StringBuilder 2048; $n = [S.T]::setup_test_taunts($g, $(if ($zip) { "$td\$zip" } else { [NullString]::Value }), $cancel, $sb, 2048); $script:tmsg = $sb.ToString(); $n }
+		function TauntIs($num, $tag) { $f = "$g\ronfix\taunts\$num.wav"; (Test-Path $f) -and [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($f), 44, $tag.Length) -eq $tag }
+		function TauntList { [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes("$g\ronfix\taunts\taunts.txt")) }
+		$tdir = "$g\ronfix\taunts"
+
+		# names alone: the number in front, the text from the rest; not a taunt: 50, 1000, no number, a folder's number, no RIFF
+		Zip 'plain.zip' @('rob/', (New-Object byte[] 0), 'rob/102 haha_you.wav', (Wav 'A102'), 'rob/465 first.wav', (Wav 'A465'), 'rob/465 second.wav', (Wav 'B465'), 'rob/880 - Don''t be  alarmed.WAV', (Wav 'A880'),
+			'999.wav', (Wav 'A999'), '50 no.wav', (Wav 'A50'), '1000 no.wav', (Wav 'A1000'), 'none.wav', (Wav 'Anone'), '300/x.wav', (Wav 'A300'), '301 text.wav', ([Text.Encoding]::ASCII.GetBytes('not a sound' * 10)), '../../302 up.wav', (Wav 'A302'))
+		$n = Taunts 'plain.zip'
+		Check ($n -eq 5 -and (TauntIs 102 'A102') -and (TauntIs 465 'B465') -and (TauntIs 880 'A880') -and (TauntIs 999 'A999') -and (TauntIs 302 'A302') -and @(Get-ChildItem $tdir).Count -eq 6 -and -not (Test-Path "$g\ronfix\taunts.new")) "taunts: each numbered .wav from 101 to 999 becomes ronfix\taunts\<number>.wav, of two the last one; nothing else is written ($n)"
+		Check ((TauntList) -ceq "102`thaha you`r`n302`tup`r`n465`tsecond`r`n880`tDon't be alarmed`r`n999`tTaunt 999`r`n" -and $tmsg -match '5 taunts' -and $tmsg -match 'same taunts') "taunts: without a list the texts come from the names ($((TauntList) -replace "`r`n", ' | '))"
+
+		# with the pack's own list next to the .zip: its file and text count, also where its name has a blank too many; an
+		# entry about another file (the game's own list) does not
+		$xml = '<?xml version="1.0" encoding="UTF-8"?><ROOT><TAUNTS><TAUNT index="1" file=".\sounds\taunts\yes-3.wav"><STRING>Yes.</STRING></TAUNT>' +
+			'<TAUNT index="102" file=".\sounds\taunts\rob\102 haha_you.wav " id="" volume="255"><STRING>Ha &amp; &#34;ha&quot; caf' + [char]0xE9 + '</STRING></TAUNT>' +
+			'<TAUNT index="465" file=".\sounds\taunts\rob\465 FIRST.wav"><STRING>' + "`r`n  " + ('long ' * 40) + '</STRING></TAUNT>' +
+			'<TAUNT index="880" file=".\sounds\taunts\no-2.wav"><STRING>No.</STRING></TAUNT><TAUNT index="700" file="none.wav"><STRING>named</STRING></TAUNT>' +
+			'<TAUNT index="5000" file="50 no.wav"><STRING>x</STRING></TAUNT></TAUNTS></ROOT>'
+		[IO.File]::WriteAllText("$td\sound.xml", $xml, (New-Object Text.UTF8Encoding $false))
+		$n = Taunts 'plain.zip'; $l = (TauntList) -split "`r`n"
+		Check ($n -eq 6 -and (TauntIs 465 'A465') -and (TauntIs 700 'Anone') -and $l[0] -ceq ("102`tHa & `"ha`" caf" + [char]0xE9) -and $l[2].StartsWith("465`tlong long") -and $l[2].EndsWith('...') -and $l[2].Length -le 104 -and $l[3] -ceq "700`tnamed" -and $l[4] -ceq "880`tDon't be alarmed") "taunts: the pack's sound.xml next to the .zip names the files and texts ($($l -join ' | '))"
+		# the same list as Windows-1252 and inside the .zip
+		Remove-Item "$td\sound.xml"
+		Zip 'listed.zip' @('rob/sound.xml', ([Text.Encoding]::GetEncoding(1252).GetBytes($xml)), 'rob/102 haha_you.wav', (Wav 'C102'))
+		$n = Taunts 'listed.zip'
+		Check ($n -eq 1 -and (TauntIs 102 'C102') -and (TauntList) -ceq ("102`tHa & `"ha`" caf" + [char]0xE9 + "`r`n") -and @(Get-ChildItem $tdir).Count -eq 2) 'taunts: a list inside the .zip counts as well; a new pack replaces the old one whole'
+
+		# what cannot be used leaves the pack that is there alone
+		[IO.File]::WriteAllBytes("$td\bad.zip", (Wav 'no zip')); Zip 'none.zip' @('readme.txt', (Wav 'x'), 'yes.wav', (Wav 'x'))
+		$b = [IO.File]::ReadAllBytes("$td\listed.zip"); $at = [Text.Encoding]::ASCII.GetString($b).IndexOf('haha_you.wav') + 14; $b[$at] = $b[$at] -bxor 0x55; $b[$at + 3] = $b[$at + 3] -bxor 0x55; [IO.File]::WriteAllBytes("$td\damaged.zip", $b)
+		$r = @('bad.zip', 'none.zip', 'damaged.zip', 'missing.zip' | ForEach-Object { Taunts $_ }) + (Taunts 'plain.zip' 1)
+		Check (($r -join ' ') -eq '-61 -62 -62 -60 -64' -and (TauntIs 102 'C102') -and @(Get-ChildItem $tdir).Count -eq 2 -and -not (Test-Path "$g\ronfix\taunts.new")) "taunts: no .zip, no taunts in it, a damaged one, none at all, Cancel: refused, the old pack stays ($($r -join ' '))"
+
+		# removed by the button: exactly these names, the player's own file in the folder stays
+		[IO.File]::WriteAllText("$g\ronfix\sound-ronfix.xml", 'x'); [IO.File]::WriteAllText("$g\ronfix\sound-ronfix.xml.7", 'x'); [IO.File]::WriteAllText("$tdir\mine.txt", 'mine')
+		$n = Taunts $null
+		Check ($n -eq 0 -and @(Get-ChildItem $tdir).Count -eq 1 -and (Test-Path "$tdir\mine.txt") -and -not (Test-Path "$g\ronfix\sound-ronfix.xml") -and -not (Test-Path "$g\ronfix\sound-ronfix.xml.7") -and (Test-Path "$td\plain.zip")) 'taunts: removed: the sounds, the list and the copies of the game''s list; the player''s own file and .zip stay'
+		Remove-Item "$tdir\mine.txt"
+		# the hosted pack, as the setup's box installs it once downloaded: a signed list and the .zip it names
+		$pk = New-Object Security.Cryptography.ECDsaCng 256; $pk.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
+		$tpub = $pk.Key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+		function TauntList2($v, $sha, $key) { $b = [Text.Encoding]::ASCII.GetBytes("taunts $v $((Get-Item "$td\Rise-of-Babel-taunts.zip").Length) $sha taunts-1/Rise-of-Babel-taunts.zip Rise of Babel taunts`n"); [IO.File]::WriteAllBytes("$td\taunts.txt", $b); [IO.File]::WriteAllBytes("$td\taunts.txt.sig", $key.SignData($b)) }
+		Copy-Item "$td\plain.zip" "$td\Rise-of-Babel-taunts.zip"
+		$tsha = (Get-FileHash "$td\Rise-of-Babel-taunts.zip").Hash.ToLower(); $v = 0
+		TauntList2 1 $tsha $pk
+		$n = [S.T]::setup_test_taunt_pack($g, $td, $tpub, [ref]$v); $n2 = [S.T]::setup_test_taunt_pack($g, $td, $tpub, [ref]$v)
+		Check ($n -eq 5 -and $n2 -eq 5 -and $v -eq 1 -and (Get-Content "$tdir\pack.txt") -eq 'taunts 1' -and (TauntIs 102 'A102')) "taunts: the hosted pack its signed list names goes in with its version; the same version again changes nothing ($n $n2 $v)"
+		TauntList2 2 ('0' * 64) $pk
+		$n = [S.T]::setup_test_taunt_pack($g, $td, $tpub, [ref]$v)
+		$other = New-Object Security.Cryptography.ECDsaCng 256; $other.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
+		TauntList2 2 $tsha $other
+		$n2 = [S.T]::setup_test_taunt_pack($g, $td, $tpub, [ref]$v)
+		Check ($n -eq -31 -and $n2 -eq -30 -and $v -eq 1) "taunts: a pack that does not match its list, or a list without the right signature, is refused; version 1 stays ($n $n2)"
+		[IO.File]::WriteAllText("$g\ronfix\sound-ronfix.xml", 'x')  # in place for the restore below
+		$code = Run @('--install', "`"$g`"", '--no-shortcut')
+		Check ($code -eq 0 -and (TauntIs 102 'A102')) 'taunts: an install over it (an update) keeps the pack'
+		Remove-Item $td -Recurse -Force
+	}
+
 	# what the interface size leaves: the art pack the player unzipped, its readme, IRoN's Options copies; plus one
 	# file of the player's own in the pack's folder, which must stay (and the folder with it)
 	$hi = "$g\ronfix\hires"; New-Item -ItemType Directory "$hi\cursors" -Force | Out-Null
@@ -271,6 +344,7 @@ try {
 	$left = @($art | Where-Object { Test-Path $_ })
 	Check ($left.Count -eq 0 -and -not (Test-Path "$hi\cursors") -and (Test-Path "$hi\my-notes.txt")) "restore: the art pack, its readme and IRoN's Options copies removed; the player's own file stays ($($left -join ', '))"
 	if ($Dll) { Check ((PackFilesGone) -and -not (Test-Path "$g\ronfix\sounds")) 'restore: the packs the setup installed are removed too' }
+	if ($Dll) { Check (-not (Test-Path "$g\ronfix\taunts") -and -not (Test-Path "$g\ronfix\sound-ronfix.xml")) 'restore: the taunt pack is removed too' }
 	Remove-Item "$hi\my-notes.txt"; Remove-Item $hi
 	$same = $true; foreach ($f in $orig.Keys) { if ((Get-Sha "$g\$f") -ne $orig[$f]) { $same = $false; "  differs: $f" } }
 	Check $same 'restore: riseofnations.exe, patriots.exe, CrossplayNetLib.dll, dssl.dll byte for byte the originals'

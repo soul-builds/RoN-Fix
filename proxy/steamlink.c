@@ -812,7 +812,7 @@ static void sl_wait_pass(int player, unsigned ms)
 	unsigned char *peer = sl_peer_of_player(player);
 	struct sl_peer *p = 0;
 	/* core v26: when the game drops the awaited player it clears his entry, and its wait loop may pass once more before
-	 * it ends (ROBOCOP, 2026-12-01 15:03): keep his network object for the end of this wait, which then finds it gone
+	 * it ends (seen 2026-12-01): keep his network object for the end of this wait, which then finds it gone
 	 * from the player list ("has left the game", not "no longer waiting") and keeps his Steam link's verdict. Only
 	 * compared and looked up, never read through. */
 	if (!peer && player == sl_my_wait)

@@ -17,7 +17,9 @@ http.createServer(async (req, res) => {
   const r = await worker.fetch(new Request(`http://127.0.0.1:${port}${req.url}`, {
     method: req.method, headers: req.headers, body: req.method === 'POST' ? body : undefined,
   }), env);
-  res.writeHead(r.status, Object.fromEntries(r.headers));
-  res.end(Buffer.from(await r.arrayBuffer()));
+  const out = Buffer.from(await r.arrayBuffer());
+  // the dump first: the test reads it as soon as the answer arrives
   writeFileSync(dump, JSON.stringify(env.DB.rows));
+  res.writeHead(r.status, Object.fromEntries(r.headers));
+  res.end(out);
 }).listen(parseInt(port, 10), '127.0.0.1');

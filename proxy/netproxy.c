@@ -70,6 +70,22 @@
  *        out-of-sync, who differs from the majority or reported it (oos_report); the one message that crashes every game
  *        (a command package with a negative length) refused, other malformed ones logged with the sender; a booted
  *        player may join again, only a ban keeps him out; PlayFab ids of 1-16 hex digits.
+ *   v30: a room whose network cannot be joined no longer leaves its players in this PC's player list, which made this
+ *        PC grey in the next room (joinfix.c: CrossplayProxy's missing return after a failed Party join).
+ *   v31: fixes E and J no longer change the game's answer for a point off the map where the game itself does not
+ *        crash (an out-of-sync of 2026-12-11 split IRoN from the other players): off the map they now make the game's
+ *        own reads when those would succeed, and only where one would fault (or under IRoN's rules) the edge cell.
+ *   v32: the lobby's chat stays the players': "[IRoN 2.2]" in front of the name in the row of every player who has
+ *        IRoN, and his Steam ping, Steam level and game counts in the game's own help box for that row
+ *        (lobbyrow.c). No IRoN lines in the chat any more; [lobby] NameTags=1 replaces TagLines.
+ *        A taunt pack the player has himself (taunts.c; the setup unpacks his own .zip): its clips 101 to 999 join
+ *        the game's list of taunts, on this PC only. [sound] Taunts=1. The tag in front of the names becomes IRoN's mark,
+ *        IRON drawn by the game's own fonts (fontmark.c: copies of them with IRoN's glyphs), also in a match where the game
+ *        only draws a name ([match] NameMark=1); the lobby row also shows the Steam ping to an IRoN player as signal bars.
+ *        Recordings play back with the rules their match ran with (gameswitch.c: noted in ronfix\recordings.txt when the
+ *        game writes one; a recording without a note plays as the original game). Before, every recording took the rule
+ *        for a game alone ([gamefix] Solo=1) and recordings of matches with players without IRoN played back wrong.
+ *        (IRoN 2.2, release 24.)
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -151,6 +167,7 @@ static void td_init(unsigned char *exe);
 static int gs_switch, gs_solo, gs_ready; /* gameplay pack per match (gameswitch.c, v19) */
 static int gs_rules_on = 1, gs_rules_ready; /* IRoN's gameplay fixes per match, without the pack (gameswitch.c, v24) */
 static void gs_init(unsigned char *exe, const char *gamedir);
+static void gs_rec_init(void); /* recordings remember their rules (gameswitch.c) */
 static void gs_log_start(void);
 static void bar_ours(DWORD now);
 
@@ -498,15 +515,36 @@ static void THISCALL c_finish_recording(void *game, int arg)
  * walker (FUN_00688fc0) steps from a waypoint toward the target without bounds checks and asked
  * get_tile_data_value (FUN_006b52e0, thiscall map, int *x, int *y, ret 8) about a point 2 cells
  * off the map (x 34, y -2): it indexes the tile arrays with no check -> read before the array ->
- * crash (or, on luckier machines, garbage). Its other callers' sibling evaluator already treats
- * off-map points as blocked. Replacement: identical arithmetic for every in-map point (so patched
- * and unpatched players compute the same in normal play); an off-map point is clamped to the
- * nearest edge cell, so every patched player gets the same answer. Integer only, deterministic.
- * Map fields (from the game's own bounds check FUN_0046f760): +0x18 width, +0x1c height of this
- * grid; +0x00 width of the 4x coarser grid; +0x134 coarse records (0x1c bytes); +0x138 cells. */
+ * crash. Its other callers' sibling evaluator already treats off-map points as blocked.
+ * Core v31 (the out-of-sync of 2026-12-11, reverse/oos-fix-e-2026-12-11.md): an off-map point does NOT always crash
+ * the game. A row wrapped by an off-map x lands inside the arrays (real map data, the same on every PC), and the
+ * record just before the array (x -1 or -2 in the first row of tiles) is readable heap memory: the unpatched game
+ * reads it and goes on. Cores v5-v30 clamped EVERY off-map point to the nearest edge cell, so in a mixed lobby the
+ * IRoN PCs and the others could take different branches: 2-2 along IRoN, 0.8 s after a clamp of (-2,2) on a 280x280
+ * map. Now:
+ *   - a point in the map: the game's own arithmetic, unchanged (SelfTest: 0 mismatches in 28,672 lookups);
+ *   - off the map in a match with the original rules (gs_loaded == GS_M_ORIG, which is every match with a player
+ *     without IRoN): exactly the game's own reads, in its order (the word at the record; the cell byte only when that
+ *     word has 0x100; then the word at +6 or +4), each one first checked with VirtualQuery. When all of them succeed,
+ *     the result is what the unpatched game computes on this PC at the same addresses, so this PC takes the branch
+ *     the unpatched PCs take wherever the game itself is consistent between PCs (the path walker only compares
+ *     region ids: bytes in front of the array that are no real region id give every PC the same branch);
+ *   - off the map where one of those reads would fault (there the unpatched game crashes, so there is nothing to
+ *     agree with), or under IRoN's rules (every player has IRoN, and IRoN up to v30 clamps): the nearest edge cell,
+ *     as before. Integer only, deterministic.
+ * Known limit: a lobby where every player has IRoN but the original rules are played (one of them on 1.0-1.3, or
+ * one who never touched his slot, so no rules decision) and v31 meets IRoN up to v30: v31 reads, the older ones
+ * clamp, and an off-map lookup whose bytes give another branch can still split them, until they update.
+ * Map fields (N_init_map_grid 0x6b76f0): +0x00 width in tiles, +0x08 tile count, +0x18 / +0x1c width / height in
+ * cells (4 per tile), +0x20 cell count; +0x134 tile records (0x1c bytes; new[], so a 4-byte count sits in front),
+ * +0x138 cells (2 bytes each). */
 #define RVA_TILE_DATA_VALUE 0x2b52e0
 static const unsigned char tile_value_head[8] = {0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C, 0x53, 0x56};
+static volatile int gs_loaded; /* gameswitch.c: the rules in memory; 0 = GS_M_ORIG, the original game */
+static int safe_read(const void *p, void *out, int n);
 static int tile_clamp_logged;
+static int fe_last; /* how the last off-map lookup was answered: 1 the game's own reads, 2 a read would fault (edge),
+                     * 3 IRoN rules (edge) */
 /* [exefix] SelfTest=1 (test copies only): every in-map lookup is also run through the untouched
  * original (its first 6 bytes = 3 whole instructions copied to a trampoline, then JMP back into
  * it) and any difference is logged, to prove the replacement is exact on real maps. */
@@ -519,17 +557,20 @@ static int THISCALL c_tile_data_value_selftest(int *map, int *px, int *py)
 	int x = *px, y = *py;
 	static int offmap_done;
 	if (!offmap_done && map[6] > 0 && map[7] > 0) {
-		/* Off-map points, the 2026-10-13 crash's (34,-2) among them: ours must not crash and must
-		 * equal the original's answer for the clamped (edge) cell. */
+		/* Off-map points, the 2026-10-13 crash's (34,-2) and the 2026-12-11 out-of-sync's (-2,2) among them: ours
+		 * must not crash; where ours used the game's own reads, the original must give the same at the same point
+		 * (safe: ours found every one of its reads readable); where a read would fault, ours is the edge cell. */
 		offmap_done = 1;
 		int w = map[6], h = map[7];
-		int pts[6][4] = {{34, -2, 34, 0}, {-3, 5, 0, 5}, {w + 1, 7, w - 1, 7},
-		                 {9, h + 4, 9, h - 1}, {-6, -6, 0, 0}, {w + 9, h + 9, w - 1, h - 1}};
-		for (int i = 0; i < 6; i++) {
+		int pts[8][4] = {{34, -2, 34, 0}, {-3, 5, 0, 5}, {w + 1, 7, w - 1, 7}, {9, h + 4, 9, h - 1},
+		                 {-6, -6, 0, 0}, {w + 9, h + 9, w - 1, h - 1}, {-2, 2, 0, 2}, {-1, 2, 0, 2}};
+		for (int i = 0; i < 8; i++) {
 			int ox = pts[i][0], oy = pts[i][1], cx = pts[i][2], cy = pts[i][3];
-			int mine_off = c_tile_data_value_impl(map, &ox, &oy), theirs_edge = tile_orig(map, &cx, &cy);
-			logline("fix E selftest off-map (%d,%d) -> ours %d, original at edge (%d,%d) %d: %s", pts[i][0],
-			        pts[i][1], mine_off, cx, cy, theirs_edge, mine_off == theirs_edge ? "same" : "DIFFERENT");
+			int mine_off = c_tile_data_value_impl(map, &ox, &oy), how = fe_last;
+			int theirs = how == 1 ? tile_orig(map, &ox, &oy) : tile_orig(map, &cx, &cy);
+			logline("fix E selftest off-map (%d,%d) -> ours %d (%s), original %s %d: %s", pts[i][0], pts[i][1], mine_off,
+			        how == 1 ? "the game's own reads" : how == 2 ? "a read would fault: edge" : "IRoN rules: edge",
+			        how == 1 ? "at the same point" : "at the edge cell", theirs, mine_off == theirs ? "same" : "DIFFERENT");
 		}
 	}
 	int mine = c_tile_data_value_impl(map, px, py);
@@ -543,20 +584,72 @@ static int THISCALL c_tile_data_value_selftest(int *map, int *px, int *py)
 	}
 	return mine;
 }
+/* the game's own arithmetic and reads, with no check: points in the map only */
+static int fe_lookup(const int *map, int x, int y)
+{
+	const unsigned short *t = (const unsigned short *)(map[0x4d] + ((y >> 2) * map[0] + (x >> 2)) * 0x1c);
+	if ((*t & 0x100) != 0 && (*(const unsigned char *)(map[0x4e] + (map[6] * y + x) * 2) & 0x30) == 0x20)
+		return (short)t[3];
+	return (short)t[2];
+}
+/* the nearest edge cell (what cores v5-v30 answered for every off-map point) */
+static int fe_edge(const int *map, int x, int y)
+{
+	int w = map[6], h = map[7];
+	return fe_lookup(map, x < 0 ? 0 : x >= w ? w - 1 : x, y < 0 ? 0 : y >= h ? h - 1 : y);
+}
+/* not in the first 64 KB, and a + n does not wrap past 4 GB (readable() cannot see a wrap) */
+static int fe_addr_ok(unsigned a, int n)
+{
+	return a >= 0x10000 && n > 0 && a + (unsigned)n > a;
+}
+/* n bytes at the 32-bit address a, only if all of them are committed and readable (no guard page touched) */
+static int fe_read(unsigned a, void *out, int n)
+{
+	return fe_addr_ok(a, n) && safe_read((const void *)(UINT_PTR)a, out, n);
+}
 static int THISCALL c_tile_data_value_impl(int *map, int *px, int *py)
 {
 	int x = *px, y = *py, w = map[6], h = map[7];
-	if ((x < 0 || y < 0 || x >= w || y >= h) && w > 0 && h > 0) {
-		if (tile_clamp_logged < 20)
-			logline("fix E: path point off the map (%d,%d; map %dx%d): clamped to the edge instead of reading outside the map%s",
-			        x, y, w, h, ++tile_clamp_logged == 20 ? " (further ones not logged)" : "");
-		x = x < 0 ? 0 : x >= w ? w - 1 : x;
-		y = y < 0 ? 0 : y >= h ? h - 1 : y;
+	if (!((x < 0 || y < 0 || x >= w || y >= h) && w > 0 && h > 0))
+		return fe_lookup(map, x, y);
+	/* off the map: the addresses the game computes (IMUL, ADD and LEA wrap at 32 bits, as here in unsigned) */
+	unsigned ci = (unsigned)(y >> 2) * (unsigned)map[0] + (unsigned)(x >> 2);
+	unsigned cell = (unsigned)map[6] * (unsigned)y + (unsigned)x;
+	unsigned rec = (unsigned)map[0x4d] + ci * 0x1cu, cel = (unsigned)map[0x4e] + cell * 2u;
+	unsigned short f = 0, v = 0;
+	unsigned char c = 0;
+	int edge = fe_edge(map, x, y), val, how, rec_ok = 0, cell_read = 0, cell_ok = 0;
+	if (gs_loaded)
+		how = 3, val = edge;
+	else {
+		rec_ok = fe_read(rec, &f, 2);
+		if (rec_ok && (f & 0x100))
+			cell_read = 1, cell_ok = fe_read(cel, &c, 1);
+		if (rec_ok && (!cell_read || cell_ok) && fe_read(rec + (cell_read && (c & 0x30) == 0x20 ? 6u : 4u), &v, 2))
+			how = 1, val = (short)v;
+		else
+			how = 2, val = edge;
 	}
-	unsigned short *t = (unsigned short *)(map[0x4d] + ((y >> 2) * map[0] + (x >> 2)) * 0x1c);
-	if ((*t & 0x100) != 0 && (*(unsigned char *)(map[0x4e] + (map[6] * y + x) * 2) & 0x30) == 0x20)
-		return (short)t[3];
-	return (short)t[2];
+	fe_last = how;
+	if (tile_clamp_logged < 20) {
+		const char *more = ++tile_clamp_logged == 20 ? " (further ones not logged)" : "";
+		const char *rs = ci < (unsigned)map[2] ? "in its array" : "OUTSIDE its array";
+		const char *cs = !cell_read ? "not read" : cell < (unsigned)map[8] ? "in its array" : "OUTSIDE its array";
+		if (how == 1)
+			logline("fix E: path point off the map (%d,%d; map %dx%d): the game's own answer %d from its own reads "
+			        "(tile record %d %s, cell %d %s), as on every PC without IRoN; the edge cell would give %d%s",
+			        x, y, w, h, val, (int)ci, rs, (int)cell, cs, edge, more);
+		else if (how == 2)
+			logline("fix E: path point off the map (%d,%d; map %dx%d): the game's own read would fail here (tile record %d "
+			        "%s, %s; cell %d %s), so the edge cell instead: %d%s", x, y, w, h, (int)ci, rs,
+			        rec_ok ? "readable" : "NOT readable", (int)cell, cell_read ? (cell_ok ? "readable" : "NOT readable") : "not read",
+			        edge, more);
+		else
+			logline("fix E: path point off the map (%d,%d; map %dx%d): IRoN's rules in this match (every player has IRoN), "
+			        "so the edge cell as in every IRoN: %d%s", x, y, w, h, edge, more);
+	}
+	return val;
 }
 
 /* fix I: simulation crash of 2026-11-28 22:27 (reverse/crash-dssl.md), a 6-player match on the user's PC. A group's
@@ -633,8 +726,12 @@ static int fi_apply(void)
  * kind, else 1 (from water) or 2 (from land), reading the per-cell flags (map+0x138, width map+0x18, height map+0x1c)
  * at width * y + x with no check. A point just off the map still lands INSIDE the array (the row before or after) and
  * gives the same answer on every PC, so for every index inside the array the replacement reads exactly what the game
- * reads, and patched and unpatched players agree. Only an index outside the array (the crash, or heap garbage on a
- * luckier machine) is clamped to the nearest map cell, the same on every patched PC. Integer only, deterministic. */
+ * reads, and patched and unpatched players agree. Cores v25-v30 clamped every index outside the array to the nearest
+ * map cell; but there the game usually reads heap bytes next to the array and goes on (the same flaw as fix E's, see
+ * there). Core v31: outside the array, in a match with the original rules, the game's own two reads (the word at the
+ * first point, then the byte at the second, cells + 2 * index with 32-bit wrap), each checked with VirtualQuery first,
+ * and the game's answer when both succeed; only when one of them would fault (the game crashes there), or under IRoN's
+ * rules, the nearest map cell for each index outside the array, as before. Integer only, deterministic. */
 #define RVA_TILE_TRANSITION 0x209920
 #define RVA_MAP_PTR 0x8061d0 /* PTR_DAT_00c061d0: the map */
 static const unsigned char tile_transition_head[10] = {0x55, 0x8B, 0xEC, 0x51, 0x8B, 0x55, 0x08, 0x8B, 0x45, 0x14};
@@ -646,6 +743,14 @@ static unsigned tj_index(int x, int y, int w, int h, int clamp)
 		y = y < 0 ? 0 : y >= h ? h - 1 : y;
 	}
 	return (unsigned)w * (unsigned)y + (unsigned)x; /* the game's own 32-bit arithmetic: IMUL, ADD */
+}
+/* the game's answer from its two reads: the word at the first point, the byte at the second */
+static int tj_answer(unsigned short w1, unsigned char b2)
+{
+	unsigned f1 = w1 & 0x30, f2 = b2 & 0x30;
+	if ((f1 == 0x20) == (f2 == 0x20))
+		return 0;
+	return (f1 != 0x20) + 1;
 }
 static int __stdcall c_tile_transition(int x1, int y1, int x2, int y2)
 {
@@ -659,19 +764,29 @@ static int __stdcall c_tile_transition(int x1, int y1, int x2, int y2)
 	if (w <= 0 || h <= 0 || !cells)
 		return 0;
 	unsigned n = (unsigned)w * (unsigned)h, a = tj_index(x1, y1, w, h, 0), b = tj_index(x2, y2, w, h, 0);
-	if (a >= n || b >= n) {
-		if (tile_transition_logged < 20)
-			logline("fix J: a path check off the map ((%d,%d) to (%d,%d); map %dx%d): nearest map cell used instead of reading "
-			        "outside the map%s", x1, y1, x2, y2, w, h, ++tile_transition_logged == 20 ? " (further ones not logged)" : "");
-		if (a >= n)
-			a = tj_index(x1, y1, w, h, 1);
-		if (b >= n)
-			b = tj_index(x2, y2, w, h, 1);
-	}
-	unsigned f1 = cells[a] & 0x30, f2 = cells[b] & 0x30;
-	if ((f1 == 0x20) == (f2 == 0x20))
-		return 0;
-	return (f1 != 0x20) + 1;
+	unsigned short w1 = 0;
+	unsigned char b2 = 0;
+	if (a < n && b < n)
+		return tj_answer(cells[a], (unsigned char)cells[b]);
+	/* off the array: the nearest map cell for each index outside it (cores v25-v30) */
+	unsigned ca = a < n ? a : tj_index(x1, y1, w, h, 1), cb = b < n ? b : tj_index(x2, y2, w, h, 1);
+	int edge = tj_answer(cells[ca], (unsigned char)cells[cb]), val, how;
+	if (gs_loaded)
+		how = 3, val = edge;
+	else if ((a < n ? (w1 = cells[a], 1) : fe_read((unsigned)(UINT_PTR)cells + 2u * a, &w1, 2)) &&
+	         (b < n ? (b2 = (unsigned char)cells[b], 1) : fe_read((unsigned)(UINT_PTR)cells + 2u * b, &b2, 1)))
+		how = 1, val = tj_answer(w1, b2);
+	else
+		how = 2, val = edge;
+	fe_last = how;
+	if (tile_transition_logged < 20)
+		logline("fix J: a path check off the map ((%d,%d) to (%d,%d); map %dx%d): %s %d%s%s", x1, y1, x2, y2, w, h,
+		        how == 1 ? "the game's own answer from its own reads outside the cell array, as on every PC without IRoN:"
+		        : how == 2 ? "the game's own read would fail here, so the nearest map cell instead:"
+		                   : "IRoN's rules in this match (every player has IRoN), so the nearest map cell as in every IRoN:",
+		        val, how == 1 && val != edge ? " (the nearest map cell would give another answer)" : "",
+		        ++tile_transition_logged == 20 ? " (further ones not logged)" : "");
+	return val;
 }
 
 /* fix K: lobby crash of 2026-10-09 on the user's PC (exe+0x1bd267). C_check_local_connection_status (0x005bd190)
@@ -1522,8 +1637,13 @@ static void lt_rewrite(const void *user, const void **mu);
 static void lt_tick(int setup_open, int setup_opened_now, DWORD now);
 /* gameplay switch (gameswitch.c, included at the end): the gameplay pack per match, agreed through the same key */
 static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, DWORD now);
-/* lobby lines (lobbyline.c): the lobby tags in the lobby's own chat list, on this PC only */
-static int ls_enabled;
+/* match lines (lobbyline.c), lobby rows (lobbyrow.c), on this PC only */
+static int lr_names; /* [lobby] NameTags */
+static int lr_mark;  /* the mark in front of names instead of the text (fontmark.c) */
+static int fm_init(const char *ini);
+static void fm_countdown(void); /* who has IRoN, noted for the match's names (fontmark.c) */
+static void lr_tick(int setup_open);
+static void lr_init(void);
 static int ms_enabled; /* [match] WaitLines (lobbyline.c) */
 static int cr_init(unsigned char *exe); /* crash lines (below) */
 static DWORD ls_thread;
@@ -1900,9 +2020,11 @@ static pf_leave_fn pf_leave_orig;
 
 #include "lobbyfix.c" /* host-only lobby fixes: real kick on boot, ban list, ready spam */
 #include "ghostroom.c" /* leave the lobby a failed Create left behind */
+#include "joinfix.c" /* a failed join adds no players (CrossplayProxy's missing return) */
 #include "uiscale.c" /* [display] UIScale: the interface drawn larger on big screens */
 #include "soundfix.c" /* quit-crash fix on the game's own dssl.dll, in memory */
 #include "soundpack.c" /* [sound] Pack: the IRoN sound pack, read in place of the game's own sounds */
+#include "taunts.c"    /* [sound] Taunts: a taunt pack the player has himself, added to the game's list */
 
 static long __stdcall w_pf_start(void *h, unsigned *count, const void *const **changes)
 {
@@ -2341,11 +2463,15 @@ static void lobby_tick(void *self)
 		last_status = now;
 	}
 	gr_tick(self, now, setup, flags);
+	jf_tick();
 	lf_tick(self, now);
 	td_tick(setup != 0, closed_now, opened_now);
 	sc_lobby(self, setup != 0, opened_now, closed_now, td_countdown()); /* carry: switch at the start countdown */
+	if (td_countdown())
+		fm_countdown(); /* the match's names: who has IRoN, while the lobby still says so */
 	lt_tick(setup != 0, opened_now, now);
 	si_tick(setup != 0, opened_now, now);
+	lr_tick(setup != 0);
 	gs_tick(setup != 0, closed_now, opened_now, now);
 }
 
@@ -2408,8 +2534,9 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		lf_spamkick = (int)GetPrivateProfileIntA("lobby", "SpamKick", 12, ini);
 		lf_banentry = (int)GetPrivateProfileIntA("lobby", "BanEntry", 1, ini);
 		gr_enabled = (int)GetPrivateProfileIntA("lobby", "GhostRoom", 1, ini);
+		jf_enabled = (int)GetPrivateProfileIntA("lobby", "JoinFix", 1, ini);
 		lt_enabled = (int)GetPrivateProfileIntA("lobby", "Tags", 1, ini);
-		ls_enabled = (int)GetPrivateProfileIntA("lobby", "TagLines", 1, ini);
+		lr_names = (int)GetPrivateProfileIntA("lobby", "NameTags", 1, ini);
 		si_enabled = (int)GetPrivateProfileIntA("lobby", "PlayerInfo", 1, ini);
 		ms_enabled = (int)GetPrivateProfileIntA("match", "WaitLines", 1, ini);
 		av_seconds = (int)GetPrivateProfileIntA("match", "AutoVoteSeconds", 10, ini);
@@ -2450,7 +2577,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v29, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v32, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
@@ -2461,6 +2588,10 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		snd_mixrate = exe_ok ? GetPrivateProfileIntA("sound", "MixRate", 48000, ini) : 0;
 		uis_init(ini); /* before the game loads d3dgl.dll: the exe's parts now, d3dgl's as it loads */
 		spk_init(ini); /* before the game reads its sounds: the sound pack, if the setup unpacked it */
+		if (exe_ok)
+			tnt_init(ini); /* also before: the taunt pack, if the player gave the setup one */
+		if (exe_ok)
+			fm_init(ini); /* before the game loads its fonts: IRoN's mark in copies of them */
 		snd_switch_init(); /* also before: the game loads its sound DLL through the slot it changes */
 		if (warmed)
 			logline("startup: crypto warmed at load (BCryptGenRandom status 0x%08lx)", (unsigned long)warm_status);
@@ -2496,14 +2627,16 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		logline("short command delay: %s; %s, turn floor %u-%u ms", td_capable ? "this PC can take part" : "NOT possible (unexpected code at turn start)",
 		        td_host_wants ? "on when hosting ([netfix] ShortDelay=1)" : "off when hosting ([netfix] ShortDelay=0)", td_min, td_max);
 		if (exe_ok)
-			ls_init(exe_base); /* the lobby tags on screen, if the game's chat line code is as expected */
+			ls_init(exe_base), lr_init(); /* IRoN's lines in a match; the lobby's rows: if the game's code is as expected */
 		if (exe_ok && av_seconds > 0)
 			logline(av_init() ? "VOTE: after a drop, %d s on, this PC votes for its player unless he voted: for the AI to take over when nobody "
 			                    "has voted, the others' option when they agree, none when they disagree ([match] AutoVoteSeconds)"
 			                  : "VOTE: automatic drop vote NOT possible (unexpected code at the vote call)",
 			        av_seconds);
-		if (exe_ok)
+		if (exe_ok) {
 			gs_init(exe_base, dir); /* after lt_set_release: it adds its part to our lobby tag */
+			gs_rec_init();        /* recordings: their rules noted when written, used when played back */
+		}
 		gs_log_start();
 		if ((lobby_log || lf_enabled || td_capable || gs_ready || gs_rules_ready) && exe_ok)
 			pf_hooks_install();
@@ -2516,6 +2649,8 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			        "ready spam kick at %d toggles in 5 s", lf_bootkick ? "" : " OFF",
 			        lf_menu_ok ? " or the slot menu's Ban (IRoN)" : !lf_banentry ? "; Ban (IRoN) entry off" : "; Ban (IRoN) entry NOT possible (unexpected code)",
 			        lf_spamkick);
+		if (exe_ok)
+			jf_install();
 		if (exe_ok)
 			logline("ghost room clean-up %s", gr_enabled ? "on: a room that Create left behind is left again ([lobby] GhostRoom=1)" : "off ([lobby] GhostRoom=0)");
 	}
@@ -3009,6 +3144,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 
 #include "turndelay.c" /* shorter command delay: all players agree through PlayFab member data */
 #include "lobbytag.c"  /* who in the lobby has RoN-Fix, from the same member data */
-#include "lobbyline.c" /* ... and those lines in the lobby's chat list, on this PC only */
+#include "lobbyline.c" /* IRoN's lines in a match's message area, on this PC only */
 #include "steaminfo.c" /* each player's Steam level and game counts in the lobby, this PC only (anti-smurf) */
 #include "gameswitch.c" /* the gameplay pack per match: loaded at session set-up when every player has it */
+#include "lobbyrow.c"  /* the lobby's rows: the IRoN tag in front of the names, the rest in the help box, this PC only */
+#include "fontmark.c"  /* that tag as a mark drawn with the game's own fonts (copies with one glyph more) */

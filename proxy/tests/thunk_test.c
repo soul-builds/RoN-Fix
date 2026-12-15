@@ -187,12 +187,16 @@ static void test_g3(void)
 #include "steaminfo_tests.c"
 #include "oos_tests.c"
 #include "ghostroom_tests.c"
+#include "joinfix_tests.c"
 #include "soundfix_tests.c"
 #include "uiscale_tests.c"
 #include "soundpack_tests.c"
+#include "taunts_tests.c"
 #include "turndelay_tests.c"
 #include "lobbytag_tests.c"
 #include "lobbyline_tests.c"
+#include "lobbyrow_tests.c"
+#include "fontmark_tests.c"
 #include "gameswitch_tests.c"
 #include "exefix_tests.c"
 #include "carry_tests.c"
@@ -212,22 +216,29 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_oos();
 	test_match_lines();
 	test_ghostroom();
+	test_joinfix();
 	test_soundfix();
 	test_soundswitch();
 	test_mixrate();
 	test_defaults();
 	test_uiscale();
 	test_soundpack();
+	test_taunts();
 	test_turndelay();
 	test_lobbytag();
 	test_lobbyline();
+	test_lobbyrow();
+	test_fontmark();
+	test_fontmark_match();
 	test_gameswitch();
 	test_gamerules();
+	test_gamerec();
 	test_slotfix();
 	test_rngfix();
 	test_crashlines();
 	test_exefix();
 	test_exefix_jk();
+	test_exefix_e();
 	test_carry_core();
 	test_carry();
 	test_stage4();

@@ -712,6 +712,177 @@ static void test_shortcuts(void)
 	RemoveDirectoryW(dir);
 }
 
+/* ------------------------------------------------------------------ the Rise of Babel taunts, once */
+static void le16(unsigned char *p, unsigned v) { p[0] = (unsigned char)v, p[1] = (unsigned char)(v >> 8); }
+static void le32(unsigned char *p, unsigned v) { le16(p, v & 0xFFFF), le16(p + 2, v >> 16); }
+/* a .zip of stored entries; its size */
+static DWORD tz_make(unsigned char *o, const char *const *names, const unsigned char *const *data, const DWORD *sizes, int n)
+{
+	static unsigned char cd[2048];
+	DWORD at = 0, cn = 0, local[8];
+	for (int i = 0; i < n; i++) {
+		DWORD nl = (DWORD)lstrlenA(names[i]), crc = zip_crc(data[i], sizes[i]);
+		local[i] = at;
+		zero(o + at, 30);
+		le32(o + at, 0x04034b50), le16(o + at + 4, 20), le32(o + at + 14, crc), le32(o + at + 18, sizes[i]), le32(o + at + 22, sizes[i]);
+		le16(o + at + 26, nl);
+		copy(o + at + 30, names[i], nl), copy(o + at + 30 + nl, data[i], sizes[i]);
+		at += 30 + nl + sizes[i];
+		zero(cd + cn, 46);
+		le32(cd + cn, 0x02014b50), le16(cd + cn + 4, 20), le16(cd + cn + 6, 20), le32(cd + cn + 16, crc), le32(cd + cn + 20, sizes[i]);
+		le32(cd + cn + 24, sizes[i]), le16(cd + cn + 28, nl), le32(cd + cn + 42, local[i]);
+		copy(cd + cn + 46, names[i], nl);
+		cn += 46 + nl;
+	}
+	copy(o + at, cd, cn);
+	zero(o + at + cn, 22);
+	le32(o + at + cn, 0x06054b50), le16(o + at + cn + 8, (unsigned)n), le16(o + at + cn + 10, (unsigned)n), le32(o + at + cn + 12, cn);
+	le32(o + at + cn + 16, at);
+	return at + cn + 22;
+}
+static void tz_hex(const unsigned char *d, char *hex)
+{
+	static const char x[] = "0123456789abcdef";
+	for (int i = 0; i < 32; i++)
+		hex[2 * i] = x[d[i] >> 4], hex[2 * i + 1] = x[d[i] & 15];
+	hex[64] = 0;
+}
+/* the list for a version and a SHA-256 (hex), signed (good = 1) or not */
+static void tz_list(const WCHAR *dir, int version, DWORD size, const char *sha, int good)
+{
+	static char t[400];
+	unsigned char sig[64];
+	WCHAR p[MAX_PATH];
+	int n = wsprintfA(t, "# IRoN's taunts\ntaunts %d %lu %s taunts-1/Rise-of-Babel-taunts.zip Rise of Babel taunts\n", version, size, sha);
+	sign(t, (DWORD)n, sig);
+	if (!good)
+		sig[5] ^= 1;
+	wjoin(p, MAX_PATH, dir, L"taunt-list\\taunts.txt", 0);
+	write_served(p, t, (DWORD)n);
+	wjoin(p, MAX_PATH, dir, L"taunt-list\\taunts.txt.sig", 0);
+	write_served(p, sig, 64);
+}
+static int tz_is(const char *rel, const char *tag)
+{
+	static char b[200];
+	WCHAR p[MAX_PATH], w[80];
+	widen(rel, w, 80);
+	wjoin(p, MAX_PATH, gdir, w, 0);
+	DWORD n = read_file(p, b, sizeof b - 1);
+	if (n == (DWORD)-1)
+		return 0;
+	b[n] = 0;
+	return tag ? n >= 44 + (DWORD)lstrlenA(tag) && starts(b + 44, tag) : 1;
+}
+static void test_taunts_update(void)
+{
+	static unsigned char z[8192], wavs[3][64];
+	static char logb[16384], sha[65];
+	static WCHAR feedw[300], p[MAX_PATH], gdir_was[MAX_PATH], tlog[MAX_PATH], tdir[MAX_PATH];
+	unsigned char d[32];
+	if (!game[0] || !serve[0] || !GetEnvironmentVariableW(L"RONFIX_TEST_FEED", feedw, 300)) {
+		check(0, "taunts: RONFIX_TEST_FEED/SERVE/GAME not set (run via tools/run-thunk-tests.ps1)");
+		return;
+	}
+	if (!tkey && !make_key()) {
+		check(0, "taunts: no test key");
+		return;
+	}
+	copy(gdir_was, gdir, sizeof gdir);
+	wjoin(tdir, MAX_PATH, game, L"\\taunts-game\\", 0);
+	CreateDirectoryW(tdir, NULL);
+	copy(gdir, tdir, sizeof gdir);
+	wjoin(p, MAX_PATH, gdir, L"ronfix", 0);
+	CreateDirectoryW(p, NULL);
+	wjoin(ini, MAX_PATH, gdir, L"ronfix.ini", 0);
+	WritePrivateProfileStringW(L"update", L"PacksUrl", feedw, ini);
+	wjoin(tlog, MAX_PATH, gdir, L"ronfix-update.log", 0);
+	DeleteFileW(tlog);
+	ulog = CreateFileW(tlog, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	wjoin(p, MAX_PATH, serve, L"taunt-list", 0);
+	CreateDirectoryW(p, NULL);
+	wjoin(p, MAX_PATH, serve, L"taunts-1", 0);
+	CreateDirectoryW(p, NULL);
+
+	/* a pack of three with its own list, as hosted */
+	static const char *const tags[3] = { "T101", "T102", "T999" };
+	for (int i = 0; i < 3; i++) {
+		zero(wavs[i], 64);
+		copy(wavs[i], "RIFF", 4), copy(wavs[i] + 8, "WAVE", 4), copy(wavs[i] + 44, tags[i], 4);
+	}
+	static const char xml[] = "<ROOT><TAUNTS><TAUNT index=\"102\" file=\".\\sounds\\taunts\\rob\\102 x.wav\"><STRING>From the list</STRING></TAUNT></TAUNTS></ROOT>";
+	const char *names[4] = { "Rise of Babel/101 haha.wav", "Rise of Babel/102 x.wav", "Rise of Babel/999 bye.wav", "Rise of Babel/sound.xml" };
+	const unsigned char *data[4] = { wavs[0], wavs[1], wavs[2], (const unsigned char *)xml };
+	DWORD sizes[4] = { 64, 64, 64, sizeof xml - 1 };
+	DWORD zn = tz_make(z, names, data, sizes, 4);
+	wjoin(p, MAX_PATH, serve, L"taunts-1\\Rise-of-Babel-taunts.zip", 0);
+	write_served(p, z, zn);
+	sha_buf(z, zn, d);
+	tz_hex(d, sha);
+	test_day = 1000;
+
+	/* 1. a signed list with version 1: fetched, checked, unpacked; the next start fetches nothing */
+	tz_list(serve, 1, zn, sha, 1);
+	int r1 = taunts_update(), r1b = taunts_update();
+	static char txt[200];
+	wjoin(p, MAX_PATH, gdir, L"ronfix\\taunts\\taunts.txt", 0);
+	DWORD tn = read_file(p, txt, sizeof txt - 1);
+	txt[tn == (DWORD)-1 ? 0 : tn] = 0;
+	CloseHandle(ulog); /* read_file shares for reading only */
+	DWORD ln = read_file(tlog, logb, sizeof logb - 1);
+	logb[ln == (DWORD)-1 ? 0 : ln] = 0;
+	ulog = CreateFileW(tlog, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	check(r1 == 0 && r1b == 0 && tp_version(gdir) == 1 && tp_count(gdir) == 3 && tz_is("ronfix\\taunts\\101.wav", "T101") &&
+	          tz_is("ronfix\\taunts\\999.wav", "T999") && streq(txt, "101\thaha\r\n102\tFrom the list\r\n999\tbye\r\n") &&
+	          count_of(logb, "taunts: fetching the Rise of Babel taunts 1") == 1 && contains(logb, "taunts 1 are in (3 taunts)") &&
+	          !tz_is("ronfix\\pending\\taunts.zip", 0) && GetPrivateProfileIntW(L"sound", L"TauntTry", 0, ini) == 0,
+	      "taunts: the updater fetches the pack its signed list names once, checks it, unpacks it; the next start fetches nothing");
+
+	/* 2. a version 2 whose file does not match: refused, the pack in stays, one try a day */
+	unsigned char bad[32];
+	char badsha[65];
+	copy(bad, d, 32), bad[0] ^= 1;
+	tz_hex(bad, badsha);
+	tz_list(serve, 2, zn, badsha, 1);
+	int r2 = taunts_update(), r2b = taunts_update();
+	check(r2 == 4 && r2b == -1 && tp_version(gdir) == 1 && tz_is("ronfix\\taunts\\102.wav", "T102") &&
+	          GetPrivateProfileIntW(L"sound", L"TauntTry", 0, ini) == 1000,
+	      "taunts: a download that does not match the list is refused, the pack in stays; no second try that day");
+
+	/* 3. the next day, a good version 2: in */
+	test_day = 1001;
+	tz_list(serve, 2, zn, sha, 1);
+	int r3 = taunts_update();
+	check(r3 == 0 && tp_version(gdir) == 2 && tp_count(gdir) == 3, "taunts: the next day the newer pack is fetched");
+
+	/* 4. a list without IRoN's signature, the player's no, a pack of the player's own: nothing fetched */
+	tz_list(serve, 3, zn, sha, 0);
+	int r4 = taunts_update();
+	tz_list(serve, 3, zn, sha, 1);
+	WritePrivateProfileStringW(L"sound", L"Taunts", L"0", ini);
+	int r5 = taunts_update();
+	WritePrivateProfileStringW(L"sound", L"Taunts", NULL, ini);
+	wjoin(p, MAX_PATH, gdir, L"ronfix\\taunts\\pack.txt", 0);
+	DeleteFileW(p);
+	int r6 = taunts_update();
+	check(r4 == 2 && r5 == -1 && r6 == -1 && tp_version(gdir) == -1 && tp_count(gdir) == 3,
+	      "taunts: a list without IRoN's signature, [sound] Taunts=0, a pack of the player's own: nothing fetched");
+
+	CloseHandle(ulog);
+	ulog = INVALID_HANDLE_VALUE;
+	test_day = 0;
+	tp_remove(gdir);
+	static const WCHAR *const rm[] = { L"ronfix\\pending", L"ronfix", L"ronfix.ini", L"ronfix-update.log" };
+	for (int i = 0; i < 4; i++) {
+		wjoin(p, MAX_PATH, gdir, rm[i], 0);
+		if (!DeleteFileW(p))
+			RemoveDirectoryW(p);
+	}
+	RemoveDirectoryW(tdir);
+	copy(gdir, gdir_was, sizeof gdir);
+	wjoin(ini, MAX_PATH, gdir, L"ronfix.ini", 0);
+}
+
 __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 {
 	out = buf;
@@ -730,6 +901,7 @@ __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 	test_upload();
 	test_graphics();
 	test_shortcuts();
+	test_taunts_update();
 	char b[80];
 	wsprintfA(b, "updater: %d passed, %d failed\r\n", passes, fails);
 	say(b);

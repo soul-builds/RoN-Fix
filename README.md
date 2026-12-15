@@ -47,6 +47,11 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 - The game sometimes freezing on startup before its window appears.
 - The crash when quitting the game.
 - Several crashes during matches and in lobbies.
+- Staying grey in the next room after a room that could not be joined (from 2.2).
+- An out-of-sync with players who don't have IRoN when a unit's path stepped just off the edge of the map (from 2.2;
+  every earlier version had it).
+- Replays (from 2.2): each recording plays back with the rules its match was played with, so recordings of matches
+  with players who don't have IRoN no longer go wrong.
 - Memory: lets the game use 4 GB instead of 2 GB (the same change as the well-known "4GB patch",
   which Steam updates remove).
 - Frozen players: a player whose game data stops arriving is reported as lost after 20 seconds,
@@ -62,8 +67,11 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 
 ## Lobby tools (when you host)
 
-Only the host needs IRoN for these; everyone else simply sees the player leave. In every lobby, a line per player
-on your screen also gives (from 2.1) his Steam level and, when his Steam shows them, his games played and won.
+Only the host needs IRoN for these; everyone else simply sees the player leave.
+
+In every lobby (from 2.2), on your screen only: the mark **IRON** stands in front of the name of every player who has
+IRoN, and after each name your Steam ping to that player, as signal bars and in milliseconds. With the mouse on a name,
+the game's help box gives his IRoN version, Steam level and games played and won, unless he hides them on Steam.
 
 - **Boot Player really removes the player.** The game's own boot only emptied the slot and could leave a
   "ghost" behind. Now the booted player leaves the lobby for everyone. He may join again.
@@ -100,6 +108,14 @@ is. That is how long a click takes to become an order. In lobbies you host, IRoN
   takes its vote back, so it never outvotes anybody. Click an option to vote yourself.
 - **Out of sync** (from 2.1): a line on your screen says whose game differs from the others.
 - **Malformed messages** (from 2.1) that would crash every game in the match are refused, and the sender named.
+- **The IRON mark** (from 2.2) in front of IRoN players' names in the match's messages, chat, diplomacy and score
+  windows, on your screen only.
+
+## Taunts (from 2.2)
+
+IRoN brings Rise of Babel, the community's taunt pack (by the FSF clan): type a number from 101 to 999 in the chat to
+play one of its taunts. It downloads by itself once (48 MB, from [soul-builds/IRoN-packs](https://github.com/soul-builds/IRoN-packs))
+and works from your next start. Players without IRoN don't hear them; the game's own files are not changed.
 
 ## Better graphics (removed in 0.13)
 

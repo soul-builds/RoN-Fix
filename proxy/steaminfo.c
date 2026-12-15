@@ -1,15 +1,20 @@
 /* ------------------------------------------------------------------ player info in the lobby (core v29), THIS PC ONLY
  * Included at the end of netproxy.c, after lobbyline.c. The user (2026-12-04): "RoN lobbies suffer from a lot of
  * smurfing ... if there was a way to display someone's steam account name or something it would be of help."
- * For every other Steam player in the lobby, one line in the lobby's chat on THIS PC only: his Steam level and, when
+ * For every other Steam player in the lobby, in the game's help box for his row (lobbyrow.c, core v32; a line in the
+ * lobby's chat before) and in ronfix-net.log, on THIS PC only: his Steam level and, when
  * his Steam lets other players see them, the game's own counts of games played and won (STAT_GAMES_PLAYED /
  * STAT_GAMES_WON, the counts the Game Browser's player panel shows; C_steam_get_user_stat 0x5970D0 reads them through
  * ISteamUserStats +0x48, the same call as the flat export used here). Facts only, never a verdict: a new real player
  * looks like a smurf on paper. Each player is also marked "played with" in Steam, so he is one click away in this
  * user's Steam "recent players" list (his profile: account age, other games, as far as he shows them).
- * Measured live 2026-12-06 (tools/frida/steaminfo_probe.py, the game at its main menu, read only): the levels of 6 of
- * 6 players from the log arrived within 3 s of RequestUserInformation; the game counts of 1 of 6 (the others' are
- * not shown to other players). So the line waits up to SI_WAIT_MS for the counts, then says they are hidden.
+ * Measured live 2026-12-06 (tools/frida/steaminfo_probe.py, the game at its main menu, read only): the levels of 4 of
+ * 6 players (3 of 5 in a first, cold run) arrived within 4 s of RequestUserInformation, the other two stayed 0; the
+ * game counts of 1 of 6 (the others' are not shown to other players). So the line waits up to SI_WAIT_MS for the
+ * counts, then says they are hidden. In real lobbies (2026-12-09, core v30, 14 players): level 0 or hidden 8 of 14
+ * (always with the counts hidden: a private profile), counts hidden 10 of 14. A new account shows the same as a
+ * private one, so the line cannot tell a smurf; the sources a player cannot hide are in
+ * reverse/feature-requests-2026-12-05.md section 2.
  * Steam is asked through the game's own steam_api.dll (flat exports, cdecl, CSteamID passed as 64 bits), on the
  * game's main thread (the lobby tick, every second), only while a lobby window is open. Nothing is sent to other
  * players and nothing in the game changes. [lobby] PlayerInfo=1 (0 = off). */
@@ -41,6 +46,7 @@ struct si_player {
 	unsigned long long sid;
 	DWORD asked;
 	int told, here;
+	int level, have, played, won; /* what his Steam shows now; have = the game counts are visible */
 };
 static struct si_player si_p[SI_PLAYERS];
 
@@ -106,16 +112,30 @@ static int si_counts(unsigned long long sid, int *played, int *won)
 	return *played >= 0;
 }
 
-/* the line for one player (out: 200 bytes) */
-static void si_line(const char *name, int level, int have, int played, int won, char *out)
+/* what his Steam shows, as text (out: 120 bytes) */
+static void si_text(int level, int have, int played, int won, char *out)
 {
-	int n = wsprintfA(out, "IRoN: %s: Steam level %d%s", name, level, level ? "" : " (or hidden)");
+	int n = wsprintfA(out, "Steam level %d%s", level, level ? "" : " (or hidden)");
 	if (have && won >= 0)
 		wsprintfA(out + n, ", %d games played, %d won", played, won);
 	else if (have)
 		wsprintfA(out + n, ", %d games played", played);
 	else
 		wsprintfA(out + n, ", game counts hidden");
+}
+
+/* the player behind a network player object; 0 = nothing known about him (yet) */
+static const struct si_player *si_of_peer(const unsigned char *peer)
+{
+	char steam[40];
+	if (!si_enabled || si_state <= 0 || !peer)
+		return 0;
+	read_wstring(peer + 0x5c, steam, sizeof steam);
+	unsigned long long sid = si_parse(steam);
+	for (int i = 0; sid && i < SI_PLAYERS; i++)
+		if (si_p[i].sid == sid && si_p[i].told)
+			return &si_p[i];
+	return 0;
 }
 
 /* the lobby tick (main thread) */
@@ -158,16 +178,12 @@ static void si_tick(int setup_open, int setup_opened_now, DWORD now)
 				si_played_with(si_friends, sid);
 		}
 		p->here = 1;
-		if (p->told)
-			continue;
-		int played, won, have = si_counts(sid, &played, &won), level = si_level(si_friends, sid);
-		if (!(level > 0 && have) && now - p->asked < SI_WAIT_MS)
-			continue; /* give Steam a few seconds */
-		char line[200];
-		si_line(seen[k].name, level, have, played, won, line);
-		logline("LOBBY info: %s", line);
-		if (si_show)
-			si_show(line);
+		p->have = si_counts(sid, &p->played, &p->won), p->level = si_level(si_friends, sid); /* Steam's own cache */
+		if (p->told || (!(p->level > 0 && p->have) && now - p->asked < SI_WAIT_MS))
+			continue; /* in the log already, or give Steam a few seconds */
+		char line[120];
+		si_text(p->level, p->have, p->played, p->won, line);
+		logline("LOBBY info: %s: %s", seen[k].name, line);
 		p->told = 1;
 	}
 	for (int i = 0; i < SI_PLAYERS; i++) /* gone: forget, so a player who comes back is shown again */

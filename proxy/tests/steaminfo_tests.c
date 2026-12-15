@@ -5,8 +5,7 @@
 static unsigned long long si_f_info[8], si_f_stats_req[8], si_f_played[8];
 static int si_f_ninfo, si_f_nstats, si_f_nplayed;
 static int si_f_level_of_b, si_f_counts_ready, si_f_played_b = 120, si_f_won_b = 45;
-static char si_shown[8][200];
-static int si_nshown;
+#define si_nshown count_of("LOBBY info: ") /* the log's line per player */
 
 static unsigned char __cdecl si_fake_reqinfo(void *f, unsigned long long id, unsigned char name_only)
 {
@@ -46,26 +45,18 @@ static unsigned char __cdecl si_fake_getstat(void *s, unsigned long long id, con
 		return 0;
 	return 1;
 }
-static void si_capture(const char *line)
-{
-	if (si_nshown < 8)
-		lstrcpynA(si_shown[si_nshown++], line, 200);
-}
-
 static void si_reset(void)
 {
 	zero(si_p, sizeof si_p);
-	zero(si_shown, sizeof si_shown);
-	si_nshown = si_f_ninfo = si_f_nstats = si_f_nplayed = 0;
+	cap_clear();
+	si_f_ninfo = si_f_nstats = si_f_nplayed = 0;
 	si_last = 0;
 }
 
 static void test_steaminfo(void)
 {
 	static unsigned short idA[20], idB[20], sB[24], sA[24];
-	void (*save_show)(const char *) = si_show;
 	DWORD t = 5000000;
-	si_show = si_capture;
 	si_enabled = 1, si_state = 1;
 	si_friends = (void *)0x51, si_stats = (void *)0x52;
 	si_req_info = si_fake_reqinfo, si_level = si_fake_level, si_played_with = si_fake_played;
@@ -98,11 +89,13 @@ static void test_steaminfo(void)
 	/* 2. the counts arrive: one line with level, games played and won */
 	si_f_counts_ready = 1;
 	si_tick(1, 0, t + 2000);
-	check(si_nshown == 1 && !lstrcmpA(si_shown[0], "IRoN: Bob: Steam level 7, 120 games played, 45 won"),
+	check(si_nshown == 1 && count_of("LOBBY info: Bob: Steam level 7, 120 games played, 45 won") == 1,
 	      "player info: Steam level, games played and won in one line");
 	si_tick(1, 0, t + 3000);
 	si_tick(1, 0, t + 9000);
-	check(si_nshown == 1, "player info: each player shown once");
+	const struct si_player *known = si_of_peer(peerB);
+	check(si_nshown == 1 && known && known->level == 7 && known->have && known->played == 120 && known->won == 45 && !si_of_peer(peerA) && !si_of_peer(0),
+	      "player info: each player logged once; what is known is there for his row's help box, nothing about this PC");
 
 	/* 3. counts hidden: after the wait, the line says so */
 	si_reset();
@@ -111,7 +104,7 @@ static void test_steaminfo(void)
 	si_tick(1, 0, t + 25000);
 	int early = si_nshown;
 	si_tick(1, 0, t + 20000 + SI_WAIT_MS);
-	check(early == 0 && si_nshown == 1 && !lstrcmpA(si_shown[0], "IRoN: Bob: Steam level 3, game counts hidden"),
+	check(early == 0 && si_nshown == 1 && count_of("LOBBY info: Bob: Steam level 3, game counts hidden") == 1,
 	      "player info: counts his Steam hides -> said after a few seconds");
 
 	/* 4. level 0 (a new account, or hidden) is said as such */
@@ -119,7 +112,7 @@ static void test_steaminfo(void)
 	si_f_level_of_b = 0, si_f_counts_ready = 0;
 	si_tick(1, 1, t + 40000);
 	si_tick(1, 0, t + 40000 + SI_WAIT_MS);
-	check(si_nshown == 1 && !lstrcmpA(si_shown[0], "IRoN: Bob: Steam level 0 (or hidden), game counts hidden"), "player info: level 0 shown as '0 (or hidden)'");
+	check(si_nshown == 1 && count_of("LOBBY info: Bob: Steam level 0 (or hidden), game counts hidden") == 1, "player info: level 0 shown as '0 (or hidden)'");
 
 	/* 5. he leaves and comes back: shown again; a new lobby window starts over */
 	set_list(1, peerA, 0);
@@ -155,6 +148,5 @@ static void test_steaminfo(void)
 	check(si_state == -1 && count_of("LOBBY player info off") == 1 && si_nshown == 0, "player info: no Steam interface -> off, said once");
 
 	si_state = 0, si_friends = si_stats = 0;
-	si_show = save_show;
 	set_list(2, peerA, peerB);
 }

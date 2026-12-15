@@ -446,6 +446,7 @@ struct packs_job {
 	WCHAR dldir[MAX_PATH];
 	int remove, result, installed;
 	HANDLE thread;
+	LPTHREAD_START_ROUTINE work;
 	struct packs_progress pr;
 	WCHAR text[200];
 };
@@ -461,16 +462,11 @@ static int packs_writable(const WCHAR *dir)
 	return 1;
 }
 
-/* install (or remove) in an elevated copy of this exe; its exit code */
-static int packs_elevated(const WCHAR *dir, const WCHAR *dldir)
+/* an elevated copy of this exe with these arguments; its exit code, 40 = not allowed */
+static int packs_run_elevated(const WCHAR *args)
 {
-	WCHAR self[MAX_PATH], args[3 * MAX_PATH];
+	WCHAR self[MAX_PATH];
 	GetModuleFileNameW(NULL, self, MAX_PATH);
-	if (dldir)
-		_snwprintf(args, 3 * MAX_PATH, L"--packs \"%ls\" \"%ls\" --quiet", dir, dldir);
-	else
-		_snwprintf(args, 3 * MAX_PATH, L"--packs-off \"%ls\" --quiet", dir);
-	args[3 * MAX_PATH - 1] = 0;
 	SHELLEXECUTEINFOW se = { sizeof se };
 	se.fMask = SEE_MASK_NOCLOSEPROCESS;
 	se.lpVerb = L"runas";
@@ -484,6 +480,17 @@ static int packs_elevated(const WCHAR *dir, const WCHAR *dldir)
 	GetExitCodeProcess(se.hProcess, &code);
 	CloseHandle(se.hProcess);
 	return (int)code;
+}
+/* install (or remove) in an elevated copy of this exe; its exit code */
+static int packs_elevated(const WCHAR *dir, const WCHAR *dldir)
+{
+	WCHAR args[3 * MAX_PATH];
+	if (dldir)
+		_snwprintf(args, 3 * MAX_PATH, L"--packs \"%ls\" \"%ls\" --quiet", dir, dldir);
+	else
+		_snwprintf(args, 3 * MAX_PATH, L"--packs-off \"%ls\" --quiet", dir);
+	args[3 * MAX_PATH - 1] = 0;
+	return packs_run_elevated(args);
 }
 
 static DWORD WINAPI packs_work(void *arg)
@@ -556,7 +563,7 @@ static HRESULT CALLBACK packs_cb(HWND h, UINT n, WPARAM wp, LPARAM lp, LONG_PTR 
 	switch (n) {
 	case TDN_CREATED:
 		SendMessageW(h, TDM_SET_PROGRESS_BAR_RANGE, 0, MAKELPARAM(0, 1000));
-		j->thread = CreateThread(NULL, 0, packs_work, j, 0, NULL);
+		j->thread = CreateThread(NULL, 0, j->work, j, 0, NULL);
 		break;
 	case TDN_TIMER: {
 		static WCHAR shown[300];
@@ -590,6 +597,27 @@ static HRESULT CALLBACK packs_cb(HWND h, UINT n, WPARAM wp, LPARAM lp, LONG_PTR 
 	return S_OK;
 }
 
+/* runs j->work behind a window with a progress bar and a Cancel button, until it is done */
+static void packs_dialog(HWND w, struct packs_job *j, const WCHAR *title)
+{
+	TASKDIALOGCONFIG c = { sizeof c };
+	if (!j->text[0])
+		lstrcpyW(j->text, L"Starting...");
+	c.hwndParent = w;
+	c.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
+	c.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+	c.pszWindowTitle = L"IRoN";
+	c.pszMainInstruction = title;
+	c.pszContent = L"Starting...";
+	c.pfCallback = packs_cb;
+	c.lpCallbackData = (LONG_PTR)j;
+	TaskDialogIndirect(&c, NULL, NULL, NULL);
+	if (j->thread) {
+		WaitForSingleObject(j->thread, INFINITE);
+		CloseHandle(j->thread);
+	}
+}
+
 /* after Install: the packs as the box says (want 1: download and install what is new; 0: remove them) */
 static void packs_apply(HWND w, const WCHAR *dir, int want)
 {
@@ -597,7 +625,7 @@ static void packs_apply(HWND w, const WCHAR *dir, int want)
 		return;
 	static struct packs_job j;
 	ZeroMemory(&j, sizeof j);
-	j.dir = dir, j.remove = !want;
+	j.dir = dir, j.remove = !want, j.work = packs_work;
 	DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", j.dldir, MAX_PATH - 20);
 	if (!n || n >= MAX_PATH - 20)
 		GetTempPathW(MAX_PATH - 20, j.dldir);
@@ -605,21 +633,7 @@ static void packs_apply(HWND w, const WCHAR *dir, int want)
 	CreateDirectoryW(j.dldir, NULL);
 	lstrcatW(j.dldir, L"\\packs");
 	CreateDirectoryW(j.dldir, NULL);
-	lstrcpyW(j.text, L"Starting...");
-	TASKDIALOGCONFIG c = { sizeof c };
-	c.hwndParent = w;
-	c.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
-	c.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-	c.pszWindowTitle = L"IRoN";
-	c.pszMainInstruction = want ? L"Sharper interface art" : L"Removing the interface art pack";
-	c.pszContent = L"Starting...";
-	c.pfCallback = packs_cb;
-	c.lpCallbackData = (LONG_PTR)&j;
-	TaskDialogIndirect(&c, NULL, NULL, NULL);
-	if (j.thread) {
-		WaitForSingleObject(j.thread, INFINITE);
-		CloseHandle(j.thread);
-	}
+	packs_dialog(w, &j, want ? L"Sharper interface art" : L"Removing the interface art pack");
 	const WCHAR *t;
 	if (j.pr.cancel)
 		t = L"The download was stopped. IRoN is installed; tick the box and press Install again to finish it later.";

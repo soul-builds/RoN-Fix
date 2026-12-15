@@ -285,7 +285,7 @@ static void test_gameswitch(void)
 	lf_setup_ptr = (void *)0x1234;
 	td_get_members = td_fake_members, td_get_member_prop = td_fake_member_prop, td_get_owner = td_fake_owner;
 	lf_game_lobby = 0, td_lobby = (void *)0x9000;
-	lt_enabled = 1, lt_show = 0;
+	lt_enabled = 1;
 	zero(seen, sizeof seen);
 	gamefix_version = 0;
 	gs_rules_on = gs_rules_ready = 0; /* this test is the pack's; test_gamerules covers the rules */
@@ -1016,8 +1016,6 @@ static void test_crashlines(void)
 }
 
 /* IRoN's gameplay fixes without the pack (core v24): the same switch with the game's own data files */
-static const char *gs_t_said;
-static void gs_t_show(const char *line) { gs_t_said = line; }
 static void test_gamerules(void)
 {
 	char why[128], p[MAX_PATH];
@@ -1027,7 +1025,7 @@ static void test_gamerules(void)
 	lf_setup_ptr = (void *)0x1234;
 	td_get_members = td_fake_members, td_get_member_prop = td_fake_member_prop, td_get_owner = td_fake_owner;
 	lf_game_lobby = 0, td_lobby = (void *)0x9000;
-	lt_enabled = 1, lt_show = 0;
+	lt_enabled = 1;
 	zero(seen, sizeof seen);
 	gamefix_version = 0, gs_switch = 0, gs_solo = 0;
 
@@ -1125,7 +1123,6 @@ static void test_gamerules(void)
 	gs_t_rec[0x2A] = 5, gs_t_rec[0x34] = 1, gs_t_rec[0x35] = 2, gs_t_rec[0x36] = 0;
 	gs_t_peer[0][PEER_FLAGS] = 4, gs_t_peer[1][PEER_FLAGS] = 0;
 	seen[0].ptr = gs_t_peer[0], seen[1].ptr = gs_t_peer[1];
-	lt_show = gs_t_show, gs_t_said = 0;
 	gs_t_unloads = gs_t_loads = gs_t_order = 0;
 	cap_clear();
 	gs_tick(1, 0, 1, t);
@@ -1133,9 +1130,8 @@ static void test_gamerules(void)
 	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 3 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
 	slots[0].v[10] = 2;
 	gs_tick(1, 0, 0, t + 600);
-	check(l1 && gs_frozen && count_of("GAMEPLAY start countdown: the IRoN gameplay fixes for this match (final)") == 1 && gs_t_said &&
-	          has_ci(gs_t_said, "gameplay fixes are on for this match"),
-	      "rules: agreed in the lobby -> logged, nothing loaded yet; at the countdown final, and a line in the lobby on this PC");
+	check(l1 && gs_frozen && count_of("GAMEPLAY start countdown: the IRoN gameplay fixes for this match (final)") == 1,
+	      "rules: agreed in the lobby -> logged, nothing loaded yet; at the countdown final");
 	gs_t_unloads = gs_t_loads = gs_t_order = 0;
 	int reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == GS_M_RULES && gs_t_order == 12 && gs_t_f_seen == 0x4894 && gs_t_redirect_seen == 0 && gs_t_from_pack == 0 &&
@@ -1175,7 +1171,7 @@ static void test_gamerules(void)
 
 	gs_t_cleanup();
 	gs_switch = gs_solo = gs_ready = gs_rules_ready = 0, gs_rules_on = 1, gs_loaded = 0, gs_redirect = 0, gs_decided = -1, gs_frozen = 0;
-	gs_pending = 0, gs_await = 0, lt_show = 0;
+	gs_pending = 0, gs_await = 0;
 	gs_want_orig = GS_ORIG_HASH, gs_want_pack = GS_PACK_HASH, gs_want_rdata = GS_RULES_DATA;
 	gs_grid_want[0] = GS_GRID_ORIG, gs_grid_want[1] = GS_GRID_PACK, gs_grid_want[2] = GS_GRID_RULES;
 	lt_val[0] = 0, lf_game_lobby = 0, td_lobby = 0;
@@ -1184,4 +1180,84 @@ static void test_gamerules(void)
 	zero(seen, sizeof seen);
 	zero(slots, sizeof slots);
 	slots_valid = 0;
+}
+
+/* recordings play back with the rules their match ran with: noted when the game writes one, looked up when one is
+ * loaded (the game record's file string +0x53C); a recording without a note plays as the original game */
+static __attribute__((noinline)) void test_gamerec(void)
+{
+	static char saved_dir[MAX_PATH], base[MAX_PATH], p[MAX_PATH];
+	static unsigned char record[0x600];
+	static unsigned char *record_ptr;
+	unsigned char *save_exe = gs_exe;
+	lstrcpyA(saved_dir, dir);
+	GetTempPathA(MAX_PATH, base);
+	lstrcatA(base, "ronfix_rec_test\\");
+	CreateDirectoryA(base, NULL);
+	wsprintfA(p, "%sronfix", base);
+	CreateDirectoryA(p, NULL);
+	lstrcpyA(dir, base);
+	wsprintfA(gs_rec_index, "%sronfix\\recordings.txt", base);
+	DeleteFileA(gs_rec_index);
+	gs_rec_on = 1, gs_rec_next = 0, gs_rec_last[0] = 0;
+
+	/* 1. the game writes recordings: each noted once, with the rules then loaded */
+	static WCHAR r1[] = L"C:\\Users\\x\\Documents\\My Games\\Rise of Nations\\Recorded Games\\Multi\\Playback - 2026-12-14 20.00.00 (Sunday).rcx";
+	static WCHAR r2[] = L"C:\\Users\\x\\Documents\\My Games\\Rise of Nations\\Recorded Games\\Multi\\Playback - 2026-12-14 21.00.00 (Sunday).RCX";
+	static WCHAR other[] = L"C:\\Users\\x\\Documents\\My Games\\Rise of Nations\\Saved Games\\game.sav";
+	DWORD sp[8];
+	gs_loaded = GS_M_RULES;
+	sp[1] = (DWORD)r1, sp[2] = GENERIC_WRITE;
+	gs_rec_cf(sp), gs_rec_cf(sp);
+	sp[2] = GENERIC_READ;
+	gs_rec_cf(sp); /* a read notes nothing */
+	gs_loaded = GS_M_ORIG;
+	sp[1] = (DWORD)r2, sp[2] = GENERIC_WRITE;
+	gs_rec_cf(sp);
+	sp[1] = (DWORD)other;
+	gs_rec_cf(sp);
+	DWORD n = 0;
+	char *t = (char *)uis_read_file(gs_rec_index, &n);
+	int w1 = t && !lstrcmpA(t, "rules 3\tplayback - 2026-12-14 20.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n");
+	if (t)
+		HeapFree(GetProcessHeap(), 0, t);
+	/* a note from another IRoN's fixes, and a recording noted twice (the last note counts) */
+	static const char more[] = "rules 2\told one.rcx\r\npack 1\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n";
+	HANDLE f = CreateFileA(gs_rec_index, FILE_APPEND_DATA, 0, NULL, OPEN_ALWAYS, 0, NULL);
+	DWORD w;
+	WriteFile(f, more, sizeof more - 1, &w, NULL), CloseHandle(f);
+	WCHAR b1[MAX_PATH], b2[MAX_PATH];
+	gs_rec_base(r1, b1, MAX_PATH), gs_rec_base(r2, b2, MAX_PATH);
+	int m1 = gs_rec_mode(b1) == GS_M_RULES && gs_rec_mode(b2) == GS_M_ORIG && gs_rec_mode(L"old one.rcx") == -2 && gs_rec_mode(L"unknown.rcx") == -1;
+
+	/* 2. a session set-up while a file is loaded: a noted recording gets its rules, an unknown one the original game,
+	 * a saved game (not .rcx) the rule for a game alone */
+	gs_exe = (unsigned char *)&record_ptr - (0x00C061ECu - 0x400000u);
+	record_ptr = record;
+	zero(seen, sizeof seen);
+	gs_rules_on = 1, gs_rules_ready = 1, gs_ready = 0, gs_solo = 1, gs_pending = 0;
+	const char *why = "";
+	lw_set(record + 0x53C, r1);
+	int s1 = gs_needed(&why) == GS_M_RULES;
+	lw_set(record + 0x53C, r2);
+	int s2 = gs_needed(&why) == GS_M_ORIG;
+	lw_set(record + 0x53C, L"C:\\elsewhere\\from a friend.rcx");
+	int s3 = gs_needed(&why) == GS_M_ORIG && why[0] == 'a';
+	lw_set(record + 0x53C, other);
+	int s4 = gs_needed(&why) == GS_M_RULES; /* a saved game played alone: the fixes, as before */
+	*(unsigned short *)(record + 0x544) = 0; /* no file: a new game alone */
+	int s5 = gs_needed(&why) == GS_M_RULES;
+	gs_rules_ready = 0;
+	lw_set(record + 0x53C, r1);
+	int s6 = gs_needed(&why) == GS_M_ORIG; /* noted with the fixes, but this PC cannot load them now */
+	check(w1 && m1 && s1 && s2 && s3 && s4 && s5 && s6,
+	      "recordings: the rules of the match noted when the game writes its recording, once; played back with them; "
+	      "a recording without a note (another PC's, older) or with other fixes plays as the original game; saved games unchanged");
+
+	gs_exe = save_exe, gs_rec_on = 0, gs_rules_ready = gs_rules_on = 0, gs_solo = 0, gs_loaded = GS_M_ORIG;
+	DeleteFileA(gs_rec_index);
+	wsprintfA(p, "%sronfix", base);
+	RemoveDirectoryA(p);
+	RemoveDirectoryA(base);
+	lstrcpyA(dir, saved_dir);
 }

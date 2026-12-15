@@ -2,14 +2,6 @@
  * turndelay_tests.c: it reuses that file's fake lobby (members with their ronfix_turn and ronfix_ver values), the fake
  * lobby window pointer and the log capture. Time is passed in, so the grace period needs no waiting. */
 
-static char lt_shown[8][160];
-static int lt_nshown;
-static void lt_fake_show(const char *line)
-{
-	if (lt_nshown < 8)
-		lf_strcpy(lt_shown[lt_nshown], line, 160);
-	lt_nshown++;
-}
 static void lt_peer(int k, const char *name, const char *id)
 {
 	static unsigned char obj[8][4];
@@ -51,7 +43,7 @@ static void test_lobbytag(void)
 	lf_setup_ptr = (void *)0x1234;
 	td_get_members = td_fake_members, td_get_member_prop = td_fake_member_prop, td_get_owner = td_fake_owner;
 	lf_game_lobby = 0, td_lobby = (void *)0x9000;
-	lt_enabled = 1, lt_show = 0, lt_self[0] = 0;
+	lt_enabled = 1, lt_self[0] = 0;
 
 	/* 1. what this PC says about itself, and what it accepts from others */
 	lt_set_release(16, "0.16");
@@ -125,17 +117,16 @@ static void test_lobbytag(void)
 	slots_valid = 1;
 	zero(seen, sizeof seen);
 	lt_peer(0, "Alpha", A), lt_peer(1, "Bravo", B);
-	lt_show = lt_fake_show, lt_nshown = 0;
 	cap_clear();
 	DWORD t = 500000;
 	lt_tick(1, 1, t);
 	lt_tick(1, 0, t + 500); /* inside the one-second rhythm: no read */
-	check(count_of("LOBBY tag:") == 0 && ltm[0].id[0] && lt_nshown == 0, "tags: a player who has just joined is not judged yet");
+	check(count_of("LOBBY tag:") == 0 && ltm[0].id[0], "tags: a player who has just joined is not judged yet");
 	td_lob[1].val = "1", td_lob[1].ver = "16:0.16", td_lob[1].slot = 1;
 	lt_tick(1, 0, t + 1000);
 	lt_tick(1, 0, t + 2000);
-	check(count_of("LOBBY tag: Bravo has IRoN 0.16") == 1 && lt_nshown == 1 && !lstrcmpA(lt_shown[0], "Bravo has IRoN 0.16"),
-	      "tags: a player whose member data names a release is announced once, in the log and on screen");
+	check(count_of("LOBBY tag: Bravo has IRoN 0.16") == 1,
+	      "tags: a player whose member data names a release is noted once in the log");
 	lt_tick(1, 0, t + 8000);
 	int before_name = count_of("without");
 	lt_peer(2, "Charlie", C);
@@ -207,8 +198,10 @@ static void test_lobbytag(void)
 	int r20 = !lstrcmpA(rn, "1.3");
 	lt_relname(19, rn, sizeof rn);
 	int r19 = !lstrcmpA(rn, "1.2");
-	lt_relname(23, rn, sizeof rn);
-	check(r20 && r19 && !rn[0], "tags: a release number from the Steam link gets its name: ours, the known ones, none for others");
+	lt_relname(22, rn, sizeof rn);
+	int r22 = !lstrcmpA(rn, "2.0");
+	lt_relname(21, rn, sizeof rn);
+	check(r20 && r19 && r22 && !rn[0], "tags: a release number from the Steam link gets its name: ours, the known ones, none for others");
 	slots[0].v[10] = 0;
 	td_nlob = 4;
 	td_lob[0].id = A, td_lob[0].val = "1", td_lob[0].ver = "20:1.3::r2", td_lob[0].slot = 1;
@@ -219,12 +212,10 @@ static void test_lobbytag(void)
 	lt_slp_set(1, C, 0, 0, 0);  /* Charlie: hellos sent, no answer yet; Delta: no Steam id (no entry) */
 	lf_strcpy(lt_self, A, sizeof lt_self);
 	sl_enabled = 1, sl_broken = 0;
-	lt_nshown = 0;
 	cap_clear();
 	t += 100000;
 	lt_tick(1, 1, t);
-	check(count_of("LOBBY tag: Bravo has IRoN 1.2 (from the Steam link: its lobby data does not say it yet)") == 1 && lt_nshown == 1 &&
-	          !lstrcmpA(lt_shown[0], "Bravo has IRoN 1.2") && count_of("Charlie") == 0 && count_of("Delta") == 0,
+	check(count_of("LOBBY tag: Bravo has IRoN 1.2 (from the Steam link: its lobby data does not say it yet)") == 1 && count_of("Charlie") == 0 && count_of("Delta") == 0,
 	      "tags: a player whose game has posted nothing is announced from the Steam link at once (the source in the log only); the others are not judged");
 	td_lob[1].val = "1", td_lob[1].ver = "19:1.2::r1", td_lob[1].slot = 1;
 	td_lob[2].slot = 1, td_lob[3].slot = 1; /* Charlie's and Delta's games post their slots, without our key */
@@ -251,7 +242,7 @@ static void test_lobbytag(void)
 	sl_broken = 0;
 
 	slots[0].v[10] = 0;
-	lt_show = 0, lt_val[0] = 0, lt_self[0] = 0;
+	lt_val[0] = 0, lt_self[0] = 0;
 	for (int i = 0; i < 4; i++)
 		td_lob[i].ver = 0, td_lob[i].slot = 0;
 	td_get_member_keys = 0;
