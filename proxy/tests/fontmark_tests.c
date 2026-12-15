@@ -1,5 +1,7 @@
 /* Unit tests for fontmark.c (IRoN's mark added to copies of the game's fonts). Included by thunk_test.c after
- * lobbyrow_tests.c. The font: the game's own Georgia when the Steam install is on this PC, else Windows' own (CI). The
+ * lobbyrow_tests.c. The font: the game's own Georgia when the Steam install is on this PC; without the game (CI) the first
+ * of Windows' fonts that fm_patch takes (Arial: a metric for every glyph; Windows' Georgia has fewer, so it is refused);
+ * with none, the refusal and its safe outcome are tested. The
  * CreateFileW hook itself is not put into this process (uis_cf_on is set as if it were). */
 
 /* the glyph id a font's Unicode cmap gives a character (the table FreeType picks: (3,1) or (0,3)) */
@@ -21,22 +23,34 @@ static unsigned fmt_gid(const unsigned char *d, DWORD n, unsigned ch)
 		}
 	return map[ch];
 }
+/* 1 = a font fm_patch takes (the game's own where the game is installed, else one of Windows'), 2 = only fonts it
+ * refuses, 0 = no font at all */
 static int fmt_find_font(char *p)
 {
 	static const char *const tries[] = {"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Rise of Nations\\Data\\Fonts\\georgia.ttf",
-	                                    "C:\\Windows\\Fonts\\georgia.ttf", "C:\\Windows\\Fonts\\arial.ttf"};
-	for (int i = 0; i < 3; i++)
-		if (GetFileAttributesA(tries[i]) != INVALID_FILE_ATTRIBUTES) {
-			lstrcpyA(p, tries[i]);
-			return 1;
-		}
-	return 0;
+	                                    "C:\\Windows\\Fonts\\georgia.ttf", "C:\\Windows\\Fonts\\arial.ttf", "C:\\Windows\\Fonts\\times.ttf",
+	                                    "C:\\Windows\\Fonts\\verdana.ttf", "C:\\Windows\\Fonts\\tahoma.ttf", "C:\\Windows\\Fonts\\cour.ttf"};
+	int found = 0;
+	for (int i = 0; i < 7 && found != 1; i++) {
+		DWORD n = 0, on = 0;
+		unsigned char *d = uis_read_file(tries[i], &n), *o = d ? fm_patch(d, n, &on) : 0;
+		if (o)
+			lstrcpyA(p, tries[i]), found = 1;
+		else if (d && !found)
+			lstrcpyA(p, tries[i]), found = 2;
+		if (o)
+			HeapFree(GetProcessHeap(), 0, o);
+		if (d)
+			HeapFree(GetProcessHeap(), 0, d);
+	}
+	return found;
 }
 
 static __attribute__((noinline)) void test_fontmark(void)
 {
 	static char font[MAX_PATH], saved_dir[MAX_PATH], base[MAX_PATH], p[MAX_PATH], ini[MAX_PATH];
-	if (!fmt_find_font(font)) {
+	int kind = fmt_find_font(font);
+	if (!kind) {
 		check(1, "font mark: no TrueType font on this PC to test with (skipped)");
 		return;
 	}
@@ -61,9 +75,13 @@ static __attribute__((noinline)) void test_fontmark(void)
 	int glyph = lo && gend > gat && gend <= gl->len && (short)fm_u16(gl->data + gat) == fm_g_nc[0] &&
 	            (short)fm_u16(gl->data + gat + 4) >= 0 && (short)fm_u16(gl->data + gat + 8) > (short)fm_u16(gl->data + gat + 4);
 	int sums = o && fm_checksum(o, on) == 0xB1B0AFBAu;
-	check(ok1 && same && added && glyph && sums,
-	      "font mark: the copy has IRoN's glyphs more (maxp, hhea, hmtx, loca, glyf), every character keeps its glyph, the mark at U+E001, the ping bars after it, "
-	      "post without glyph names, the file's checksum adds up");
+	if (kind == 1)
+		check(ok1 && same && added && glyph && sums,
+		      "font mark: the copy has IRoN's glyphs more (maxp, hhea, hmtx, loca, glyf), every character keeps its glyph, the mark at U+E001, the ping bars after it, "
+		      "post without glyph names, the file's checksum adds up");
+	else
+		check(src && !o, "font mark: no font of the game's shape on this PC (no game installed here): Windows' own is refused, no copy made "
+		                 "(the copy itself is tested where the game is installed)");
 
 	/* the game's folder in %TEMP%: all eight fonts (copies of one) -> the mark is used; the copies are kept next time */
 	lstrcpyA(saved_dir, dir);
@@ -84,6 +102,15 @@ static __attribute__((noinline)) void test_fontmark(void)
 	}
 	uis_cf_on = 1, uis_cf_more = 0, lr_mark = 0, lr_names = 1, fm_said = 0;
 	cap_clear();
+	if (kind == 2) { /* fonts it cannot mark: no mark at all, nothing redirected, the text instead */
+		int r0 = fm_init(ini) == 0 && !lr_mark && !uis_cf_more && fm_ready == 0 && count_of("LOBBY mark: not used (0 of 8") == 1;
+		for (int k = 0; k < FM_FONTS; k++) {
+			wsprintfA(p, "%sronfix\\fonts\\%s.ttf", base, fm_name[k]);
+			r0 = r0 && GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES;
+		}
+		check(r0, "font mark: with fonts it cannot mark, no copy, no mark, nothing redirected: the text in front of the names");
+		goto done;
+	}
 	int r1 = fm_init(ini) == 1 && fm_ready == FM_FONTS && lr_mark == 1 && uis_cf_more == fm_redirect &&
 	         count_of("LOBBY mark: IRON in front of the names of IRoN players, drawn with the game's fonts (8 copies made, 0 kept") == 1;
 	uis_cf_more = 0, lr_mark = 0;
@@ -123,6 +150,8 @@ static __attribute__((noinline)) void test_fontmark(void)
 	check(r1 && r2 && hook_ok && r3 && r4,
 	      "font mark: all eight fonts copied with the mark and the game's reads of them redirected; unchanged copies kept; one font "
 	      "missing, NameMark=0: no mark, the text in front of the names");
+
+done:
 
 	uis_cf_more = 0, uis_cf_on = 0, lr_mark = 0, fm_ready = 0, fm_next = 0;
 	for (int k = 0; k < FM_FONTS; k++) {
