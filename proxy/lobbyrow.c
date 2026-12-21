@@ -303,20 +303,11 @@ static int lr_info(const struct lr_row *r, char out[LR_LINES][LR_LINE])
 	return n;
 }
 /* the game has just been asked to show the help of that row's player dropdown */
-static void lr_help_fill(unsigned char *setup, int slot)
+/* the help box's lines (shown, the game's own just put in) replaced by ours */
+static void lr_help_set(unsigned char *box, char (*lines)[LR_LINE], int n)
 {
-	static char lines[LR_LINES][LR_LINE]; /* main thread only */
-	static WCHAR first[LR_TEXT], w[LR_LINE];
-	unsigned char *box = setup + LR_HELPBOX, *list = box + 0x284, *combo, *e = 0, **arr = 0, rect[8];
-	int count = 0, sel = -1;
-	if (!safe_read(list + 4, &count, 4) || count <= 0 || !safe_read(list + 0x10, &arr, 4) || !arr || !safe_read(arr, &e, 4) || !e)
-		return; /* the box is not shown */
-	if (lr_help_first[0] && lr_read(e, first, LR_TEXT) && lr_weq(first, lr_help_first))
-		return; /* still ours: the game rebuilds it when the mouse has been elsewhere */
-	const struct lr_row *r = lr_row_at(setup + LR_COMBOS + 4 * slot);
-	if (!(combo = lr_combo(setup, r)) || !safe_read(combo + 0x568, &sel, 4) || sel != 0)
-		return; /* no human player in that row */
-	int n = lr_info(r, lines);
+	static WCHAR w[LR_LINE];
+	unsigned char *list = box + 0x284, rect[8];
 	if (!n || !safe_read(box + 0x308, rect, 8))
 		return;
 	lr_clear(list);
@@ -332,8 +323,73 @@ static void lr_help_fill(unsigned char *setup, int slot)
 	}
 	lr_layout(box, rect, 0, 1000); /* the game's own last step: size, place and show the box */
 }
+static void lr_help_fill(unsigned char *setup, int slot)
+{
+	static char lines[LR_LINES][LR_LINE]; /* main thread only */
+	static WCHAR first[LR_TEXT];
+	unsigned char *box = setup + LR_HELPBOX, *list = box + 0x284, *combo, *e = 0, **arr = 0;
+	int count = 0, sel = -1;
+	if (!safe_read(list + 4, &count, 4) || count <= 0 || !safe_read(list + 0x10, &arr, 4) || !arr || !safe_read(arr, &e, 4) || !e)
+		return; /* the box is not shown */
+	if (lr_help_first[0] && lr_read(e, first, LR_TEXT) && lr_weq(first, lr_help_first))
+		return; /* still ours: the game rebuilds it when the mouse has been elsewhere */
+	const struct lr_row *r = lr_row_at(setup + LR_COMBOS + 4 * slot);
+	if (!(combo = lr_combo(setup, r)) || !safe_read(combo + 0x568, &sel, 4) || sel != 0)
+		return; /* no human player in that row */
+	int n = lr_info(r, lines);
+	if (n)
+		lr_help_set(box, lines, n);
+}
+/* IRoN's own controls (maplist.c, presets.c: ids 0x7400-0x74FF): never the game's call, whose tables (help, controls)
+ * end at control 0x4D: the Pool's id read far past them and crashed the game (live 2026-12-20, 0x005C3734). The box is
+ * shown with IRoN's text the way the game shows its own (C_xml_rect_node_update 0x7B9840): reset as for a new control
+ * (0x7B97C0, which also empties the text paths it remembers, so the game's next row shows its own help again), the
+ * row's rect from its render object (+0x184, vtable +0xCC) to the screen (0xA53FE0) and 170 to the left as for the
+ * game's option rows, kept at box +0x308, then the lines and the game's layout. Not while the game's hover help is off
+ * (0xCB7E8C). Without those calls: only a box already shown gets IRoN's text. */
+typedef void(__attribute__((fastcall)) *lr_reset_fn)(void *box);
+typedef void(THISCALL *lr_screen_fn)(void *ctl, void *rect);
+typedef void(THISCALL *lr_rect_fn)(void *render, void *rect);
+static lr_reset_fn lr_reset;   /* 0x7B97C0 (tests: a fake) */
+static lr_screen_fn lr_screen; /* 0xA53FE0 */
+static const int *lr_help_off; /* 0xCB7E8C */
+static unsigned lr_help_ctl;   /* the IRoN control the box shows now */
+static void lr_help_iron(unsigned char *setup, unsigned control)
+{
+	static char lines[LR_LINES][LR_LINE];
+	unsigned char *box = setup + LR_HELPBOX, *list = box + 0x284, *e = 0, **arr = 0, *ctl = pr_iron_ctl((int)control), *render = 0;
+	static WCHAR first[LR_TEXT];
+	int count = 0, off = 0, n = ml_help((int)control, lines, LR_LINES);
+	DWORD bf = 0, cf = 0;
+	if (!n)
+		return;
+	int shown = safe_read(box + 8, &bf, 4) && (bf & 1) && safe_read(list + 4, &count, 4) && count > 0 && safe_read(list + 0x10, &arr, 4) &&
+	            arr && safe_read(arr, &e, 4) && e;
+	if (shown && lr_help_ctl == control && lr_help_first[0] && lr_read(e, first, LR_TEXT) && lr_weq(first, lr_help_first))
+		return; /* already ours */
+	if (!lr_reset || !lr_screen || !ctl || !safe_read(ctl + 8, &cf, 4) || !(cf & 1) || (lr_help_off && safe_read(lr_help_off, &off, 4) && off)) {
+		if (shown)
+			lr_help_set(box, lines, n), lr_help_ctl = control;
+		return;
+	}
+	short rect[4] = {0, 0, 0, 0};
+	void **vt = 0;
+	if (safe_read(ctl + 0x184, &render, 4) && render && safe_read(render, &vt, 4) && vt)
+		((lr_rect_fn)vt[0xcc / 4])(render, rect);
+	lr_screen(ctl, rect);
+	rect[0] = (short)(rect[0] - 0xaa);
+	lr_reset(box);
+	*(DWORD *)(box + 0x308) = *(DWORD *)rect, *(DWORD *)(box + 0x30c) = *(DWORD *)(rect + 2);
+	lr_help_set(box, lines, n);
+	lr_help_ctl = control;
+}
 static void THISCALL lr_help_hook(void *setup, unsigned control, int a, int b)
 {
+	if (control >= 0x7400 && control <= 0x74ff) {
+		if (ls_thread && GetCurrentThreadId() == ls_thread)
+			lr_help_iron(setup, control);
+		return;
+	}
 	lr_help_orig(setup, control, a, b);
 	if (control < 8 && ls_thread && GetCurrentThreadId() == ls_thread)
 		lr_help_fill(setup, (int)control);
@@ -366,11 +422,22 @@ static int lr_install_help(void)
 	    !bytes_are(LF_EX(0x7b9dec), "8bce68e8030000ff751457e8"))
 		return 0;
 	lr_append = (lr_append_fn)LF_EX(0xa29420), lr_clear = (lr_clear_fn)LF_EX(0xa29900), lr_layout = (lr_layout_fn)LF_EX(0x7b94f0);
+	/* to show the box for IRoN's own controls: the reset (MOV EAX,[0x00E335A0]; PUSH ESI; MOV ESI,ECX; TEST EAX,EAX), the
+	 * rect to the screen, the game's own check of its help-off flag (CMP [0x00CB7E8C],0 at 0x7B994B) */
+	unsigned char *rs = LF_EX(0x7b97c0), *hf = LF_EX(0x7b994b);
+	if (rs[0] == 0xa1 && *(unsigned char **)(rs + 1) == LF_EX(0xe335a0) && bytes_are(rs + 5, "568bf185c0") &&
+	    bytes_are(LF_EX(0xa53fe0), "558bec83ec0c894df4837d0800") && bytes_are(LF_EX(0xa54024), "c20400") && bytes_are(hf, "833d") &&
+	    *(unsigned char **)(hf + 2) == LF_EX(0xcb7e8c) && hf[6] == 0) {
+		lr_reset = (lr_reset_fn)rs, lr_screen = (lr_screen_fn)LF_EX(0xa53fe0);
+		lr_help_off = (const int *)LF_EX(0xcb7e8c);
+	}
 	lr_empty = LF_EX(LS_VA_EMPTY);
 	lr_help_orig = (lr_help_fn)*slot;
 	void *hook = (void *)lr_help_hook;
-	if (write_code((unsigned char *)slot, (const unsigned char *)&hook, 4))
+	if (write_code((unsigned char *)slot, (const unsigned char *)&hook, 4)) {
+		ml_help_safe = 1; /* IRoN's own controls are kept away from the game's help code */
 		return 1;
+	}
 	lr_help_orig = 0;
 	return 0;
 }

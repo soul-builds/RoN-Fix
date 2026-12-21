@@ -86,6 +86,13 @@
  *        game writes one; a recording without a note plays as the original game). Before, every recording took the rule
  *        for a game alone ([gamefix] Solo=1) and recordings of matches with players without IRoN played back wrong.
  *        (IRoN 2.2, release 24.)
+ *   v33: [display] Graphics: an optional sharper picture of the 3D world, chosen in Options > Graphics (gfxfix.c,
+ *        gfxpass.c): 1 = contrast-adaptive sharpening (AMD FidelityFX CAS's algorithm) after the game's FXAA, 2 = SMAA
+ *        (smaa_data.h) in place of the game's FXAA, then the sharpening; 0 (the default) = the game's own picture. In
+ *        place of d3dgl's FXAA pass, before the interface is drawn: menus and text untouched. This PC only.
+ *        Also: the Community Balance Patch taken off the PC at every start (cbpremove.c, rules in cbp_clean.h, user
+ *        2026-12-20): its rows of the game's mod list switched off before the game reads it, and this Steam
+ *        account's subscription to its Workshop items ended (Steam deletes the files). No switch.
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -2021,7 +2028,11 @@ static pf_leave_fn pf_leave_orig;
 #include "lobbyfix.c" /* host-only lobby fixes: real kick on boot, ban list, ready spam */
 #include "ghostroom.c" /* leave the lobby a failed Create left behind */
 #include "joinfix.c" /* a failed join adds no players (CrossplayProxy's missing return) */
+#include "cbpremove.c" /* the Community Balance Patch off this PC: the mod list at start, the Workshop subscription */
+#include "gfxfix.c" /* [display] Graphics: a sharper 3D picture (CAS, SMAA) in place of d3dgl's FXAA pass */
 #include "uiscale.c" /* [display] UIScale: the interface drawn larger on big screens */
+#include "maplist.c" /* the host's Map Pool: "Map Pool" in Map Style, the Pool dropdown, the seed that rolls a ticked map */
+#include "presets.c" /* the host's presets of the lobby's settings: a Preset dropdown and a name box */
 #include "soundfix.c" /* quit-crash fix on the game's own dssl.dll, in memory */
 #include "soundpack.c" /* [sound] Pack: the IRoN sound pack, read in place of the game's own sounds */
 #include "taunts.c"    /* [sound] Taunts: a taunt pack the player has himself, added to the game's list */
@@ -2471,6 +2482,9 @@ static void lobby_tick(void *self)
 		fm_countdown(); /* the match's names: who has IRoN, while the lobby still says so */
 	lt_tick(setup != 0, opened_now, now);
 	si_tick(setup != 0, opened_now, now);
+	cbp_tick(now); /* once per start: CBP's Workshop subscription ends */
+	ml_tick(self); /* the map list's rows; as host, the room's seed */
+	pr_tick(self); /* the presets' controls; a preset picked, saved or deleted */
 	lr_tick(setup != 0);
 	gs_tick(setup != 0, closed_now, opened_now, now);
 }
@@ -2577,7 +2591,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v32, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v33, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
@@ -2586,6 +2600,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		snd_migrate(); /* before the game loads dssl.dll */
 		snd_xaudio2 = exe_ok && GetPrivateProfileIntA("sound", "XAudio2", 0, ini);
 		snd_mixrate = exe_ok ? GetPrivateProfileIntA("sound", "MixRate", 48000, ini) : 0;
+		gfx_init(ini); /* [display] Graphics: d3dgl's checks as it loads (before uis_init, whose Options shows it) */
 		uis_init(ini); /* before the game loads d3dgl.dll: the exe's parts now, d3dgl's as it loads */
 		spk_init(ini); /* before the game reads its sounds: the sound pack, if the setup unpacked it */
 		if (exe_ok)
@@ -2642,8 +2657,19 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			pf_hooks_install();
 		else
 			logline("lobby logging and fixes off (%s)", exe_ok ? "ronfix.ini [lobby] Log=0, Fixes=0" : "unknown exe build");
-		if (exe_ok && lf_enabled && lf_banentry)
-			lf_menu_ok = lf_menu_install();
+		{
+			/* the lobby's click hook (SetupWin vtable +0x398) serves Ban (IRoN), the map list (maplist.c) and the
+			 * presets (presets.c) */
+			int ml_rows_on = (int)GetPrivateProfileIntA("maps", "Rows", 1, ini), hooked = 0;
+			int presets_on = (int)GetPrivateProfileIntA("lobby", "Presets", 1, ini) == 1;
+			if (exe_ok && ((lf_enabled && lf_banentry) || ml_rows_on || presets_on))
+				hooked = lf_menu_install();
+			lf_menu_ok = hooked && lf_enabled && lf_banentry;
+			if (exe_ok) {
+				ml_install(ini, hooked);
+				pr_install();
+			}
+		}
 		if (exe_ok && lf_enabled)
 			logline("lobby fixes on (as host): a booted player is really removed (he may join again)%s, ban list ronfix-bans.txt (Shift + Boot%s adds), "
 			        "ready spam kick at %d toggles in 5 s", lf_bootkick ? "" : " OFF",
@@ -3138,6 +3164,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 			apply_mask_fix();
 		if (gamefix_version > 0)
 			apply_cbp_exe_fixes();
+		cbp_at_start(inst); /* CBP's rows of the game's mod list off, before the game reads it */
 	}
 	return TRUE; /* files are opened later, outside the loader lock */
 }

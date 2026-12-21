@@ -1182,14 +1182,71 @@ static void test_gamerules(void)
 	slots_valid = 0;
 }
 
-/* recordings play back with the rules their match ran with: noted when the game writes one, looked up when one is
- * loaded (the game record's file string +0x53C); a recording without a note plays as the original game */
+/* the exe's address space for a playback: the game record, the file manager, the frame lengths, the code looked at */
+static unsigned char *gr_exe; /* 0x400000 .. */
+static unsigned char gr_record[0x900];
+static unsigned char *gr_at(unsigned va) { return gr_exe + (va - 0x400000u); }
+static void gr_hex(unsigned va, const char *h)
+{
+	for (unsigned char *p = gr_at(va); *h; h += 2)
+		*p++ = (unsigned char)(uis_hexval(h[0]) * 16 + uis_hexval(h[1]));
+}
+/* what the game does before a session set-up. file: the recording played (0 = none), flags: the record's +0x820 */
+static void gr_play(const WCHAR *file, int flags)
+{
+	zero(gr_at(0xE8F7D4), 12);
+	if (file)
+		lw_set(gr_at(0xE8F7D4), file);
+	*(unsigned short *)(gr_record + 0x544) = 0; /* empty in every playback: v32 looked here */
+	gr_record[0x820] = (unsigned char)flags;
+}
+/* a recording: players sending every `turn` frames, `turns` times; odd: that many turns of 2 frames in between;
+ * how: 0 = as the game leaves one it never finished (not packed), 1 = gzip, 2 = gzip, damaged */
+static void gr_file(const WCHAR *path, int players, int turn, int turns, int odd, int how)
+{
+	static unsigned char d[0x18000];
+	static volatile unsigned char z[0x18100]; /* volatile: no call to memcpy, which the test DLL does not have */
+	DWORD n = 0x400, w;
+	unsigned at = 1;
+	zero(d, sizeof d);
+	d[0] = 0x16, d[1] = 0x42;
+	*(unsigned *)(d + 0x380) = 5, *(unsigned *)(d + 0x388) = 1, *(unsigned short *)(d + 0x390) = 3; /* looks like a package, is none */
+	*(unsigned *)(d + 0x395) = 9999999;
+	for (int t = 0; t < turns; t++) {
+		for (int i = 0; i < players; i++) {
+			*(unsigned *)(d + n) = at, *(unsigned *)(d + n + 4) = (unsigned)i, *(unsigned *)(d + n + 8) = !(t == turns - 1 && i == 1);
+			*(unsigned *)(d + n + 12) = (unsigned)t, *(unsigned short *)(d + n + 16) = (unsigned short)(i + 2);
+			n += 18 + (DWORD)i + 2;
+		}
+		at += t < odd ? 2 : (unsigned)turn;
+	}
+	HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+	if (!how)
+		WriteFile(f, d, n, &w, NULL);
+	else { /* one stored block after another */
+		DWORD o = 10;
+		zero((void *)z, 10);
+		z[0] = 0x1F, z[1] = 0x8B, z[2] = 8, z[9] = 11;
+		for (DWORD at2 = 0; at2 < n;) {
+			DWORD l = n - at2 > 60000 ? 60000 : n - at2;
+			z[o] = at2 + l == n, *(unsigned short *)(z + o + 1) = (unsigned short)l, *(unsigned short *)(z + o + 3) = (unsigned short)~l;
+			for (DWORD i = 0; i < l; i++)
+				z[o + 5 + i] = d[at2 + i];
+			o += 5 + l, at2 += l;
+		}
+		*(unsigned *)(z + o) = 0, *(unsigned *)(z + o + 4) = how == 2 ? n + 1 : n;
+		WriteFile(f, (void *)z, o + 8, &w, NULL);
+	}
+	CloseHandle(f);
+}
+
+/* recordings play back with the rules and the turns their match ran with: the rules noted when the game writes one and
+ * looked up when it is played back, the turns read from the recording; without a note the original game, unless the
+ * turns show that everybody had IRoN */
 static __attribute__((noinline)) void test_gamerec(void)
 {
 	static char saved_dir[MAX_PATH], base[MAX_PATH], p[MAX_PATH];
-	static unsigned char record[0x600];
-	static unsigned char *record_ptr;
-	unsigned char *save_exe = gs_exe;
+	unsigned char *save_exe = gs_exe, *save_code = td_code;
 	lstrcpyA(saved_dir, dir);
 	GetTempPathA(MAX_PATH, base);
 	lstrcatA(base, "ronfix_rec_test\\");
@@ -1230,31 +1287,109 @@ static __attribute__((noinline)) void test_gamerec(void)
 	gs_rec_base(r1, b1, MAX_PATH), gs_rec_base(r2, b2, MAX_PATH);
 	int m1 = gs_rec_mode(b1) == GS_M_RULES && gs_rec_mode(b2) == GS_M_ORIG && gs_rec_mode(L"old one.rcx") == -2 && gs_rec_mode(L"unknown.rcx") == -1;
 
-	/* 2. a session set-up while a file is loaded: a noted recording gets its rules, an unknown one the original game,
-	 * a saved game (not .rcx) the rule for a game alone */
-	gs_exe = (unsigned char *)&record_ptr - (0x00C061ECu - 0x400000u);
-	record_ptr = record;
-	zero(seen, sizeof seen);
-	gs_rules_on = 1, gs_rules_ready = 1, gs_ready = 0, gs_solo = 1, gs_pending = 0;
-	const char *why = "";
-	lw_set(record + 0x53C, r1);
-	int s1 = gs_needed(&why) == GS_M_RULES;
-	lw_set(record + 0x53C, r2);
-	int s2 = gs_needed(&why) == GS_M_ORIG;
-	lw_set(record + 0x53C, L"C:\\elsewhere\\from a friend.rcx");
-	int s3 = gs_needed(&why) == GS_M_ORIG && why[0] == 'a';
-	lw_set(record + 0x53C, other);
-	int s4 = gs_needed(&why) == GS_M_RULES; /* a saved game played alone: the fixes, as before */
-	*(unsigned short *)(record + 0x544) = 0; /* no file: a new game alone */
-	int s5 = gs_needed(&why) == GS_M_RULES;
-	gs_rules_ready = 0;
-	lw_set(record + 0x53C, r1);
-	int s6 = gs_needed(&why) == GS_M_ORIG; /* noted with the fixes, but this PC cannot load them now */
-	check(w1 && m1 && s1 && s2 && s3 && s4 && s5 && s6,
-	      "recordings: the rules of the match noted when the game writes its recording, once; played back with them; "
-	      "a recording without a note (another PC's, older) or with other fixes plays as the original game; saved games unchanged");
+	check(w1 && m1, "recordings: the rules of the match noted when the game writes its recording, once; another IRoN's fixes and no note told apart");
 
-	gs_exe = save_exe, gs_rec_on = 0, gs_rules_ready = gs_rules_on = 0, gs_solo = 0, gs_loaded = GS_M_ORIG;
+	/* 2. the code that opens a recording, checked before its fields are used */
+	gr_exe = VirtualAlloc(NULL, 0xAA0000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+	if (!gr_exe) {
+		check(0, "recordings: no memory for the test");
+		return;
+	}
+	gs_exe = gr_exe;
+	int c0 = gs_rec_code();
+	gr_hex(0x586ECC, "b9"), *(void **)gr_at(0x586ECD) = gr_at(0xE8F7A8);
+	gr_hex(0x586EDB, "e830c83c0085c0"), gr_hex(0x586F70, "808e2008000010"), gr_hex(0x953717, "8d7718"), gr_hex(0x95373B, "568d4f2ce8");
+	int c1 = gs_rec_code();
+	*(void **)gr_at(0x586ECD) = gr_at(0xE8F7A4);
+	int c2 = gs_rec_code();
+	*(void **)gr_at(0x586ECD) = gr_at(0xE8F7A8);
+	check(!c0 && c1 && !c2, "recordings: only the exact code that loads a recording counts, else none is recognised");
+
+	/* 3. a session set-up in a playback: a noted recording gets its rules, an unknown one the original game */
+	static const unsigned speeds[5] = { 200, 125, 67, 50, 1 };
+	for (int i = 0; i < 5; i++)
+		((unsigned *)gr_at(GS_VA_FRAME_MS))[i] = speeds[i];
+	*(unsigned char **)gr_at(GS_VA_RECORD) = gr_record;
+	zero(gr_record, sizeof gr_record);
+	gr_record[0x29] = 2; /* normal speed */
+	zero(seen, sizeof seen);
+	gs_rec_known = 1, gs_rules_on = 1, gs_rules_ready = 1, gs_ready = 0, gs_solo = 1, gs_pending = 0;
+	const char *why = "";
+	gr_play(r1, 0x14);
+	int s1 = gs_needed(&why) == GS_M_RULES && has(why, "noted as played with the IRoN");
+	gr_play(r2, 0x14);
+	int s2 = gs_needed(&why) == GS_M_ORIG && has(why, "noted as played with the original");
+	gr_play(L"C:\\elsewhere\\from a friend.rcx", 0x14);
+	int s3 = gs_needed(&why) == GS_M_ORIG && has(why, "no note of");
+	gr_play(0, 0x10); /* playing, but the name cannot be read */
+	int s4 = gs_needed(&why) == GS_M_ORIG && has(why, "no note of");
+	gr_play(r1, 0); /* a campaign battle's recording: the game takes the playback bit out again */
+	int s5 = gs_needed(&why) == GS_M_RULES && has(why, "noted as played with the IRoN");
+	gs_rules_ready = 0;
+	gr_play(r1, 0x14);
+	int s6 = gs_needed(&why) == GS_M_ORIG; /* noted with the fixes, but this PC cannot load them now */
+	gs_rules_ready = 1, gs_rec_on = 0;
+	gr_play(r2, 0x14);
+	int s7 = gs_needed(&why) == GS_M_ORIG && has(why, "noted as played with the original"); /* the notes also count when none can be written */
+	gs_rec_on = 1;
+	check(s1 && s2 && s3 && s4 && s5 && s6 && s7,
+	      "recordings: played back with the rules of their match; without a note (another PC's, older) as the original game, never by [gamefix] Solo");
+	gr_play(0, 0);
+	int n1 = gs_needed(&why) == GS_M_RULES && has(why, "Solo=1");
+	lw_set(gr_record + 0x53C, other); /* a saved game played alone: the fixes, as before */
+	int n2 = gs_needed(&why) == GS_M_RULES && has(why, "Solo=1");
+	zero(gr_record + 0x53C, 12);
+	gs_solo = 0;
+	gr_play(r1, 0x14);
+	int n3 = gs_needed(&why) == GS_M_RULES;
+	gs_solo = 1;
+	check(n1 && n2 && n3, "recordings: a new game alone and a saved game keep the rule for a game alone; a recording does not follow it");
+
+	/* 4. the turns: IRoN's short delay shows in the recording and is played back with it */
+	static WCHAR rp[MAX_PATH];
+	static char ra[MAX_PATH];
+	wsprintfA(ra, "%sfrom a friend.rcx", base);
+	MultiByteToWideChar(CP_ACP, 0, ra, -1, rp, MAX_PATH);
+	td_fill_code(0);
+	td_min = 200, td_max = 300, td_active = 0, td_play = 0;
+	td_init(td_exe());
+	gr_play(rp, 0x14);
+#define gr_turns(p, t, k, o, h) (gr_file(rp, p, t, k, o, h), gs_needed(&why))
+	int t1 = gr_turns(2, 3, 200, 0, 1) == GS_M_RULES && td_is_short() && td_play && has(why, "every player had IRoN");
+	int t2 = gr_turns(2, 6, 200, 0, 1) == GS_M_ORIG && td_is_own() && !td_active;
+	int t3 = gr_turns(8, 5, 90, 0, 0) == GS_M_RULES && td_is_short(); /* an unfinished, unpacked one */
+	int t4 = gr_turns(8, 9, 90, 0, 0) == GS_M_ORIG && td_is_own();
+	check(t1 && t2 && t3 && t4, "recordings: a match with the short command delay is recognised by its turns: played back with it and, without a note, with IRoN's fixes; "
+	                            "any other with the game's own turns, also right after a short one");
+	int t5 = gr_turns(6, 7, 90, 0, 1) == GS_M_RULES; /* 6 players: 480 ms = 8 frames at least in the original game */
+	int t6 = gr_turns(6, 8, 90, 0, 1) == GS_M_ORIG;
+	int t7 = gr_turns(3, 6, 200, 16, 1) == GS_M_ORIG && td_is_own(); /* the odd short turns of an original match */
+	int t8 = gr_turns(2, 3, 2, 0, 1) == GS_M_RULES;                  /* over after two turns */
+	int t9 = gr_turns(2, 3, 200, 0, 2) == GS_M_ORIG && td_is_own();  /* damaged */
+	gr_record[0x29] = 3; /* fast: 50 ms a frame */
+	int t10 = gr_turns(2, 8, 200, 0, 1) == GS_M_ORIG && gr_turns(2, 4, 200, 0, 1) == GS_M_RULES;
+	gr_record[0x29] = 2;
+	check(t5 && t6 && t7 && t8 && t9 && t10, "recordings: the line between the short delay and the game's own turns depends on players and game speed; "
+	                                         "a few odd turns or a damaged file change nothing");
+	gr_play(rp, 0x10); /* single-player: its turns mean nothing */
+	int u1 = gr_turns(2, 3, 200, 0, 1) == GS_M_ORIG && td_is_own();
+	gr_play(rp, 0x14);
+	int u2 = gs_needed(&why) == GS_M_RULES && td_is_short();
+	gr_play(0, 0);
+	int u3 = gs_needed(&why) == GS_M_RULES && td_is_own() && !td_play; /* a new game after it */
+	td_write_floor(1), td_active = 1;                                  /* a lobby decided on the short delay */
+	int u4 = (gs_needed(&why), td_is_short());
+	gr_file(rp, 2, 6, 200, 0, 1), gr_play(rp, 0x14); /* that match over, an old recording opened from the menu */
+	int u5 = gs_needed(&why) == GS_M_ORIG && td_is_own() && !td_active;
+	check(u1 && u2 && u3 && u4 && u5, "recordings: the short turns end with the playback, a lobby's own decision is left alone, and the last match's short turns "
+	                                  "do not reach a recording");
+	td_active = 0, td_play = 0, td_capable = 0;
+	td_init(save_code ? save_code : td_exe());
+	td_capable = 0;
+	DeleteFileW(rp);
+
+	gs_exe = save_exe, gs_rec_known = 0, gs_rec_on = 0, gs_rules_ready = gs_rules_on = 0, gs_solo = 0, gs_loaded = GS_M_ORIG;
+	VirtualFree(gr_exe, 0, MEM_RELEASE);
 	DeleteFileA(gs_rec_index);
 	wsprintfA(p, "%sronfix", base);
 	RemoveDirectoryA(p);

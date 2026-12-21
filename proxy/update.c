@@ -23,11 +23,13 @@
 #include "graphics012.h"
 #include "shortcuts.h"
 #include "taunt_pack.h"
+#include "cbp_clean.h"
 
 /* v2 (RoN-Fix 0.15): a release Windows refused is tried again only after a week
  * v3: removes 0.12's better graphics (ReShade) for players who only ever update */
-#define UPDATER_VERSION 5 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once
-                            * 5 (IRoN 2.2): the Rise of Babel taunts, fetched once */
+#define UPDATER_VERSION 6 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once
+                            * 5 (IRoN 2.2): the Rise of Babel taunts, fetched once
+                            * 6: the Community Balance Patch's files taken off the PC, at every start (cbp_clean.h) */
 #define REFUSED_RETRY_DAYS 7
 #define FEED_DEFAULT L"https://github.com/soul-builds/RoN-Fix/releases/latest/download/"
 #define AGENT L"RoN-Fix-updater/1"
@@ -1050,6 +1052,31 @@ static int shortcuts_once(void)
 	return n;
 }
 
+/* ------------------------------------------------------------------ the Community Balance Patch off this PC
+ * (2026-12-20, the user: every IRoN installation removes CBP from the player's PC; no switch). At every start, for
+ * players who only ever update: CBP's files in the game folder and what it keeps for this Windows user (rules and
+ * names in cbp_clean.h, the same as the setup's). The Workshop folder is not touched here: Steam would download a
+ * subscribed item again, so the core ends the subscription (cbpremove.c) and Steam deletes those files. Logged only
+ * when something was there. Returns what was done (for the tests). */
+static struct cbp_result cbp_once(void)
+{
+	struct cbp_result r;
+	zero(&r, sizeof r);
+	cbp_clean_game(gdir, &r);
+	cbp_clean_user(&r);
+	if (r.files || r.dirs || r.restored || r.modlist || r.profile)
+		ulogf("the Community Balance Patch (CBP) was taken off this PC: %d of its files and %d of its folders deleted, %d game "
+		      "file%s put back from its backups, %d row%s of the game's mod list switched off, its icon taken out of %d player "
+		      "profile%s", r.files, r.dirs, r.restored, r.restored == 1 ? "" : "s", r.modlist, r.modlist == 1 ? "" : "s",
+		      r.profile, r.profile == 1 ? "" : "s");
+	if (r.left)
+		ulogf("CBP: %d game file%s CBP changed could not be put back (no clean backup): Steam's check of the game's files "
+		      "restores %s", r.left, r.left == 1 ? "" : "s", r.left == 1 ? "it" : "them");
+	if (r.busy)
+		ulogf("CBP: %d of its files are in use: tried again at the next start", r.busy);
+	return r;
+}
+
 /* ------------------------------------------------------------------ the Rise of Babel taunts, once
  * (2026-12-14, user: "available for all IRoN users"; hosted in soul-builds/IRoN-packs, the user's choice). The signed
  * list releases/download/taunt-list/taunts.txt (+ .sig, the update keys) has one line:
@@ -1162,6 +1189,7 @@ __declspec(dllexport) int __cdecl ronfix_update(const WCHAR *gamedir, HANDLE log
 	ulogf("updater v%d: checking for a new RoN-Fix", UPDATER_VERSION);
 	int r = update_check();
 	graphics_cleanup(); /* after the check: a new release is fetched whatever happens here; before the upload: its lines go along */
+	cbp_once();
 	shortcuts_once();
 	taunts_update(); /* before the upload: its lines go along */
 	upload_logs();

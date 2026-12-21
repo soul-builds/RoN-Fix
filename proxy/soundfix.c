@@ -212,8 +212,12 @@ static HMODULE WINAPI snd_load_library(LPCWSTR path)
 		logline("SOUND XAudio2: xasl.dll could not be loaded (error %lu): the game's dssl.dll as usual", GetLastError());
 	}
 	HMODULE m = snd_loadlib(path);
-	if (m && path && uis_need_d3d && snd_ends_name(path, L"d3dgl.dll", &at))
-		uis_d3d_loaded(m); /* the interface size: before the game creates its window */
+	if (m && path && (uis_need_d3d || gfx_need_d3d) && snd_ends_name(path, L"d3dgl.dll", &at)) {
+		if (uis_need_d3d)
+			uis_d3d_loaded(m); /* the interface size: before the game creates its window */
+		if (gfx_need_d3d)
+			gfx_d3d_loaded(m); /* [display] Graphics: d3dgl's checks */
+	}
 	return m;
 }
 
@@ -238,7 +242,7 @@ static int snd_switch_init(void)
 			}
 		}
 	}
-	if (!use_xa && !snd_mixrate && !uis_need_d3d)
+	if (!use_xa && !snd_mixrate && !uis_need_d3d && !gfx_need_d3d)
 		return 0;
 	if ((use_xa || snd_mixrate) && (GetModuleHandleA("dssl.dll") || GetModuleHandleA("xasl.dll"))) {
 		logline("SOUND %s: the game had loaded its sound DLL already: from the next start", use_xa ? "XAudio2" : "MixRate");

@@ -35,6 +35,7 @@
 static int td_host_wants;                   /* [netfix] ShortDelay: we post "2" (0 = we post "1") */
 static unsigned td_min = 200, td_max = 300; /* [netfix] TurnFloorMin / TurnFloorMax */
 static int td_active;                       /* the floor is patched right now */
+static int td_play;                         /* ... for a recording being played back, not by a lobby */
 static int td_decided = -1;                 /* decision in this lobby window: 1 on, 0 off, -1 not taken yet */
 static void *td_lobby;                      /* the game lobby: where our member posts with slot keys went */
 static unsigned char *td_code;              /* exe base for the patch (tests point it at a buffer) */
@@ -142,6 +143,27 @@ static int td_write_floor(int short_delay)
 	       write_code(b + 1, (const unsigned char *)&hi, 4);
 }
 
+/* A session is being set up (gameswitch.c, gs_needed; turncontrol_start comes later in the same set-up). A recording
+ * keeps its commands by frame and the game works the turn lengths out again in playback, from the recorded reports. So a
+ * match with the short delay needs the short floor again (without it: 6-frame turns for commands recorded every 3 frames,
+ * every other one late), and any other recording needs the game's own, even when the last match left the short floor in
+ * place (it is taken out only when the next lobby window opens). Not playing: what a recording changed is undone. */
+static void td_playback(int playing, int is_short)
+{
+	if (!playing && !td_play)
+		return;
+	int want = playing && is_short;
+	if (want != td_active) {
+		if ((want && !td_capable) || !td_write_floor(want)) {
+			logline("NET command delay: could NOT write the turn floor for %s", playing ? "this recording" : "this game");
+			return;
+		}
+		td_active = want;
+		logline(want ? "NET command delay for this recording: SHORT, turn floor %u-%u ms, as in its match" : "NET command delay back to the game's own floor (400-600 ms)", td_min, td_max);
+	}
+	td_play = want;
+}
+
 /* a member's ronfix_turn: '1' / '2', or 0 = none (not a member, no RoN-Fix 0.11, or nothing posted yet) */
 static char td_member_value(void *lobby, const void *key)
 {
@@ -237,7 +259,7 @@ static void td_retake(DWORD now)
 static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now)
 {
 	if (setup_opened_now) {
-		td_lobby = 0, td_decided = -1, td_frozen = 0, td_why[0] = 0;
+		td_lobby = 0, td_decided = -1, td_frozen = 0, td_why[0] = 0, td_play = 0;
 		td_last_read = GetTickCount() - 1000;
 	}
 	if (td_active && setup_opened_now) {

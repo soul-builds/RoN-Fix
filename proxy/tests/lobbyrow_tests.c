@@ -124,6 +124,20 @@ static int lw_help_is(int i, const WCHAR *text)
 	return *(int *)(lw_setup + LR_HELPBOX + 0x288) > i && lr_read(lw_line[i], t, LR_TEXT) && lr_weq(t, text);
 }
 static int lw_help_n(void) { return *(int *)(lw_setup + LR_HELPBOX + 0x288); }
+/* showing the box for IRoN's own controls: the game's reset, the rect to the screen, the render object's rect */
+static int lw_resets, lw_off;
+static void __attribute__((fastcall)) lw_fake_reset(void *box)
+{
+	lw_resets++;
+	*(int *)((char *)box + 0x284 + 4) = 0;
+}
+static void THISCALL lw_fake_screen(void *ctl, void *rect) { (void)ctl, (void)rect; }
+static void THISCALL lw_fake_rect(void *render, void *rect)
+{
+	short *r = rect;
+	(void)render;
+	r[0] = 220, r[1] = 100, r[2] = 300, r[3] = 121;
+}
 
 static void test_lobbyrow(void)
 {
@@ -293,6 +307,44 @@ static void test_lobbyrow(void)
 	lw_box_off = 1;
 	lr_help_hook(lw_setup, 0, 7, 8);
 	check(o1 && o2 && o3 && o4 && lw_help_n() == 0 && lw_clears == cl, "help box: the game's own for other controls, a slot without a human, a player nothing is known about; nothing when it is not shown");
+
+	/* 8. IRoN's own controls (the Map Pool's dropdown): never the game's help code; IRoN's text when the box is shown */
+	lw_box_off = 0;
+	int helps = lw_helps;
+	lr_help_hook(lw_setup, 2, 7, 8); /* the game's box for another control first */
+	*(DWORD *)(lw_setup + LR_HELPBOX + 8) = 1;
+	lr_help_hook(lw_setup, 0x7401, 7, 8);
+	int p1 = lw_helps == helps + 1 && lw_help_n() == 2 && lw_help_is(0, L"IRoN's Map Pool: tick the maps this match may be played on.");
+	lr_help_hook(lw_setup, 0x7401, 7, 8);
+	lr_help_hook(lw_setup, 0x7402, 7, 8);
+	lr_help_hook(lw_setup, 0x74ff, 7, 8);
+	check(p1 && lw_helps == helps + 1 && lw_help_n() == 2, "help box: the Pool's id never reaches the game's help code (it read past the game's tables); IRoN's text instead");
+	*(int *)(lw_setup + LR_HELPBOX + 0x284 + 4) = 0, *(DWORD *)(lw_setup + LR_HELPBOX + 8) = 0; /* the box not shown */
+	lr_help_first[0] = 0;
+	lr_help_hook(lw_setup, 0x7401, 7, 8);
+	check(lw_helps == helps + 1 && lw_help_n() == 0, "help box: the Pool with the box not shown and no way to show it: nothing, and still not the game's code");
+
+	/* 9. the box shown for IRoN's own control, as the game shows its own */
+	static unsigned char wctl[0x200], wrender[0x40];
+	static void *wrvt[64];
+	wrvt[0xcc / 4] = (void *)lw_fake_rect, *(void ***)wrender = wrvt;
+	*(unsigned char **)(wctl + 0x184) = wrender, *(DWORD *)(wctl + 8) = 5;
+	ml_pool = wctl;
+	lr_reset = lw_fake_reset, lr_screen = lw_fake_screen, lr_help_off = &lw_off, lw_off = 0, lw_resets = 0;
+	int lay = lw_layouts;
+	lr_help_hook(lw_setup, 0x7401, 7, 8);
+	check(lw_resets == 1 && lw_layouts == lay + 1 && *(int *)(lw_setup + LR_HELPBOX + 0x308) == 0x00640032 && lw_help_n() == 2 &&
+	          lw_help_is(0, L"IRoN's Map Pool: tick the maps this match may be played on.") && lw_helps == helps + 1,
+	      "help box: shown for the Pool as the game shows its own: reset, the row's rect 170 to the left, IRoN's lines");
+	*(DWORD *)(lw_setup + LR_HELPBOX + 8) = 1; /* the game's layout shows it */
+	lr_help_hook(lw_setup, 0x7401, 7, 8);
+	check(lw_resets == 1, "help box: once for the control, not at every call");
+	lr_help_hook(lw_setup, 0x7402, 7, 8);
+	check(lw_resets == 1 && lw_help_n() == 2, "help box: a control not on screen: no box of its own");
+	*(DWORD *)(lw_setup + LR_HELPBOX + 8) = 0, *(int *)(lw_setup + LR_HELPBOX + 0x284 + 4) = 0, lw_off = 1;
+	lr_help_hook(lw_setup, 0x7401, 7, 8);
+	check(lw_resets == 1 && lw_help_n() == 0, "help box: not while the game's hover help is off");
+	ml_pool = 0, lr_reset = 0, lr_screen = 0, lr_help_off = 0, lr_help_ctl = 0, lw_off = 0;
 
 	lw_box_off = 0, lw_last_control = -1;
 	lt_slp_keep(1);

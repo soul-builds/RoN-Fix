@@ -50,8 +50,8 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 - Staying grey in the next room after a room that could not be joined (from 2.2).
 - An out-of-sync with players who don't have IRoN when a unit's path stepped just off the edge of the map (from 2.2;
   every earlier version had it).
-- Replays (from 2.2): each recording plays back with the rules its match was played with, so recordings of matches
-  with players who don't have IRoN no longer go wrong.
+- Replays (from 2.3; 2.2's fix for this did not work): each recording plays back with the rules and the command delay its
+  match was played with. Recordings IRoN has no note of play as the original game, unless every player had IRoN.
 - Memory: lets the game use 4 GB instead of 2 GB (the same change as the well-known "4GB patch",
   which Steam updates remove).
 - Frozen players: a player whose game data stops arriving is reported as lost after 20 seconds,
@@ -64,6 +64,10 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 - You can still play with people who don't have IRoN, in their lobbies and yours.
 - Made for the current Steam build. If Steam updates the game to a build IRoN doesn't know,
   IRoN switches itself off and the game runs as normal.
+- **Not together with the Community Balance Patch (CBP).** From 2.3, installing IRoN and every game start with it remove
+  CBP from your PC: its files in the game folder (the game's own files come back from CBP's backups), its entry in the
+  game's mod list, and your Steam Workshop subscription to it. Other mods are not touched. If you want to play with CBP,
+  don't use IRoN.
 
 ## Lobby tools (when you host)
 
@@ -86,7 +90,13 @@ the game's help box gives his IRoN version, Steam level and games played and won
   new room stays listed with you as host, so you can't host again. IRoN leaves that ghost room for you a
   few seconds later; just press Create again.
 
-These can be switched off under `[lobby]` in `ronfix.ini`.
+- **Map Pool** (from 2.3): choose **Map Pool** in the Map Style list, tick maps in the **Pool** list right below it, then
+  **Done**: the match starts on one of them at random. Players without IRoN play along and see Secret Random. New World and
+  Colonial Powers can't be in the pool, because the game never picks them for a secret random map.
+- **Lobby presets** (from 2.3): type a name at the end of the lobby's options and choose **Save** in the **Preset** list. All
+  options and the Map Pool are kept under that name; pick it later to set them all at once.
+
+These can be switched off under `[lobby]` and `[maps]` in `ronfix.ini`.
 
 ## Shorter command delay (when you host)
 
@@ -116,6 +126,11 @@ is. That is how long a click takes to become an order. In lobbies you host, IRoN
 IRoN brings Rise of Babel, the community's taunt pack (by the FSF clan): type a number from 101 to 999 in the chat to
 play one of its taunts. It downloads by itself once (48 MB, from [soul-builds/IRoN-packs](https://github.com/soul-builds/IRoN-packs))
 and works from your next start. Players without IRoN don't hear them; the game's own files are not changed.
+
+## A sharper picture (from 2.3, off unless you turn it on)
+
+**Options > Graphics**, under Anti-Aliasing: buildings, units and the land sharper, or sharper with smoother edges. It only
+changes your own screen.
 
 ## Better graphics (removed in 0.13)
 
@@ -217,5 +232,7 @@ with the first release after the project is accepted.
 
 ## Licence
 
-IRoN's own code is under the [MIT licence](LICENSE). Rise of Nations and its files belong to their owners
+IRoN's own code is under the [MIT licence](LICENSE). The sharper picture uses two other projects under their own MIT-style
+licences, kept in the source files: [SMAA](https://github.com/iryoku/smaa) (`proxy/smaa_data.h`) and AMD's FidelityFX CAS
+(`proxy/gfxpass.c`). Rise of Nations and its files belong to their owners
 and are not part of this repository.

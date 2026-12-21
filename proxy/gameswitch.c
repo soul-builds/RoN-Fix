@@ -18,9 +18,9 @@
  *      lobby window is open, frozen while the host's start countdown runs. No host switch, no version guard.
  *   3. The switch itself happens where the game loads a scenario mod's rules itself: at session set-up
  *      (C_loading_window_setup 0x584590), on the game's main thread, before the map exists. Two call sites there
- *      are redirected through a stub: the new-game path (call 0xA23C10 at 0x584641, the site the prototype used)
- *      and the path taken when a saved game or a recording is loaded (call 0x7C1C10 at 0x5846B7), which skips the
- *      first. The stub compares "rules loaded" with "rules this session needs" and, when they differ:
+ *      are redirected through a stub: the new-game path (call 0xA23C10 at 0x584641, the site the prototype used;
+ *      a recording takes it too) and the path taken when a saved game is loaded (call 0x7C1C10 at 0x5846B7), which
+ *      skips the first. The stub compares "rules loaded" with "rules this session needs" and, when they differ:
  *        - the four game-settings bytes [[0xC061E8] + 0x2A, 0x34, 0x35, 0x36] become 0, 0, 0, 7 as at the game's
  *          first load (the loaders read them; without this a reload never equals a fresh start),
  *        - fix F and the seven code fixes are written (pack) or the original bytes restored,
@@ -35,9 +35,10 @@
  *      Data\. A name with a folder part is used as given, relative to the game folder. The originals are never
  *      touched, so "back" is a reload without the redirect.
  *   5. Which rules a session needs: a multiplayer start (countdown seen in this lobby window) = the frozen lobby
- *      decision; anything else with other players connected = the original; alone (single-player, also a saved
- *      game or a recording opened from the menu) = the pack when [gamefix] Solo=1, else the original.
- * Not covered, see the write-up: saved games and recordings do not remember their mode; a scenario mod reloading
+ *      decision; anything else with other players connected = the original; a recording = the rules of its match
+ *      (see "recordings play back with their own rules"); alone (single-player, also a saved game) = the fixes when
+ *      [gamefix] Solo=1, else the original.
+ * Not covered, see the write-up: saved games do not remember their mode; a scenario mod reloading
  * the rules while the pack is loaded; the pack's two animation edits (anim_graphics.xml is never read again).
  *
  * IRoN's gameplay fixes without the pack ("rules", core v24, [gamefix] Rules=1 by default): the same machinery for
@@ -47,6 +48,8 @@
  * session set-up then writes the code fixes (fix F among them) and runs the same rules reload without the file
  * redirect, so the damage grid is rebuilt from the original balance.xml with the object masks working. Modes:
  * 0 = the original game, 1 = the pack, 2 = the rules (the pack's numbers are kept as they were). */
+
+#include "inflate.h" /* a recorded game is a gzip file */
 
 #define GS_PACK 1                 /* the pack this core carries the code fixes for */
 #define GS_DIR "ronfix\\gameplay1\\Data\\"
@@ -77,8 +80,8 @@ enum { GS_M_ORIG = 0, GS_M_PACK = 1, GS_M_RULES = 2 };
 #define GS_VA_UNLOAD 0x5AA170u    /* C_shutdown_global_state, fastcall (flag) */
 #define GS_VA_LOAD 0x5AA3E0u      /* C_loading_screen_init_systems, fastcall (flag) */
 #define GS_VA_XML 0xA279E0u       /* C_xml_document_load_com */
-#define GS_VA_SETUP_A 0x584641u   /* e8 ca f5 49 00   call 0xA23C10 (new game) */
-#define GS_VA_SETUP_B 0x5846B7u   /* e8 54 d5 23 00   call 0x7C1C10 (saved game / recording) */
+#define GS_VA_SETUP_A 0x584641u   /* e8 ca f5 49 00   call 0xA23C10 (new game / recording) */
+#define GS_VA_SETUP_B 0x5846B7u   /* e8 54 d5 23 00   call 0x7C1C10 (saved game) */
 #define GS_PENDING_MS 600000      /* a session set-up this long after the last countdown tick is not that match. Was 30 s
                                    * until core v25 (IRoN 1.3): on 2026-12-01 an 8-player load reached the set-up 39 s after the
                                    * countdown (one player 38 s behind at the first sync point), so an agreed match would
@@ -120,6 +123,7 @@ void *gs_xml_back __asm__("gs_xml_back");
 void gs_at_setup(void) __asm__("gs_at_setup");
 void gs_xml_name(void **slot) __asm__("gs_xml_name");
 
+static void td_playback(int playing, int is_short); /* turndelay.c */
 static unsigned char *gs_at(unsigned va) { return gs_exe + (va - 0x400000u); }
 
 /* ---------------------------------------------------------------- the 13 files */
@@ -840,16 +844,25 @@ static int gs_others(void)
  * (2026-12-14, user: a player said IRoN "messed up the replays"; core v32). A recording (.rcx) re-runs the match's
  * commands through the simulation, so it plays back right only under the rules the match ran with. Before, a recording
  * opened from the menu took the rule for a game alone ([gamefix] Solo=1: the fixes), so every recording of a match
- * with players without IRoN played back wrong. Now: when the game writes a .rcx (at the match's end, fix D's
+ * with players without IRoN played back wrong. Now: when the game writes a .rcx (at the match's start and end, fix D's
  * c_finish_recording), the rules then loaded are noted in ronfix\recordings.txt ("<mode><TAB><file name>"; mode =
- * "original", "rules <N>" or "pack <N>"); when one is loaded (the game record's string +0x53C, length +0x544: the
- * branch of 0x584637), its note decides, and a recording IRoN has no note of (from another PC, older than this, renamed)
- * plays as the original game, as most matches are played. A note for other fixes than this core's (another IRoN
- * version) cannot be played right: the original game, and the log says so. */
+ * "original", "rules <N>" or "pack <N>"); when one is played back its note decides, and a recording IRoN has no note
+ * of (from another PC, older than this, renamed) plays as the original game, as most matches are played, unless its
+ * own turns show that everybody had IRoN (gs_rec_short below). A note for other fixes than this core's (another IRoN
+ * version) cannot be played right: the original game, and the log says so.
+ * Core v33 (2026-12-21; a player: every replay still wrong in 2.2, other nations than in the match): v32 looked for the
+ * recording's name in the game record's string +0x53C. That one names a SAVED GAME; it is empty in every playback, so no
+ * recording was ever recognised and all of them kept the rule for a game alone. The recording being played is named by
+ * the file manager 0xE8F7A8 +0x2C (N_load_game_state_file 0x953710 puts it there), and C_load_recorded_game_session
+ * 0x586EA0 sets bit 0x10 of the game record's +0x820 before the session set-up. Both are looked at. */
+#define GS_VA_RECORD 0xC061ECu  /* -> the game record */
+#define GS_VA_FILEMGR 0xE8F7A8u /* the recordings' file manager; +0x2C the recording being played (a game string) */
+#define GS_VA_FRAME_MS 0xAFC4A4u /* milliseconds per frame, by game speed (the game record's byte +0x29) */
 static int lr_read(const void *ref, WCHAR *out, int cap); /* lobbyrow.c */
 static char gs_rec_index[MAX_PATH + 32];
 static int (*gs_rec_next)(DWORD *sp);
-static int gs_rec_on;
+static int gs_rec_on;    /* what the game writes is noted */
+static int gs_rec_known; /* the game's code that loads a recording is as expected: a playback is recognised */
 static WCHAR gs_rec_last[MAX_PATH];
 
 /* the file name of a path to a recording (*.rcx), lower case; 0 = not a recording */
@@ -941,21 +954,122 @@ static int gs_rec_mode(const WCHAR *base)
 		HeapFree(GetProcessHeap(), 0, t);
 	return found;
 }
-/* a recording is being loaded: its file name (lower case); 0 = no file, or a saved game */
-static int gs_rec_loading(WCHAR *base)
+/* a recording is being played: its path ("" = not readable); 0 = a new game or a saved one */
+static int gs_rec_loading(WCHAR *path)
 {
-	unsigned char *rec = 0;
-	unsigned short len = 0;
-	WCHAR path[MAX_PATH];
-	return gs_rec_on && safe_read(gs_at(0x00C061EC), &rec, 4) && rec && safe_read(rec + 0x544, &len, 2) && len &&
-	       lr_read(rec + 0x53C, path, MAX_PATH) && gs_rec_base(path, base, MAX_PATH);
+	unsigned char *rec = 0, playing = 0;
+	WCHAR base[MAX_PATH];
+	path[0] = 0;
+	if (!gs_rec_known)
+		return 0;
+	if (lr_read(gs_at(GS_VA_FILEMGR + 0x2C), path, MAX_PATH) && gs_rec_base(path, base, MAX_PATH))
+		return 1;
+	path[0] = 0;
+	return safe_read(gs_at(GS_VA_RECORD), &rec, 4) && rec && safe_read(rec + 0x820, &playing, 1) && (playing & 0x10);
+}
+
+/* The turns a recorded multiplayer match was played with, read from the file. Its end is a chain of command packages,
+ * one per player and turn: u32 frame, u32 player, u32 1 (0 from a player who has left), u32 turn, u16 size, the commands
+ * (reverse/replay-format.md). Returns the usual distance between two turns in frames and the number of players in *who;
+ * 0 = no such chain (a single-player recording, or damaged). The usual one, not the smallest: one original match of
+ * 2026-09-10 has 16 turns of 2 frames among 9,108 of 6. */
+static int gs_rec_turn(const unsigned char *d, DWORD n, int *who)
+{
+	volatile int gaps[64]; /* volatile: a plain loop becomes a call to memset, which the core does not have */
+	for (DWORD s = 0x300; s + 18 <= n; s++) {
+		if (d[s + 8] != 1 || d[s + 9] || d[s + 10] || d[s + 11] || *(const unsigned *)(d + s) >= 20 || *(const unsigned *)(d + s + 4) > 7 ||
+		    *(const unsigned short *)(d + s + 16) >= 500)
+			continue;
+		unsigned last = *(const unsigned *)(d + s), mask = 0;
+		int count = 0, best = 0;
+		DWORD r = s;
+		for (int g = 0; g < 64; g++)
+			gaps[g] = 0;
+		while (r + 18 <= n) {
+			unsigned at = *(const unsigned *)(d + r), from = *(const unsigned *)(d + r + 4), size = *(const unsigned short *)(d + r + 16);
+			if (from > 7 || size > 8000 || *(const unsigned *)(d + r + 8) > 1 || at < last || at - last > 2000)
+				break;
+			if (at - last < 64)
+				gaps[at - last]++;
+			last = at, mask |= 1u << from, count++;
+			r += 18 + size;
+		}
+		if (count < 64 && (r != n || count < 3))
+			continue; /* bytes that only looked like a package */
+		for (int g = 1; g < 64; g++)
+			if (gaps[g] > (best ? gaps[best] : 0))
+				best = g;
+		*who = 0;
+		for (int i = 0; i < 8; i++)
+			*who += mask >> i & 1;
+		return best;
+	}
+	return 0;
+}
+/* the recording's bytes, unpacked (a gzip file; one the game never finished is not packed); 0 = not readable */
+static unsigned char *gs_rec_read(const WCHAR *path, DWORD *size)
+{
+	HANDLE heap = GetProcessHeap(), f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+	if (f == INVALID_HANDLE_VALUE)
+		return 0;
+	DWORD n = GetFileSize(f, NULL), got = 0;
+	unsigned char *b = n != INVALID_FILE_SIZE && n > 0x300 && n < 0x8000000 ? HeapAlloc(heap, 0, n) : 0, *o = 0;
+	if (b && (!ReadFile(f, b, n, &got, NULL) || got != n))
+		HeapFree(heap, 0, b), b = 0;
+	CloseHandle(f);
+	if (!b || b[0] != 0x1F || b[1] != 0x8B) {
+		*size = n;
+		return b;
+	}
+	DWORD m = *(const DWORD *)(b + n - 4); /* the packed size at the end of the file, checked by inflate_all */
+	if (b[2] == 8 && !b[3] && m > 0x300 && m < 0x10000000 && (o = HeapAlloc(heap, 0, m)) && !inflate_all(b + 10, n - 18, o, m))
+		HeapFree(heap, 0, o), o = 0;
+	HeapFree(heap, 0, b);
+	*size = m;
+	return o;
+}
+/* The recording is of a match with IRoN's short command delay (turndelay.c), which starts only when every player has
+ * IRoN: 1 when its turns are shorter than the original game ever makes them with that many players, 80 ms per player and
+ * at least 400, at most 600 (checked on 2,073 recordings of this PC: true for the IRoN ones only). A match with the
+ * short delay whose turns never were shorter (slow connections) has the original game's turns: nothing to change. */
+static int gs_rec_short(const WCHAR *path)
+{
+	unsigned char *rec = 0, flags = 0, speed = 0;
+	unsigned ms = 0;
+	DWORD n = 0;
+	int who = 0;
+	if (!path[0] || !safe_read(gs_at(GS_VA_RECORD), &rec, 4) || !rec || !safe_read(rec + 0x820, &flags, 1) || !(flags & 4) /* not multiplayer */ ||
+	    !safe_read(rec + 0x29, &speed, 1) || speed > 3 || !safe_read(gs_at(GS_VA_FRAME_MS + 4u * speed), &ms, 4) || !ms || ms > 1000)
+		return 0;
+	unsigned char *d = gs_rec_read(path, &n);
+	if (!d) {
+		logline("GAMEPLAY recording: the file could not be read, its turns are not known");
+		return 0;
+	}
+	int turn = gs_rec_turn(d, n, &who);
+	HeapFree(GetProcessHeap(), 0, d);
+	unsigned floor_ms = who * 80 < 400 ? 400 : who * 80 > 600 ? 600 : (unsigned)who * 80;
+	int is_short = turn && turn < (int)((floor_ms + ms - 1) / ms);
+	logline("GAMEPLAY recording: %d players, turns of %d frames of %u ms: %s", who, turn, ms,
+	        !turn ? "not readable" : is_short ? "IRoN's short command delay, every player had IRoN" : "the game's own");
+	return is_short;
+}
+/* the code that opens a recording is the code this was read from */
+static int gs_rec_code(void)
+{
+	return readable(gs_at(0x586ECC), 0xB0) && bytes_are(gs_at(0x586ECC), "b9") && gs_abs(0x586ECD, GS_VA_FILEMGR) &&
+	       bytes_are(gs_at(0x586EDB), "e830c83c0085c0") && bytes_are(gs_at(0x586F70), "808e2008000010") &&
+	       readable(gs_at(0x953717), 0x30) && bytes_are(gs_at(0x953717), "8d7718") && bytes_are(gs_at(0x95373B), "568d4f2ce8");
 }
 /* at start-up: the notes' file, and the hook's part (the CreateFileW hook of uiscale.c) */
 static void gs_rec_init(void)
 {
 	wsprintfA(gs_rec_index, "%sronfix\\recordings.txt", dir);
+	gs_rec_known = gs_rec_code();
+	if (!gs_rec_known)
+		logline("GAMEPLAY recordings: not recognised (unexpected code where the game loads one): a recording plays back as a game alone");
 	if (!uis_cf_attach()) {
-		logline("GAMEPLAY recordings: their rules are not noted (Windows' CreateFileW is not as expected): a recording plays back as a game alone");
+		logline("GAMEPLAY recordings: their rules are not noted (Windows' CreateFileW is not as expected)");
 		return;
 	}
 	gs_rec_next = uis_cf_more;
@@ -983,24 +1097,30 @@ static int gs_needed(const char **why)
 		*why = buf;
 		return GS_M_ORIG;
 	}
+	/* a playback needs the turns of its match too (turndelay.c): also after a match that left the short ones in place */
+	WCHAR path[MAX_PATH], rec[MAX_PATH];
+	int others = gs_others(), playing = !others && gs_rec_loading(path), is_short = playing && gs_rec_short(path);
+	td_playback(playing, is_short);
 	if (!gs_ready && !gs_rules_ready) {
 		*why = gs_switch ? gs_not : gs_rnot;
 		return GS_M_ORIG;
 	}
-	if (gs_others()) {
+	if (others) {
 		*why = "other players are connected, but no start countdown was seen in a lobby";
 		return GS_M_ORIG;
 	}
-	WCHAR rec[MAX_PATH];
-	if (gs_rec_loading(rec)) {
-		int m = gs_rec_mode(rec);
+	if (playing) {
+		int m = gs_rec_base(path, rec, MAX_PATH) ? gs_rec_mode(rec) : -1, noted = m != -1;
+		if (!noted && is_short)
+			m = GS_M_RULES; /* everybody had IRoN; the short delay is on by default since 2.0, as the fixes are */
 		if (m == GS_M_RULES && gs_rules_ready)
-			*why = "a recording, noted as played with the IRoN gameplay fixes";
+			*why = noted ? "a recording, noted as played with the IRoN gameplay fixes"
+			             : "a recording IRoN has no note of, but every player had IRoN: played with the gameplay fixes";
 		else if (m == GS_M_PACK && gs_ready)
 			*why = "a recording, noted as played with the gameplay pack";
 		else {
 			*why = m == GS_M_ORIG ? "a recording, noted as played with the original game"
-			     : m == -1      ? "a recording IRoN has no note of (another PC's, or older): played as the original game"
+			     : m == -1      ? "a recording IRoN has no note of (another PC's, or older than 2.2): played as the original game"
 			     : m == -2      ? "a recording noted with other gameplay fixes than this IRoN's: it cannot play back right; the original game"
 			                    : "a recording of fixes this PC cannot load now: the original game";
 			m = GS_M_ORIG;

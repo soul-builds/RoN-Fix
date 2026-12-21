@@ -339,7 +339,7 @@ try {
 	foreach ($f in $art) { [IO.File]::WriteAllText($f, 'x') }
 	[IO.File]::WriteAllText("$hi\my-notes.txt", 'mine')
 
-	$code = Run @('--restore', "`"$g`"")
+	$code = Run @('--restore', "`"$g`"", '--no-shortcut') # or the player's real Steam shortcuts get Steam's icon back
 	Check ($code -eq 0) "restore: exit 0 ($lastmsg)"
 	$left = @($art | Where-Object { Test-Path $_ })
 	Check ($left.Count -eq 0 -and -not (Test-Path "$hi\cursors") -and (Test-Path "$hi\my-notes.txt")) "restore: the art pack, its readme and IRoN's Options copies removed; the player's own file stays ($($left -join ', '))"
@@ -374,6 +374,60 @@ try {
 			}
 		} finally { if (-not $fp.HasExited) { $fp.Kill() }; $fp.Dispose() }
 	}
+
+	# the Community Balance Patch (CBP): every Install takes it off the PC. The rules themselves are covered by
+	# proxy\tests\cbpclean_tests.c; here the setup's part: a scratch Steam library (the Workshop's copy too), the
+	# player's folders (LOCALAPPDATA and APPDATA point into the scratch folder meanwhile), the order with the 4 GB
+	# setting, and what the setup says.
+	$lib = "$g\lib\steamapps"; $c = "$lib\common\Rise of Nations"; $ws = "$lib\workshop\content\287450"
+	$realLocal = $env:LOCALAPPDATA; $realRoam = $env:APPDATA
+	function Put($path, $text) { New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null; [IO.File]::WriteAllText($path, $text) }
+	function Txt($path) { if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { $null } }
+	try {
+		$env:LOCALAPPDATA = "$g\local"; $env:APPDATA = "$g\roam"
+		New-Item -ItemType Directory -Force $c, $env:LOCALAPPDATA, $env:APPDATA | Out-Null
+		foreach ($f in $orig.Keys) { Copy-Item "$g\$f" $c }
+		$marked = "<?xml version=`"1.0`"?>`r`n<ROOT>`r`n<!-- CBP Alpha 11 -->`r`n</ROOT>`r`n"
+		$clean = "<?xml version=`"1.0`"?>`r`n<ROOT>`r`n<!-- the game's own -->`r`n</ROOT>`r`n"
+		# CBP's setup (a .NET program: the CLR header's directory entry is set) in the launcher's place
+		Move-Item "$c\patriots.exe" "$c\patriots.exe (original)"
+		$pe = New-Object byte[] 512; $pe[0] = 0x4D; $pe[1] = 0x5A; $pe[0x3C] = 0x80; $pe[0x80] = 0x50; $pe[0x81] = 0x45
+		$pe[0x98] = 0x0B; $pe[0x99] = 0x01; $pe[0x98 + 96 + 14 * 8 + 1] = 0x20
+		[IO.File]::WriteAllBytes("$c\patriots.exe", $pe)
+		foreach ($f in 'CBPLauncher.exe', 'CBPSetupGUI.exe', 'riseofnations_CBP.exe', 'CBP.delta', 'Data\CBPa11_help.xml', 'mods\Community Balance Patch\a.txt', 'CBP\logs\a.log') { Put "$c\$f" 'cbp' }
+		Put "$c\version.txt" '2.11.00.00'; Put "$c\readme.txt" 'mine'; Put "$c\mods\OtherMod\z.txt" 'another mod'
+		Put "$c\Data\help.xml" $marked; Put "$c\CBP\Original files\help.xml" $clean
+		Put "$c\Data\unitrules.xml" $marked # changed by CBP, no clean copy
+		$row = ' 0          "Community Balance/Bugfix Patch (CBP)"     1          {0}       No      0           0            76561198000000007   2287791153' + "`r`n" +
+		       ' 1          "Some Other Mod"                           2          Yes       No      0           0            76561198000000001   1111111111' + "`r`n"
+		[IO.File]::WriteAllText("$c\mods\mod-status.txt", ($row -f 'Yes'), (New-Object Text.UnicodeEncoding $false, $false))
+		foreach ($f in '2287791153\CBPLauncher.exe', '2287791153\Community Balance Patch\Data\x.xml', '2528425253\CBPSetup.exe') { Put "$ws\$f" 'cbp' }
+		Put "$ws\1111111111\a.txt" 'another mod'
+		Put "$env:LOCALAPPDATA\MHLoppy\CBPLauncher.exe_Url_abc\0.6.9.5\user.config" 'cbp'
+		$dat = "$env:APPDATA\Microsoft Games\Rise of Nations\PlayerProfile\Me.dat"
+		Put $dat '<ROOT><LAST_GAME_NAME>#ICON169 my room</LAST_GAME_NAME></ROOT>'
+
+		$code = Run @('--install', "`"$c`"", '--no-shortcut')
+		Check ($code -eq 0 -and $lastmsg -match 'is installed' -and $lastmsg -match 'CBP\) was removed, but' -and $lastmsg -match 'verify') "CBP: installed, and the setup says that a file CBP changed has no clean copy ($lastmsg)"
+		$left = @('CBPLauncher.exe', 'CBPSetupGUI.exe', 'riseofnations_CBP.exe', 'CBP.delta', 'version.txt', 'Data\CBPa11_help.xml', 'mods\Community Balance Patch', 'patriots.exe (original)' | Where-Object { Test-Path -LiteralPath "$c\$_" })
+		Check ($left.Count -eq 0) "CBP: its files leave the game folder ($($left -join ', '))"
+		Check ((Txt "$c\Data\help.xml") -eq $clean -and (Txt "$c\Data\unitrules.xml") -eq $marked -and (Test-Path "$c\CBP\Original files\help.xml")) 'CBP: a game file comes back from its backup; one without a clean copy stays, and so do the backups'
+		Check ((Txt "$c\readme.txt") -eq 'mine' -and (Txt "$c\mods\OtherMod\z.txt") -eq 'another mod' -and (Txt "$ws\1111111111\a.txt") -eq 'another mod') 'CBP: the player''s own files and other mods stay, on the Workshop side too'
+		Check (-not (Test-Path "$ws\2287791153") -and -not (Test-Path "$ws\2528425253")) 'CBP: both of its Workshop folders are gone'
+		Check ([IO.File]::ReadAllText("$c\mods\mod-status.txt", [Text.Encoding]::Unicode) -eq ($row -f 'No ')) 'CBP: its row of the game''s mod list is off, the other mod''s row is unchanged'
+		Check (-not (Test-Path "$env:LOCALAPPDATA\MHLoppy") -and (Txt $dat) -eq '<ROOT><LAST_GAME_NAME>my room</LAST_GAME_NAME></ROOT>') 'CBP: its settings and its icon in the player''s profile are gone'
+		Check ((Laa "$c\patriots.exe") -and (SumOk "$c\patriots.exe") -and (Get-Item "$c\patriots.exe").Length -eq (Get-Item "$g\patriots.exe").Length) 'CBP: the game''s own launcher is back, with the 4 GB flag'
+
+		# Steam's file check puts the last file right: the next install finishes, and the one after it has nothing to say
+		Put "$c\Data\unitrules.xml" $clean
+		$code = Run @('--install', "`"$c`"", '--no-shortcut')
+		Check ($code -eq 0 -and $lastmsg -match 'CBP\) was removed from this PC' -and -not (Test-Path "$c\CBP")) "CBP: the next install removes its backups too ($lastmsg)"
+		$code = Run @('--install', "`"$c`"", '--no-shortcut')
+		Check ($code -eq 0 -and $lastmsg -match 'is installed' -and $lastmsg -notmatch 'CBP') "CBP: once it is gone, an install does not mention it ($lastmsg)"
+		$code = Run @('--restore', "`"$c`"", '--no-shortcut')
+		$same = $true; foreach ($f in $orig.Keys) { if ((Get-Sha "$c\$f") -ne $orig[$f]) { $same = $false; "  differs: $f" } }
+		Check ($code -eq 0 -and $same) 'CBP: after a restore the game''s own files are byte for byte the originals, the launcher too'
+	} finally { $env:LOCALAPPDATA = $realLocal; $env:APPDATA = $realRoam }
 
 	# another game build: refused, nothing changed
 	$b = [IO.File]::ReadAllBytes("$g\riseofnations.exe"); $e = [BitConverter]::ToInt32($b, 0x3C); $b[$e + 8] = $b[$e + 8] -bxor 1

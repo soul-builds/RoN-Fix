@@ -1123,18 +1123,24 @@ static int uis_cur_install(void)
  * (C_read_graphics_options_from_ui 0x0082F320): a new interface size makes the game rebuild its interface by its own
  * call (the byte 0xCAE5FA set at the check 0x0082FCD4; at the call 0x0082FCEF DL cleared, so no "keep this
  * resolution?", and the byte cleared again); the mode set inside the rebuild ends in d3dgl 0x1001B430, whose size guard
- * sets the new scale. A new cursor size empties d3dgl's cursor cache. Both are saved in ronfix.ini ([display]). */
+ * sets the new scale. A new cursor size empties d3dgl's cursor cache. Both are saved in ronfix.ini ([display]).
+ * Core v33: a third dropdown, the Graphics level (gfxfix.c), in the tab's middle column under the game's own
+ * Anti-Aliasing checkbox (the right column ends where the Notifications box starts); it applies at once. */
 static char uis_ini[MAX_PATH];
 static WCHAR uis_opt_xml[MAX_PATH], uis_help_xml[MAX_PATH], uis_sink_help[MAX_PATH], uis_sink_str[MAX_PATH];
 static int uis_opt_on, uis_opt_rescale, uis_opt_weset, uis_opt_filled, uis_opt_swapped, uis_help_reads, uis_help_sunk;
-static unsigned char *uis_opt_combo[2]; /* the interface / cursor dropdowns of the tab now open */
-static int uis_opt_shown[2];            /* the values they were filled with: only a value the player changed counts */
+static unsigned char *uis_opt_combo[3]; /* the interface / cursor / graphics dropdowns of the tab now open */
+static int uis_opt_shown[3];            /* the values they were filled with: only a value the player changed counts */
 static const int uis_ui_steps[5] = {100, 125, 150, 175, 200}, uis_cur_steps[6] = {75, 100, 125, 150, 175, 200};
 static const WCHAR *const uis_ui_text[5] = {L"Interface: normal", L"Interface: 1.25x", L"Interface: 1.5x", L"Interface: 1.75x",
                                             L"Interface: 2x"};
 static const WCHAR *const uis_cur_text[6] = {L"Cursor: small", L"Cursor: normal", L"Cursor: 1.25x", L"Cursor: 1.5x",
                                              L"Cursor: 1.75x", L"Cursor: 2x"};
-static unsigned char uis_gs[16][0x14]; /* game strings: [0..4] interface, [5..10] cursor, [11] / [12] the names */
+/* the Graphics levels 0..2 as the values 1000..1002 (apart from the sizes' percent values) */
+#define UIS_GFX_V 1000
+static const WCHAR *const uis_gfx_text[3] = {L"Graphics: normal", L"Graphics: sharper", L"Graphics: sharper + SMAA"};
+static unsigned char uis_gs[20][0x14]; /* game strings: [0..4] interface, [5..10] cursor, [11] / [12] / [16] the names,
+                                        * [13..15] graphics */
 
 /* a game string (0x14 bytes) holding its text inline (flag bit 0), as the core builds them */
 static unsigned char *uis_gstr(int k, const WCHAR *text)
@@ -1197,11 +1203,22 @@ static int uis_write_file(const char *path, const char *data, DWORD n)
 static const char uis_layout_ins[] = "\r\n\t\t\t<POSITIONING x=\"530\" y=\"88\" inc_y=\"24\">"
                                      "\r\n\t\t\t\t<COMBOBOX name=\"ronfix_uiscale\" id=\"7301\" width=\"220\" height=\"22\"/>"
                                      "\r\n\t\t\t\t<COMBOBOX name=\"ronfix_cursor\" id=\"7302\" width=\"220\" height=\"22\"/>"
+                                     "\r\n\t\t\t</POSITIONING>"
+                                     "\r\n\t\t\t<POSITIONING x=\"300\" y=\"112\" inc_y=\"24\">"
+                                     "\r\n\t\t\t\t<COMBOBOX name=\"ronfix_graphics\" id=\"7303\" width=\"220\" height=\"22\"/>"
                                      "\r\n\t\t\t</POSITIONING>";
 static const char uis_help_ins[] = "\r\n\t\t\t<ENTRY name=\"RONFIX_UISCALE\">\r\n\t\t\t\t<STRING>IRoN: draws the menus, panels and "
                                    "text larger on big screens while the 3D view stays sharp. Sizes that do not fit this screen "
                                    "are greyed out.</STRING>\r\n\t\t\t</ENTRY>\r\n\t\t\t<ENTRY name=\"RONFIX_CURSOR\">\r\n\t\t\t\t"
-                                   "<STRING>IRoN: the size of the mouse pointer.</STRING>\r\n\t\t\t</ENTRY>";
+                                   "<STRING>IRoN: the size of the mouse pointer.</STRING>\r\n\t\t\t</ENTRY>\r\n\t\t\t"
+                                   "<ENTRY name=\"RONFIX_GRAPHICS\">\r\n\t\t\t\t<STRING>IRoN: a sharper picture of the 3D world (buildings, "
+                                   "units, the land). SMAA also smooths edges, in place of the game's own Anti-Aliasing. Menus "
+                                   "and text stay as they are.</STRING>\r\n\t\t\t</ENTRY>";
+/* presets.c's name box in the lobby (an EDITBOX: the game looks its help up by name, SETUPWIN/EDITBOX/<name>, and
+ * without an entry shows "Text needed ..."; live 2026-12-20). Put in the same help copy, whether presets are on or not
+ * (an entry for a control that is not there is never read). */
+static const char uis_help_setup_ins[] = "\r\n\t\t\t<ENTRY name=\"RONFIX_PRESET_NAME\">\r\n\t\t\t\t<STRING>IRoN: the name for a new preset of "
+                                         "these options. Type it, then choose Save in the Preset list above.</STRING>\r\n\t\t\t</ENTRY>";
 /* the two copies the game is handed; 1 = the layout copy is there (the help copy is optional) */
 static int uis_opt_files(void)
 {
@@ -1225,6 +1242,12 @@ static int uis_opt_files(void)
 	src = (char *)uis_read_file(p, &n), o = 0;
 	if (src)
 		o = uis_insert_after(src, n, "<OPTIONSWIN>|<COMBOBOX>|<ENTRY name=\"FULLSCREEN\">", "</ENTRY>", uis_help_ins, "RONFIX_UISCALE", &on);
+	DWORD on2 = 0;
+	char *o2 = o ? uis_insert_after(o, on, "<SETUPWIN>|<EDITBOX>|<ENTRY name=\"CHAT_SEND\">", "</ENTRY>", uis_help_setup_ins, "RONFIX_PRESET_NAME", &on2) : 0;
+	if (o2) {
+		HeapFree(GetProcessHeap(), 0, o);
+		o = o2, on = on2;
+	}
 	wsprintfA(q, "%sronfix\\help-ronfix.xml", dir);
 	if (o && uis_write_file(q, o, on))
 		MultiByteToWideChar(CP_ACP, 0, q, -1, uis_help_xml, MAX_PATH);
@@ -1292,7 +1315,8 @@ static unsigned char *uis_opt_find(unsigned char *pane, int which)
 	void **vt = 0;
 	if (!pane || !safe_read(pane, &vt, 4) || !vt)
 		return 0;
-	unsigned char *g = which ? uis_gstr(12, L"ronfix_cursor") : uis_gstr(11, L"ronfix_uiscale");
+	unsigned char *g = which == 2 ? uis_gstr(16, L"ronfix_graphics") : which ? uis_gstr(12, L"ronfix_cursor") :
+	                   uis_gstr(11, L"ronfix_uiscale");
 	return ((uis_find_fn)vt[0x68 / 4])(pane, g, -1, 0);
 }
 static int uis_nearest(const int *steps, int n, int x)
@@ -1330,6 +1354,19 @@ static void uis_opt_fill(unsigned char *combo, int cursor, int cur, float fit)
 			*(DWORD *)(arr[i] + 0x38) |= 4; /* greyed, as the resolution list greys modes */
 	*(int *)(combo + 0x568) = cur;
 }
+/* the Graphics dropdown: its three levels (only "normal" when d3dgl.dll is not the known build) */
+static void uis_opt_fill_gfx(unsigned char *combo, int cur)
+{
+	typedef void(__attribute__((fastcall)) * clear_fn)(void *);
+	typedef int(THISCALL * add_fn)(void *, void *, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
+	((clear_fn)UIS_EX(0x00526cd0))(combo);
+	const DWORD *col = (const DWORD *)UIS_EX(0x00ebea04);
+	int n = gfx_available() ? 3 : 1;
+	for (int i = 0; i < n; i++)
+		((add_fn)UIS_EX(0x00526fa0))(combo, uis_gstr(13 + i, uis_gfx_text[i]), UIS_GFX_V + i, col[0], col[1], col[2], col[0],
+		                             col[1], col[2], 0, 0);
+	*(int *)(combo + 0x568) = n > 1 ? cur : UIS_GFX_V;
+}
 static DWORD uis_opt_setup_enter(struct uis_regs *r, DWORD *sp)
 {
 	(void)sp;
@@ -1338,8 +1375,9 @@ static DWORD uis_opt_setup_enter(struct uis_regs *r, DWORD *sp)
 static void uis_opt_setup_leave(struct uis_regs *r, DWORD pane)
 {
 	(void)r;
-	unsigned char *ui = uis_opt_find((unsigned char *)pane, 0), *cu = uis_opt_find((unsigned char *)pane, 1);
-	uis_opt_combo[0] = ui, uis_opt_combo[1] = cu;
+	unsigned char *ui = uis_opt_find((unsigned char *)pane, 0), *cu = uis_opt_find((unsigned char *)pane, 1),
+	              *gx = uis_opt_find((unsigned char *)pane, 2);
+	uis_opt_combo[0] = ui, uis_opt_combo[1] = cu, uis_opt_combo[2] = gx;
 	float s = uis_session > 1 ? uis_session : 1;
 	/* the size in effect is shown (at a screen too small for the asked one, "normal"); a plain OK must not turn that
 	 * into the setting (2026-12-03: at 1920 x 1080 an OK saved the asked 1.25 as 1) */
@@ -1349,10 +1387,13 @@ static void uis_opt_setup_leave(struct uis_regs *r, DWORD pane)
 		uis_opt_fill(ui, 0, uis_opt_shown[0], uis_fit());
 	if (cu)
 		uis_opt_fill(cu, 1, uis_opt_shown[1], 99);
+	uis_opt_shown[2] = UIS_GFX_V + gfx_level;
+	if (gx)
+		uis_opt_fill_gfx(gx, uis_opt_shown[2]);
 	if (++uis_opt_filled <= 3)
-		logline("UISCALE Options: the Graphics tab's size dropdowns %s / %s (layout copy read %d, help copy read %d, help writes kept "
-		        "out %d; cursors loaded at size %u)", ui ? "filled" : "NOT FOUND", cu ? "filled" : "NOT FOUND", uis_opt_swapped,
-		        uis_help_reads, uis_help_sunk, uis_cur_swapped);
+		logline("UISCALE Options: the Graphics tab's size dropdowns %s / %s, graphics %s (layout copy read %d, help copy read %d, "
+		        "help writes kept out %d; cursors loaded at size %u)", ui ? "filled" : "NOT FOUND", cu ? "filled" : "NOT FOUND",
+		        gx ? "filled" : "NOT FOUND", uis_opt_swapped, uis_help_reads, uis_help_sunk, uis_cur_swapped);
 }
 static void uis_opt_save(void)
 {
@@ -1368,8 +1409,15 @@ static void uis_opt_save(void)
 /* the two dropdowns read back: 1 = the interface size changed */
 static int uis_opt_read(unsigned char *pane)
 {
-	unsigned char *ui = uis_opt_find(pane, 0), *cu = uis_opt_find(pane, 1);
+	unsigned char *ui = uis_opt_find(pane, 0), *cu = uis_opt_find(pane, 1), *gx = uis_opt_find(pane, 2);
 	int changed = 0, rescale = 0;
+	if (gx) { /* the Graphics level: at once, saved by gfxfix.c */
+		int v = *(int *)(gx + 0x568);
+		if (v >= UIS_GFX_V && v <= UIS_GFX_V + 2 && v != uis_opt_shown[2]) {
+			uis_opt_shown[2] = v;
+			gfx_set_level(v - UIS_GFX_V);
+		}
+	}
 	char a[16], b[16];
 	if (ui) {
 		int v = *(int *)(ui + 0x568);
@@ -1440,7 +1488,7 @@ static DWORD uis_commit_enter(struct uis_regs *r, DWORD *sp)
 {
 	(void)sp;
 	unsigned char *c = (unsigned char *)r->ecx;
-	if (!c || (c != uis_opt_combo[0] && c != uis_opt_combo[1]))
+	if (!c || (c != uis_opt_combo[0] && c != uis_opt_combo[1] && c != uis_opt_combo[2]))
 		return 0;
 	DWORD tid = GetCurrentThreadId();
 	if ((uis_lv_tid && tid != uis_lv_tid) || uis_lv_n >= 48)
@@ -1451,7 +1499,7 @@ static DWORD uis_commit_enter(struct uis_regs *r, DWORD *sp)
 	if (i >= 0 && i < rows) {
 		int v = *(int *)(*(unsigned char **)(c + 0x510) + 0x34 + i * 0x40);
 		for (int k = 0; k < 6; k++)
-			if (v == uis_cur_steps[k] || (k < 5 && v == uis_ui_steps[k]))
+			if (v == uis_cur_steps[k] || (k < 5 && v == uis_ui_steps[k]) || (k < 3 && v == UIS_GFX_V + k))
 				uis_commit_v = v;
 	}
 	return 1;

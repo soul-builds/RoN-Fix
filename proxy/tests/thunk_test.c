@@ -184,12 +184,16 @@ static void test_g3(void)
 #include "steam_tests.c"
 #include "rfx_tests.c"
 #include "lobbyfix_tests.c"
+#include "maplist_tests.c"
+#include "presets_tests.c"
 #include "steaminfo_tests.c"
+#include "cbp_tests.c"
 #include "oos_tests.c"
 #include "ghostroom_tests.c"
 #include "joinfix_tests.c"
 #include "soundfix_tests.c"
 #include "uiscale_tests.c"
+#include "gfxfix_tests.c"
 #include "soundpack_tests.c"
 #include "taunts_tests.c"
 #include "turndelay_tests.c"
@@ -212,7 +216,10 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_mirror();
 	test_rfx();
 	test_lobbyfix();
+	test_maplist();
+	test_presets();
 	test_steaminfo();
+	test_cbp();
 	test_oos();
 	test_match_lines();
 	test_ghostroom();
@@ -222,6 +229,7 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_mixrate();
 	test_defaults();
 	test_uiscale();
+	test_gfxfix();
 	test_soundpack();
 	test_taunts();
 	test_turndelay();

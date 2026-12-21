@@ -547,6 +547,7 @@ static int consent_now(const WCHAR *dir)
 }
 
 #include "graphics.c"
+#include "../proxy/cbp_clean.h" /* the Community Balance Patch taken off the PC on every Install (user, 2026-12-20) */
 #include "packs.c" /* the interface art pack: downloaded from soul-builds/IRoN-packs when the box is ticked */
 #include "taunts.c" /* the Rise of Babel taunts: downloaded from soul-builds/IRoN-packs when the box is ticked */
 #include "bans.c" /* the ban list: what the "Banned players" window shows and edits */
@@ -706,7 +707,22 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 	WritePrivateProfileStringW(L"ronfix", L"Off", L"0", p);
 	if (logs >= 0)
 		WritePrivateProfileStringW(L"upload", L"Consent", logs ? L"1" : L"0", p);
-	/* 4. memory: 4 GB */
+	/* 4. the Community Balance Patch (CBP) is taken off this PC (the user, 2026-12-20: every IRoN installation removes
+	 * it; proxy/cbp_clean.h has the rules): its files in the game folder, the game files it changed put back from its
+	 * backups, its rows of the game's mod list off, its settings and profile icons, and the Workshop's copy. The core
+	 * ends the Workshop subscription at the next game start. Before the 4 GB setting, which then also covers the
+	 * game's own launcher when it came back from CBP's copy. */
+	struct cbp_result cbp = { 0 };
+	cbp_clean_game(dir, &cbp);
+	cbp_clean_user(&cbp);
+	cbp_clean_workshop(dir, &cbp);
+	const WCHAR *cbp_note = cbp.left ? L"\n\nThe Community Balance Patch (CBP) was removed, but some game files it changed have no clean copy: "
+	                                   L"in Steam, open the game's Properties, Installed Files, and let Steam verify the game's files."
+	                      : (cbp.files || cbp.dirs || cbp.restored || cbp.modlist || cbp.profile)
+	                          ? L"\n\nThe Community Balance Patch (CBP) was removed from this PC: IRoN removes it on every install, "
+	                            L"and ends its Steam Workshop subscription at the next game start."
+	                          : L"";
+	/* 4b. memory: 4 GB */
 	int laa = set_laa(dir, L"riseofnations.exe", 1) && set_laa(dir, L"patriots.exe", 1);
 	/* 5. this setup as <game>\ronfix\RoN-Fix.exe + Start menu entry; the release number for the updater */
 	if (!selfpath[0])
@@ -728,9 +744,9 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 	/* 6. 0.12's better graphics (ReShade) is taken out: with the Steam overlay on it could stop the game at start */
 	const WCHAR *gfx_note = graphics_remove(dir) ? L"\n\nBetter graphics (ReShade) from RoN-Fix 0.12 was removed: with Steam's "
 	                                               L"overlay on it could stop the game from starting." : L"";
-	say(L"IRoN %ls is installed. Start Rise of Nations from Steam as usual.%ls%ls%ls", RONFIX_NAME,
+	say(L"IRoN %ls is installed. Start Rise of Nations from Steam as usual.%ls%ls%ls%ls", RONFIX_NAME,
 	    updates ? L" New versions download by themselves while you play and are used from the next start." : L" Automatic updates are off.",
-	    laa ? L"" : L"\n\n(The 4 GB memory setting could not be applied; everything else is in.)", gfx_note);
+	    laa ? L"" : L"\n\n(The 4 GB memory setting could not be applied; everything else is in.)", gfx_note, cbp_note);
 	return 0;
 }
 

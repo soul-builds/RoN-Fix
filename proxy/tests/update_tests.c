@@ -632,6 +632,8 @@ done:
 	copy(gdir, gdir_was, sizeof gdir);
 }
 
+#include "cbpclean_tests.c" /* the Community Balance Patch off the PC (cbp_clean.h, cbp_once) */
+
 /* ------------------------------------------------------------------ Steam's shortcuts get IRoN's icon (shortcuts.h)
  * On .url files in a scratch folder only: sc_folder is what sc_all runs on the real desktops and Start menu. */
 static int sc_text_has(const WCHAR *file, const char *part)
@@ -900,6 +902,7 @@ __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 	}
 	test_upload();
 	test_graphics();
+	test_cbp_clean();
 	test_shortcuts();
 	test_taunts_update();
 	char b[80];

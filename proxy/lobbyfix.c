@@ -358,10 +358,14 @@ static int lf_is_host(void)
 	unsigned flags = 0;
 	return lf_netsys_global && safe_read(lf_netsys_global, &ns, 4) && ns && safe_read(ns + NETSYS_FLAGS, &flags, 4) && (flags & 1);
 }
-/* SetupWin vtable +0x398 (thiscall: control, value; the game's returns 0, so the dropdown keeps its value) */
+static int ml_cmd(int control, int *value); /* maplist.c: the map list's rows in the Map Style combo */
+/* SetupWin vtable +0x398 (thiscall: control, value; the game's returns 0, so the dropdown keeps its value). Also
+ * installed for the map list alone ([lobby] BanEntry=0 or Fixes=0): Ban (IRoN) is then left out here. */
 static int THISCALL lf_cmd_hook(void *self, int control, int value)
 {
-	int slot = control >= 0 && control < 8;
+	if (ml_cmd(control, &value))
+		return 0; /* the map list's header, or its row while not the host: never for the game */
+	int slot = control >= 0 && control < 8 && lf_banentry && lf_enabled;
 	if (slot && value == LF_BAN_VALUE) {
 		if (!lf_is_host()) {
 			logline("LOBBY Ban (IRoN) chosen for slot %d while not the host: ignored", control);
