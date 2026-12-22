@@ -4,150 +4,481 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IRoN – the unofficial patch for Rise of Nations: Extended Edition</title>
-<meta name="description" content="Download IRoN, the unofficial patch for Rise of Nations: Extended Edition on Steam: fewer crashes, matches that keep going, lobby tools for hosts.">
+<meta name="description" content="Download IRoN, the free unofficial patch for Rise of Nations: Extended Edition on Steam: fewer crashes, matches that keep going, random that is really random, a map pool and bans for hosts, a bigger interface and a sharper picture.">
+<meta name="theme-color" content="#14181c">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://soul-builds.github.io/RoN-Fix/">
 <meta property="og:title" content="IRoN – the unofficial patch for Rise of Nations: Extended Edition">
-<meta property="og:description" content="Fewer crashes, matches that keep going, lobby tools for hosts. Installs in about a minute.">
-<meta property="og:image" content="https://soul-builds.github.io/RoN-Fix/iron.png">
+<meta property="og:description" content="Fewer crashes, matches that keep going, tools for hosts and a sharper game. Free, and installs in about a minute.">
+<meta property="og:image" content="https://soul-builds.github.io/RoN-Fix/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
-<style>
-  :root {
-    --bg: #f6f1ec; --card: #ffffff; --text: #241b17; --muted: #6b5d55; --line: #e4d9d0;
-    --accent: #a4441f; --accent-2: #7d2a14; --on-accent: #ffffff; --soft: #f1e4d9; --ring: #d27a3a;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #15100e; --card: #1f1815; --text: #f0e9e4; --muted: #b5a59b; --line: #3a2d27;
-      --accent: #d27a3a; --accent-2: #a4441f; --on-accent: #1a0f0a; --soft: #2a1f1a; --ring: #f0a463;
-    }
-  }
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  }
-  main { max-width: 680px; margin: 0 auto; padding: 40px 16px 32px; }
-  a { color: var(--accent); }
-  a:focus-visible, .btn:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
-  .hero { text-align: center; }
-  .hero img { width: 104px; height: 104px; border-radius: 22px; box-shadow: 0 6px 24px rgba(0, 0, 0, .28); }
-  h1 { font-size: 2.6rem; line-height: 1.1; margin: 18px 0 6px; letter-spacing: .02em; }
-  .tag { margin: 0 auto; max-width: 30em; color: var(--muted); font-size: 1.1rem; }
-  .get { text-align: center; margin: 30px 0 8px; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 10px; padding: 16px 30px; border-radius: 12px;
-    background: linear-gradient(180deg, var(--accent), var(--accent-2)); color: var(--on-accent);
-    font-size: 1.2rem; font-weight: 700; text-decoration: none; box-shadow: 0 4px 14px rgba(125, 42, 20, .35);
-  }
-  .btn:hover { filter: brightness(1.08); }
-  .btn svg { width: 22px; height: 22px; flex: none; }
-  .btn.small { font-size: 1.05rem; padding: 12px 22px; }
-  .meta { margin: 10px 0 0; color: var(--muted); font-size: .92rem; }
-  section.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin: 22px 0; }
-  h2 { font-size: 1.25rem; margin: 0 0 12px; }
-  ol { margin: 0; padding-left: 1.4em; }
-  ol li { margin: 0 0 10px; padding-left: .2em; }
-  ul { margin: 0; padding-left: 1.2em; }
-  ul li { margin: 0 0 6px; }
-  .note { margin: 14px 0 0; padding: 12px 14px; background: var(--soft); border-radius: 10px; font-size: .95rem; color: var(--muted); }
-  #test { border: 2px solid var(--accent); }
-  #test.flash { animation: flash 1.6s ease-out 1; }
-  @keyframes flash { from { box-shadow: 0 0 0 8px rgba(210, 122, 58, .45); } to { box-shadow: 0 0 0 0 rgba(210, 122, 58, 0); } }
-  .label { display: inline-block; font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
-           color: var(--on-accent); background: var(--accent); border-radius: 6px; padding: 2px 8px; vertical-align: 3px; margin-left: 6px; }
-  footer { text-align: center; color: var(--muted); font-size: .92rem; margin-top: 30px; }
-  footer p { margin: 6px 0; }
-  .fine { font-size: .85rem; }
-  @media (max-width: 420px) { h1 { font-size: 2.2rem; } .btn { width: 100%; justify-content: center; } }
-</style>
+<link rel="stylesheet" href="page.css">
 </head>
 <body>
-<main>
-  <header class="hero">
-    <img src="iron.png" alt="IRoN icon" width="104" height="104">
-    <h1>IRoN</h1>
-    <p class="tag">The unofficial patch for <strong>Rise of Nations: Extended Edition</strong> on Steam: fewer crashes, matches that keep going, lobby tools for hosts.</p>
-  </header>
+<!--
+  HOW TO UPDATE THIS PAGE FOR A RELEASE
+    1. The news strip: replace its links with this release's news.     search: NEW IN THIS VERSION
+    2. Features: one <article class="ft"> each, all in one block.      search: FEATURES START
+       Copy one, change its id, heading, tags, text and picture. Move the "New in x.y" tag to this release's features.
+       Small things without a picture are one <li> in that group's "Also" list.
+    3. The version the page describes: one line in the footer.         search: PAGE VERSION
+  The download button and its version and size come from GitHub by themselves.
+  Tags: k-you = only the reader needs IRoN, k-host = when the reader hosts, k-all = when every player has IRoN.
+-->
 
-  <div class="get">
-    <a class="btn" id="dl" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">
-      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m6.5 10 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg>
-      Download IRoN
-    </a>
-    <p class="meta" id="dl-meta">IRoN-Setup.exe · the current version · for Windows</p>
+<header class="hero" id="top">
+  <picture>
+    <source media="(max-width: 700px)" srcset="img/hero-small.webp">
+    <img class="hero-pic" src="img/hero.webp" width="2400" height="1350" alt="" fetchpriority="high">
+  </picture>
+  <nav class="bar" aria-label="Page">
+    <a href="#features">Features</a><a href="#install">Install</a><a href="#undo">Going back</a><a href="#help">Help IRoN</a><a href="https://github.com/soul-builds/RoN-Fix">GitHub</a>
+  </nav>
+  <div class="hero-in wrap">
+    <h1><img src="img/iron-word.webp" width="900" height="339" alt="IRoN"><span>The unofficial patch for Rise of Nations: Extended Edition</span></h1>
+    <p class="lead">Fewer crashes. Matches that keep going when a player drops. Random nations that really are random. A map pool, presets and real bans for hosts, and an interface you can read on a 4K screen.</p>
+    <div class="get">
+      <a class="btn" id="dl" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M6.5 10l5.5 5.5 5.5-5.5M4 20h16"/></svg>
+        Download IRoN
+      </a>
+      <p class="meta" id="dl-meta">IRoN-Setup.exe · the current version · for Windows</p>
+    </div>
+    <ul class="facts"><li>Free and open source</li><li>Updates itself</li><li>Play with anyone, with or without IRoN</li></ul>
   </div>
+</header>
 
-  <section class="card">
-    <h2>Install in about a minute</h2>
-    <ol>
-      <li><strong>Close the game</strong>, then open the downloaded <strong>IRoN-Setup.exe</strong>. If your browser asks whether to keep the file, choose <strong>Keep</strong>.</li>
-      <li>If Windows shows <strong>“Windows protected your PC”</strong>, click <strong>More info</strong>, then <strong>Run anyway</strong>. IRoN isn't code-signed yet, and Windows warns about every unsigned program.</li>
-      <li>Press <strong>Install</strong>.</li>
-      <li><strong>Start the game from Steam</strong> as usual. New versions download by themselves while you play.</li>
-    </ol>
-    <p class="note">Windows says the app was blocked and offers no “Run anyway”? Then your PC has Smart App Control switched on: <a href="https://github.com/soul-builds/RoN-Fix#install-about-a-minute">what you can do</a>.</p>
-  </section>
+<main>
 
-  <section class="card" id="test" hidden>
-    <h2>Test version <span id="t-name"></span><span class="label">test</span></h2>
-    <p id="t-text">A version still being tried out, for players who want what's new before everyone gets it. Installed copies don't switch to a test version by themselves, and yours gets later versions as usual.</p>
-    <p><a class="btn small" id="t-dl" href="https://github.com/soul-builds/RoN-Fix/releases">Download the test version</a></p>
-    <p class="meta"><span id="t-meta"></span> <a id="t-notes" href="https://github.com/soul-builds/RoN-Fix/releases">What's new in it</a></p>
-  </section>
+<!-- The test box: the script shows it while a pre-release newer than the latest release exists; #test jumps to it -->
+<section class="wrap" id="test" hidden>
+  <h2>Test version <span id="t-name"></span></h2>
+  <p id="t-text">A version still being tried out, for players who want what's new before everyone gets it. Installed copies don't switch to a test version by themselves, and yours gets later versions as usual.</p>
+  <p><a class="btn small" id="t-dl" href="https://github.com/soul-builds/RoN-Fix/releases">Download the test version</a></p>
+  <p class="meta"><span id="t-meta"></span> <a id="t-notes" href="https://github.com/soul-builds/RoN-Fix/releases">What's new in it</a></p>
+</section>
 
-  <section class="card">
-    <h2>What it does</h2>
+<!-- ============ NEW IN THIS VERSION ============ -->
+<section class="new wrap" id="new" aria-labelledby="new-h">
+  <h2 id="new-h">New in 2.3</h2>
+  <ul>
+    <li><a href="#map-pool"><b>Map Pool</b><span>A random map from your own list</span></a></li>
+    <li><a href="#presets"><b>Lobby presets</b><span>All your settings in one click</span></a></li>
+    <li><a href="#sharper"><b>A sharper picture</b><span>Buildings, units and the land</span></a></li>
+    <li><a href="#replays"><b>Replays that play back right</b><span>With the rules of their match</span></a></li>
+  </ul>
+</section>
+
+<section class="wrap" id="compare">
+  <h2>What changes</h2>
+  <table>
+    <thead><tr><th scope="col">When</th><th scope="col">The game by itself</th><th scope="col">With IRoN</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">A player drops</th><td>The match stands still until everyone picks the same option, with no limit while nobody picks one</td><td>If you haven't voted after 10 seconds, IRoN votes for you</td></tr>
+      <tr><th scope="row">A player's game goes silent</th><td>Everyone can stay frozen with it</td><td>Reported lost after 20 seconds, so the match can go on <i class="k k-all">everyone has IRoN</i></td></tr>
+      <tr><th scope="row">Random nations in a 1v1</th><td>72 of the 552 pairings can come up</td><td>All 552, about equally often <i class="k k-all">everyone has IRoN</i></td></tr>
+      <tr><th scope="row">From a click to an order</th><td>400 ms, or 600 with 8 players</td><td>200 to 300 ms <i class="k k-host">you host</i> <i class="k k-all">everyone has IRoN</i></td></tr>
+      <tr><th scope="row">You boot a player</th><td>A ghost can stay behind in the slot</td><td>They are really gone, and you can ban them <i class="k k-host">you host</i></td></tr>
+      <tr><th scope="row">You play at 4K</th><td>Menus and panels stay tiny</td><td>Up to twice as large, the battlefield still at full resolution</td></tr>
+      <tr><th scope="row">A long match fills the memory</th><td>2 GB is the limit</td><td>4 GB</td></tr>
+    </tbody>
+  </table>
+  <p class="key">No tag means only you need IRoN. <i class="k k-host">you host</i> means it works in rooms you host, <i class="k k-all">everyone has IRoN</i> that every player in the match needs it.</p>
+</section>
+
+<!-- ============ FEATURES START ============ -->
+<div id="features">
+<nav class="jump wrap" aria-label="Features"><a href="#lobby">Lobby</a><a href="#matches">Matches</a><a href="#fair">Fair games</a><a href="#looks">Picture and sound</a><a href="#stable">Crashes and replays</a></nav>
+
+<!-- ==== Lobby ==== -->
+<section class="grp wrap" id="lobby">
+  <h2>A lobby worth hosting</h2>
+
+  <article class="ft" id="map-pool">
+    <div class="tx">
+      <h3>Map Pool</h3>
+      <p class="tags"><i class="k k-host">you host</i><i class="nw">New in 2.3</i></p>
+      <p>Choose Map Pool in the Map Style list, tick your maps in the list right below it, and the match starts on one of them at random.</p>
+      <p>Players without IRoN play along and see Secret Random, as usual. It works in a Quick Battle too.</p>
+      <p class="fine">New World and Colonial Powers can't be in the pool: the game never picks them for a secret random map.</p>
+    </div>
+    <figure><img src="img/map-pool.webp" width="996" height="593" loading="lazy" alt="The game's match settings with Map Style set to Map Pool, and the list of maps open below it with seven of them ticked"></figure>
+  </article>
+
+  <article class="ft flip" id="presets">
+    <div class="tx">
+      <h3>Lobby presets</h3>
+      <p class="tags"><i class="k k-host">you host</i><i class="nw">New in 2.3</i></p>
+      <p>Type a name, choose Save, and every option of the room is kept, your Map Pool included. Next time you pick the preset and they are all set.</p>
+      <p>The other players see the settings change as if you had clicked them one by one. They need no IRoN.</p>
+    </div>
+    <figure><img src="img/presets.webp" width="996" height="513" loading="lazy" alt="The end of the match settings with the Preset list open: three saved presets, and a row to save these settings as Friday 3v3"></figure>
+  </article>
+
+  <article class="ft" id="mark">
+    <div class="tx">
+      <h3>See who has IRoN, and how far away they are</h3>
+      <p class="tags"><i class="k k-you">on your screen only</i></p>
+      <p>The IRON mark stands in front of the name of every player who has it. After the name comes your Steam ping to them, as signal bars and in milliseconds.</p>
+      <p>Point at a name for the player's IRoN version, Steam level, and games played and won, unless they hide those on Steam. Handy when a “beginner” joins.</p>
+    </div>
+    <div class="pair">
+      <figure><img src="img/lobby-mark.webp" width="580" height="125" loading="lazy" alt="A real room: the first slot reads IRON Soul, with IRoN's mark in front of the player's name, and the other slots are open"><figcaption>The mark in a real room.</figcaption></figure>
+      <figure class="draw">
+        <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Kestrel</b><svg class="bars" aria-hidden="true"><use href="#bars3"/></svg><span>45 ms</span></div>
+        <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Juniper</b><svg class="bars" aria-hidden="true"><use href="#bars2"/></svg><span>130 ms</span></div>
+        <div class="pl"><b>Ostrava</b></div>
+        <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Marlow</b><svg class="bars" aria-hidden="true"><use href="#bars1"/></svg><span>245 ms</span></div>
+        <div class="tip"><b>Kestrel</b>Has IRoN 2.3<br>Steam ping: 45 ms<br>Steam level 23, 1204 games played, 611 won</div>
+        <figcaption>Drawing, made-up players. Three bars under 100 ms, two under 200, one above.</figcaption>
+      </figure>
+    </div>
+  </article>
+
+  <article class="ft flip" id="ban">
+    <div class="tx">
+      <h3>A boot that boots, and a ban that holds</h3>
+      <p class="tags"><i class="k k-host">you host</i></p>
+      <p>Boot Player really removes the player for everyone, with no ghost left in the slot. They may join again.</p>
+      <p>Ban (IRoN), a row in the same list, keeps them out of every room you host until you unban them in the IRoN app.</p>
+    </div>
+    <figure class="draw dd">
+      <div class="pl"><b>Ostrava</b><svg class="ar" viewBox="0 0 10 6" aria-hidden="true"><path d="M0 0h10L5 6z"/></svg></div>
+      <ul><li>Open</li><li>Closed</li><li>Boot Player</li><li class="on">Ban (IRoN)</li></ul>
+      <figcaption>Drawing, made-up player. The row is there for every player in your room.</figcaption>
+    </figure>
+  </article>
+
+  <div class="also">
+    <h3>Also in the lobby</h3>
     <ul>
-      <li>Fixes several crashes in matches and lobbies, the crash when quitting, and the freeze at startup.</li>
-      <li>Lets the game use 4 GB of memory instead of 2 GB (Steam updates remove the old “4GB patch”).</li>
-      <li>Keeps matches going: a player whose game stops sending is dropped after 20 seconds instead of freezing everyone (when everyone in the match has IRoN).</li>
-      <li>Lobby tools for hosts: Boot Player really removes the player, Shift + Boot bans, ghost rooms are cleaned up.</li>
-      <li>You can still play with people who don't have IRoN, in their lobbies and yours.</li>
+      <li><b>Ready-click spam ends.</b> Twelve ready toggles in five seconds and the player is removed. <i class="k k-host">you host</i></li>
+      <li><b>Ghost rooms are cleared.</b> When creating a room fails but it stays listed with you as host, IRoN leaves it for you, so you can press Create again.</li>
+      <li><b>No more grey after a failed join.</b> A room you couldn't join no longer leaves you greyed out in the next one.</li>
+      <li><b>Recent players.</b> Everyone you meet goes to Steam's recent players list, one click from their profile.</li>
     </ul>
-  </section>
+  </div>
+</section>
 
-  <footer>
-    <p><a href="https://github.com/soul-builds/RoN-Fix#back-to-the-original-game">Back to the original game</a> · <a href="https://github.com/soul-builds/RoN-Fix/releases">All versions</a> · <a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a> · <a href="https://github.com/soul-builds/RoN-Fix">Source code</a></p>
-    <p class="fine">IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers.</p>
-  </footer>
+<!-- ==== Matches ==== -->
+<section class="grp wrap" id="matches">
+  <h2>Matches that keep going</h2>
+
+  <article class="ft" id="vote">
+    <div class="tx">
+      <h3>The drop vote no longer waits for ever</h3>
+      <p class="tags"><i class="k k-you">only you need it</i></p>
+      <p>When a player drops, the game stops until everyone left picks the same option. If you haven't after 10 seconds, IRoN votes for you: for the AI to take over, or for what the others all chose. It never outvotes anybody.</p>
+      <p>And you are told what is going on: who the game waits for, who keeps stalling it, and whose game went out of sync.</p>
+    </div>
+    <figure class="draw msgs">
+      <p>IRoN: after 10 s, voted for you to let the AI take over; click another option to change it</p>
+      <p>IRoN: out of sync: Ostrava's game differs from the other 5</p>
+      <p>IRoN: blocked a message from Marlow that would have crashed the game</p>
+      <figcaption>Drawing with IRoN's own wording and made-up players. The lines appear in the match's message area, on your screen only.</figcaption>
+    </figure>
+  </article>
+
+  <article class="ft flip" id="delay">
+    <div class="tx">
+      <h3>Orders that follow your hand</h3>
+      <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i></p>
+      <p>The game never makes a turn shorter than 400 ms, however fast everyone's connection is, and that is how long a click takes to become an order. IRoN goes down to half of that.</p>
+    </div>
+    <figure class="draw hb" role="img" aria-label="Bar chart of the shortest delay from a click to an order. The game: 400 milliseconds with 2 players, 600 with 8. With IRoN: 200 with 2 players, 300 with 8.">
+      <p>Shortest delay with 2 players</p>
+      <div style="--w:66.7%"><span>The game</span><b>400 ms</b></div>
+      <div class="on" style="--w:33.3%"><span>With IRoN</span><b>200 ms</b></div>
+      <p>With 8 players</p>
+      <div style="--w:100%"><span>The game</span><b>600 ms</b></div>
+      <div class="on" style="--w:50%"><span>With IRoN</span><b>300 ms</b></div>
+    </figure>
+  </article>
+
+  <article class="ft" id="steam">
+    <div class="tx">
+      <h3>A second road over Steam</h3>
+      <p class="tags"><i class="k k-you">between IRoN players</i></p>
+      <p>The game sends everything through PlayFab. Between IRoN players it can travel over Steam's network when Steam's path answers well, with PlayFab as the fallback.</p>
+      <p>When a match runs over Steam, a player whose PlayFab connection drops stays in it as long as their game still reaches the others over Steam.</p>
+    </div>
+    <figure class="draw road">
+      <svg viewBox="0 0 520 210" role="img" aria-label="Drawing: two IRoN players joined by two roads, Steam above and PlayFab below as the fallback">
+        <path d="M112 86C190 22 330 22 408 86" fill="none" stroke="#22c3d6" stroke-width="7"/>
+        <path d="M112 124c78 64 218 64 296 0" fill="none" stroke="#7d8790" stroke-width="5" stroke-dasharray="2 12" stroke-linecap="round"/>
+        <g fill="#2a323a" stroke="#7d8790" stroke-width="2"><rect x="22" y="66" width="92" height="66" rx="6"/><rect x="406" y="66" width="92" height="66" rx="6"/></g>
+        <path d="M54 133h28l6 13H48zM438 133h28l6 13h-40z" fill="#7d8790"/>
+        <g color="#dfe5e9"><use href="#iron" x="42" y="85" width="52" height="28"/><use href="#iron" x="426" y="85" width="52" height="28"/></g>
+        <g font-weight="700" font-size="17" text-anchor="middle"><text x="260" y="27" fill="#dfe5e9">Steam</text><text x="260" y="198" fill="#a7b1ba">PlayFab, the fallback</text></g>
+      </svg>
+    </figure>
+  </article>
+
+  <div class="also">
+    <h3>Also in a match</h3>
+    <ul>
+      <li><b>Frozen players are let go.</b> A player whose data stops arriving is reported lost after 20 seconds, so the match can drop them and carry on. <i class="k k-all">everyone has IRoN</i></li>
+      <li><b>The IRON mark, here too.</b> In front of IRoN players' names in messages, chat, diplomacy and scores, on your screen only.</li>
+      <li><b>Who left, who is back.</b> When a wait ends, a line says whether the player is back or has left the game.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ==== Fair games ==== -->
+<section class="grp wrap" id="fair">
+  <h2>Random is random again</h2>
+  <p class="intro">For these, every player in the match needs the same IRoN. With anyone else in the lobby the match is simply the original game, so nobody goes out of sync. They also work when you play alone.</p>
+
+  <article class="ft" id="nations">
+    <div class="tx">
+      <h3>Any nation can meet any nation</h3>
+      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
+      <p>In a random against random 1v1, only 72 of the 552 possible pairings could ever come up: once the first player's nation was drawn, just three were left for the second.</p>
+      <p>With IRoN all 552 can happen, each about equally often.</p>
+    </div>
+    <figure class="draw grids">
+      <div><svg viewBox="0 0 240 240" role="img" aria-label="Grid of 24 by 24 nations with only 72 squares filled"><path fill="url(#p-off)" d="M0 0h240v240H0z"/><path d="M31 1h8v8h-8zM111 1h8v8h-8zM191 1h8v8h-8zM1 11h8v8h-8zM81 11h8v8h-8zM161 11h8v8h-8zM51 21h8v8h-8zM131 21h8v8h-8zM211 21h8v8h-8zM21 31h8v8h-8zM101 31h8v8h-8zM181 31h8v8h-8zM71 41h8v8h-8zM151 41h8v8h-8zM231 41h8v8h-8zM41 51h8v8h-8zM121 51h8v8h-8zM201 51h8v8h-8zM11 61h8v8h-8zM91 61h8v8h-8zM171 61h8v8h-8zM61 71h8v8h-8zM141 71h8v8h-8zM221 71h8v8h-8zM31 81h8v8h-8zM111 81h8v8h-8zM191 81h8v8h-8zM1 91h8v8h-8zM81 91h8v8h-8zM161 91h8v8h-8zM51 101h8v8h-8zM131 101h8v8h-8zM211 101h8v8h-8zM21 111h8v8h-8zM101 111h8v8h-8zM181 111h8v8h-8zM71 121h8v8h-8zM151 121h8v8h-8zM231 121h8v8h-8zM41 131h8v8h-8zM121 131h8v8h-8zM201 131h8v8h-8zM11 141h8v8h-8zM91 141h8v8h-8zM171 141h8v8h-8zM61 151h8v8h-8zM141 151h8v8h-8zM221 151h8v8h-8zM31 161h8v8h-8zM111 161h8v8h-8zM191 161h8v8h-8zM1 171h8v8h-8zM81 171h8v8h-8zM161 171h8v8h-8zM51 181h8v8h-8zM131 181h8v8h-8zM211 181h8v8h-8zM21 191h8v8h-8zM101 191h8v8h-8zM181 191h8v8h-8zM71 201h8v8h-8zM151 201h8v8h-8zM231 201h8v8h-8zM41 211h8v8h-8zM121 211h8v8h-8zM201 211h8v8h-8zM11 221h8v8h-8zM91 221h8v8h-8zM171 221h8v8h-8zM61 231h8v8h-8zM141 231h8v8h-8zM221 231h8v8h-8z" fill="#dfe5e9"/></svg><p><b>72</b> The game</p></div>
+      <div><svg viewBox="0 0 240 240" role="img" aria-label="The same grid with all 552 squares filled"><path fill="url(#p-on)" d="M0 0h240v240H0z"/><path fill="#1a2026" d="M0 0h10v10h-10zM10 10h10v10h-10zM20 20h10v10h-10zM30 30h10v10h-10zM40 40h10v10h-10zM50 50h10v10h-10zM60 60h10v10h-10zM70 70h10v10h-10zM80 80h10v10h-10zM90 90h10v10h-10zM100 100h10v10h-10zM110 110h10v10h-10zM120 120h10v10h-10zM130 130h10v10h-10zM140 140h10v10h-10zM150 150h10v10h-10zM160 160h10v10h-10zM170 170h10v10h-10zM180 180h10v10h-10zM190 190h10v10h-10zM200 200h10v10h-10zM210 210h10v10h-10zM220 220h10v10h-10zM230 230h10v10h-10z"/></svg><p><b>552</b> With IRoN</p></div>
+      <figcaption>Each square is one pairing of the 24 nations: the first player's down, the second's across. The empty diagonal is a nation against itself.</figcaption>
+    </figure>
+  </article>
+
+  <article class="ft flip" id="starts">
+    <div class="tx">
+      <h3>New neighbours in every match</h3>
+      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
+      <p>Who starts next to whom was the same in almost every game: the same colours were always neighbours. Now the order around the map is drawn anew in every match. Teams still start together.</p>
+    </div>
+    <figure class="draw rings" role="img" aria-label="Drawing: three matches with the game, with the same order of colours around the map every time, and three with IRoN, each in a new order">
+      <div data-r="76103254 32547610 54761032"><p>The game</p></div>
+      <div data-r="02346517 07463125 04276135"><p>With IRoN</p></div>
+      <figcaption>Drawing: eight players around the map, three matches each. The game's order only turns; IRoN's three are from real test games.</figcaption>
+    </figure>
+  </article>
+
+  <article class="ft" id="damage">
+    <div class="tx">
+      <h3>Bonus damage that counts</h3>
+      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
+      <p>The Extended Edition loses many of the bonuses in the game's own balance data. IRoN applies them again, so archers and light infantry stop a war elephant the way they were meant to.</p>
+    </div>
+    <figure class="draw hb" role="img" aria-label="Damage to a War Elephant. Archers: 100 percent in the game, 170 percent with IRoN. Javelineers: 100 percent in the game, 150 percent with IRoN.">
+        <p>Archers against a War Elephant</p>
+        <div style="--w:58.8%"><span>The game</span><b>100%</b></div>
+        <div class="on" style="--w:100%"><span>With IRoN</span><b>170%</b></div>
+        <p>Javelineers against a War Elephant</p>
+        <div style="--w:58.8%"><span>The game</span><b>100%</b></div>
+        <div class="on" style="--w:88.2%"><span>With IRoN</span><b>150%</b></div>
+      <figcaption>Damage against the unit's normal damage, read from the running game's own table.</figcaption>
+    </figure>
+  </article>
+
+  <article class="ft flip" id="merchant">
+    <div class="tx">
+      <h3>One Merchant per resource</h3>
+      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
+      <p>Two Merchants could work the same rare resource, and two Fishing Boats the same fishing spot. Now the second one is turned away, even when both arrive together from opposite sides.</p>
+    </div>
+    <figure class="draw two">
+      <div><svg viewBox="0 0 200 110" role="img" aria-label="The game: two Merchants work the same resource"><use href="#gem" x="80" y="35" width="40" height="40"/><g fill="#dfe5e9"><use href="#hut" x="14" y="36" width="46" height="40"/><use href="#hut" x="140" y="36" width="46" height="40"/></g><path d="M62 56h16M138 56h-16" stroke="#dfe5e9" stroke-width="3"/></svg><p>The game</p></div>
+      <div><svg viewBox="0 0 200 110" role="img" aria-label="With IRoN: one Merchant works it, the second is turned away"><use href="#gem" x="80" y="35" width="40" height="40"/><g fill="#22c3d6"><use href="#hut" x="14" y="36" width="46" height="40"/></g><g fill="#56616b"><use href="#hut" x="140" y="36" width="46" height="40"/></g><path d="M62 56h16" stroke="#22c3d6" stroke-width="3"/><path d="M122 49l12 14m0-14l-12 14" stroke="#e9edf0" stroke-width="3" stroke-linecap="round"/></svg><p>With IRoN</p></div>
+      <figcaption>Drawing: two Merchants on opposite sides of one rare resource.</figcaption>
+    </figure>
+  </article>
+
+  <div class="also">
+    <h3>Old rule bugs, fixed too <i class="k k-all">everyone has IRoN</i></h3>
+    <ul>
+      <li>Supply wagons</li>
+      <li>Chinese assimilation</li>
+      <li>Persian capitals with World Government</li>
+      <li>Nomad attrition</li>
+      <li>The borders at the start of a game, and the notice when a capital moves</li>
+      <li>An ally who wins back your captured capital gives it back to you</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ==== Picture and sound ==== -->
+<section class="grp wrap" id="looks">
+  <h2>Made for today's screens</h2>
+
+  <article class="wide" id="interface">
+    <h3>An interface you can read at 4K</h3>
+    <p class="tags"><i class="k k-you">only you need it</i></p>
+    <p>Menus, panels and text up to twice as large on a 4K screen, or 1.25 times at 1440p, while the battlefield keeps the full resolution. The mouse pointer gets a size of its own.</p>
+    <div class="duo">
+      <figure><span class="lb">The game's size</span><img src="img/ui-game.webp" width="1260" height="700" loading="lazy" alt="The corner of a match with the game's own interface: small buttons and a small map"></figure>
+      <figure><span class="lb on">With IRoN, 1.5×</span><img src="img/ui-iron.webp" width="1260" height="700" loading="lazy" alt="The same corner at the same moment with IRoN: the buttons, the map and the city panel are half as large again, and the land is unchanged"></figure>
+    </div>
+    <p class="fine">The same paused moment on a 3200 × 2000 laptop screen, cut to its corner.</p>
+  </article>
+
+  <article class="wide" id="sharper">
+    <h3>A sharper picture</h3>
+    <p class="tags"><i class="k k-you">only you need it</i><i class="nw">New in 2.3</i></p>
+    <p>Buildings, units and the land drawn sharper, or sharper with smoother edges. It is off until you turn it on in Options &gt; Graphics, and only changes your own screen. Drag the line to compare.</p>
+    <figure class="ba">
+      <picture><source media="(max-width: 700px)" srcset="img/sharp-iron-s.webp" width="800" height="450"><img src="img/sharp-iron.webp" width="1280" height="720" loading="lazy" alt="A French town in the game with IRoN's sharper picture: crisp roofs, trees and grass"></picture>
+      <picture><source media="(max-width: 700px)" srcset="img/sharp-game-s.webp" width="800" height="450"><img class="top" src="img/sharp-game.webp" width="1280" height="720" loading="lazy" alt="The same moment with the game's own, softer picture"></picture>
+      <span class="lb l">The game</span><span class="lb r">With IRoN</span>
+      <input type="range" min="0" max="100" value="50" aria-label="Compare the game's picture with IRoN's">
+    </figure>
+  </article>
+
+  <article class="ft" id="options">
+    <div class="tx">
+      <h3>In the game's own options</h3>
+      <p class="tags"><i class="k k-you">only you need it</i></p>
+      <p>Interface size, cursor size and the sharper picture sit in Options &gt; Graphics, next to the game's own settings. No files to edit.</p>
+    </div>
+    <figure><img src="img/options.webp" width="1313" height="876" loading="lazy" alt="The game's graphics options with IRoN's lists for the interface size, the cursor size and the sharper picture"></figure>
+  </article>
+
+  <article class="ft flip" id="art">
+    <div class="tx">
+      <h3>Sharper interface art</h3>
+      <p class="tags"><i class="k k-you">only you need it</i></p>
+      <p>An optional download of about 350 MB: the interface and the mouse pointers redrawn at twice their size, so the bigger interface stays crisp. Tick its box in the IRoN app.</p>
+    </div>
+    <figure class="stack">
+      <div><span class="lb">The game's art, enlarged</span><img src="img/art-doubled.webp" width="752" height="152" loading="lazy" alt="Three of the game's interface icons enlarged: blocky scales, an axe in a log and oil barrels"></div>
+      <div><span class="lb on">IRoN's art, the same size</span><img src="img/art-sharp.webp" width="752" height="152" loading="lazy" alt="The same three icons with smooth edges"></div>
+    </figure>
+  </article>
+
+  <article class="ft" id="taunts">
+    <div class="tx">
+      <h3>Rise of Babel, built in</h3>
+      <p class="tags"><i class="k k-you">heard by IRoN players</i></p>
+      <p>The community's taunt pack by the FSF clan: type a number from 101 to 999 in the chat. It downloads by itself once, so every IRoN player hears the same taunts.</p>
+    </div>
+    <figure class="draw say">
+      <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Juniper:</b> <b>214</b></div>
+      <svg viewBox="0 0 400 70" aria-hidden="true"><path d="M6 35h8M22 26v18M36 14v42M50 22v26M64 30v10M78 18v34M92 6v58M106 16v38M120 26v18M134 12v46M148 24v22M162 31v8M176 20v30M190 8v54M204 18v34M218 28v14M232 14v42M246 22v26M260 30v10M274 16v38M288 24v22M302 10v50M316 20v30M330 28v14M344 18v34M358 26v18M372 31v8M386 35h8" stroke="#22c3d6" stroke-width="5" stroke-linecap="round"/></svg>
+      <figcaption>Drawing with a made-up player: a number in the chat plays its taunt.</figcaption>
+    </figure>
+  </article>
+
+  <div class="also">
+    <h3>Also</h3>
+    <ul>
+      <li><b>Sound at 48 kHz.</b> The game mixes its sound at 22 kHz. IRoN mixes at 48, for the music tracks recorded higher.</li>
+      <li><b>Its own icon.</b> Your game's Steam shortcut shows IRoN, so you can tell what you run.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ==== Crashes and replays ==== -->
+<section class="grp wrap" id="stable">
+  <h2>Crashes and freezes, fixed</h2>
+
+  <article class="ft" id="crashes">
+    <div class="tx">
+      <h3>What no longer brings the game down</h3>
+      <p class="tags"><i class="k k-you">only you need it</i></p>
+      <ul class="ticks">
+        <li>The freeze at start-up, before the game's window appears</li>
+        <li>The crash when you quit</li>
+        <li>A path check outside the map that crashed every player at the same moment</li>
+        <li>An order about a building that was only half there</li>
+        <li>The lobby crash on a player who is still joining</li>
+        <li>Broken messages that would crash every game in the match: refused, and the sender named</li>
+      </ul>
+    </div>
+    <figure class="draw hb" role="img" aria-label="Bar chart: the game can use 2 gigabytes of memory, with IRoN 4 gigabytes">
+      <p>Memory the game can use</p>
+      <div style="--w:50%"><span>The game</span><b>2 GB</b></div>
+      <div class="on" style="--w:100%"><span>With IRoN</span><b>4 GB</b></div>
+      <figcaption>The same change as the well-known 4GB patch, which Steam updates remove.</figcaption>
+    </figure>
+  </article>
+
+  <article class="ft flip" id="replays">
+    <div class="tx">
+      <h3>Replays that play back right</h3>
+      <p class="tags"><i class="k k-you">only you need it</i><i class="nw">New in 2.3</i></p>
+      <p>IRoN remembers the rules and the command delay each match was played with, and plays its recording back the same way. Recordings it knows nothing about play as the original game.</p>
+      <p class="fine">Earlier IRoN versions got this wrong, often with other nations than in the match. 2.3 puts it right.</p>
+    </div>
+    <figure class="draw rep">
+      <div><p>The match</p><span class="on">IRoN's rules</span><span class="on">200 ms</span></div>
+      <div><p>Its replay</p><span class="on">IRoN's rules</span><span class="on">200 ms</span></div>
+      <hr>
+      <div><p>The match</p><span>the original game</span><span>400 ms</span></div>
+      <div><p>Its replay</p><span>the original game</span><span>400 ms</span></div>
+      <figcaption>Drawing: a replay gets the rules and the command delay of its own match.</figcaption>
+    </figure>
+  </article>
+</section>
+</div>
+<!-- ============ FEATURES END ============ -->
+
+<section class="steel" id="install">
+  <div class="wrap">
+    <h2>Install in about a minute</h2>
+    <div class="inst">
+      <ol>
+        <li><b>Close the game</b>, then open the downloaded <b>IRoN-Setup.exe</b>. If your browser asks whether to keep the file, choose <b>Keep</b>.</li>
+        <li>If Windows shows <b>“Windows protected your PC”</b>, click <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li>Press <b>Install</b>.</li>
+        <li><b>Start the game from Steam</b> as usual. New versions download by themselves while you play.</li>
+      </ol>
+      <figure><img src="img/setup.webp" width="560" height="410" loading="lazy" alt="The IRoN app: the game folder, boxes for updates, logs and the sharper interface art, and the buttons Reinstall, Restore original game and Unban"><figcaption>The IRoN app, in your Start menu once installed.</figcaption></figure>
+    </div>
+    <p class="again"><a class="btn small" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">Download IRoN</a></p>
+
+    <h3 class="sub">Know this first</h3>
+    <div class="cards">
+      <div id="cbp"><h4>IRoN removes the Community Balance Patch</h4><p>Installing IRoN, and every game start with it, takes CBP off your PC: its files in the game folder (the game's own come back), its entry in the mod list and your Workshop subscription. Other mods are not touched. If you want to play with CBP, don't use IRoN.</p></div>
+      <div id="unsigned"><h4>It isn't code-signed yet</h4><p>Windows warns about every unsigned program, so it warns about IRoN too. If it blocks the file and offers no “Run anyway”, your PC has Smart App Control switched on: <a href="https://github.com/soul-builds/RoN-Fix#install-about-a-minute">what you can do</a>.</p></div>
+      <div id="undo"><h4>Going back is one click</h4><p>Open IRoN from the Start menu and press <b>Restore original game</b>. For a single start, hold <b>Shift</b> while the game starts. Steam's “Verify integrity of game files” works too.</p></div>
+    </div>
+
+    <h3 class="sub">Why you can trust it</h3>
+    <ul class="plain">
+      <li><b>Your game stays as it is.</b> IRoN sits next to the game and keeps the one file it stands in for. The only change to the game itself is the 4 GB memory flag.</li>
+      <li><b>It steps aside.</b> Every fix checks the exact game version first. On one it doesn't know, IRoN switches itself off.</li>
+      <li><b>Updates are signed</b> with IRoN's own key, which never goes to GitHub. Your copy accepts no others.</li>
+      <li><b>The source is open</b>, under the MIT licence. GitHub builds every release, and anyone can rebuild it byte for byte.</li>
+      <li><b>Logs only if you say yes.</b> The setup asks once whether to send IRoN's own logs, and names become codes before anything is stored. <a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="help" id="help">
+  <div class="wrap">
+    <h2>Help IRoN get signed</h2>
+    <p class="intro">IRoN is free and asks for one thing. Free code signing goes to open-source projects that people visibly use and talk about. Two minutes from you make that case, and a signed IRoN means fewer Windows warnings for new players.</p>
+    <div class="cards">
+      <div><h3>Star it on GitHub</h3><p>Sign in and press Star at the top. Each star shows that real players use it.</p><a class="op" href="https://github.com/soul-builds/RoN-Fix">Star IRoN</a></div>
+      <div><h3>Review it on Reddit</h3><p>A few honest lines on r/riseofnations: what it fixed for you, and what still bugs you.</p><a class="op" href="https://www.reddit.com/r/riseofnations/">Open r/riseofnations</a></div>
+      <div><h3>Review it on Steam</h3><p>Say how it plays in the game's discussions, or point someone here who asks about crashes or a frozen drop vote.</p><a class="op" href="https://steamcommunity.com/app/287450/discussions/">Open the discussions</a></div>
+    </div>
+  </div>
+</section>
 </main>
-<script>
-(function () {
-  var API = 'https://api.github.com/repos/soul-builds/RoN-Fix/releases';
-  var $ = function (id) { return document.getElementById(id); };
-  var wantTest = location.hash === '#test';
-  function setupOf(r) { return (r.assets || []).filter(function (a) { return a.name === 'IRoN-Setup.exe'; })[0]; }
-  function ver(r) { return String(r.tag_name || '').replace(/^v/, ''); }
-  function mb(n) { return (n / 1048576).toFixed(1) + ' MB'; }
-  function json(url) { return fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
-  function jump() { var t = $('test'); t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.classList.add('flash'); }
-  Promise.all([json(API + '/latest'), json(API + '?per_page=15')]).then(function (res) {
-    var latest = res[0], all = res[1];
-    var s = setupOf(latest);
-    $('dl-meta').textContent = 'IRoN ' + ver(latest) + ' · IRoN-Setup.exe' + (s ? ' · ' + mb(s.size) : '') + ' · for Windows';
-    var test = all.filter(function (r) { return !r.draft && r.prerelease && setupOf(r) && r.published_at > latest.published_at; })
-                  .sort(function (a, b) { return a.published_at < b.published_at ? 1 : -1; })[0];
-    if (!test) {
-      if (wantTest) { $('dl-meta').textContent += ' · there is no test version right now: this is the newest'; }
-      return;
-    }
-    var ts = setupOf(test);
-    $('t-name').textContent = ver(test);
-    $('t-dl').textContent = 'Download the ' + ver(test) + ' test version';
-    $('t-dl').href = ts.browser_download_url;
-    $('t-meta').textContent = 'IRoN-Setup.exe · ' + mb(ts.size) + ' ·';
-    $('t-notes').href = test.html_url;
-    $('test').hidden = false;
-    if (wantTest) { jump(); }
-  }).catch(function () {
-    if (wantTest) {
-      $('t-text').textContent = 'The test version could not be looked up just now. You find it on the list of all versions: the newest one marked Pre-release.';
-      $('t-dl').textContent = 'All versions';
-      $('test').hidden = false;
-      jump();
-    }
-  });
-})();
-</script>
+
+<footer class="wrap">
+  <p class="links"><a href="https://github.com/soul-builds/RoN-Fix/releases/latest">What's new</a><a href="https://github.com/soul-builds/RoN-Fix/releases">All versions</a><a href="https://github.com/soul-builds/RoN-Fix">Source code</a><a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a></p>
+  <!-- PAGE VERSION --><p>This page describes IRoN 2.3 (21 December 2026).</p>
+  <p>IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers. Rise of Nations and its pictures belong to their owners. The screenshots were taken in the game with IRoN; drawings say that they are drawings.</p>
+</footer>
+
+<!-- shapes the drawings use: IRoN's mark and ping bars as they are in the game, and the nation grid's squares -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <pattern id="p-off" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#2d363f"/></pattern>
+    <pattern id="p-on" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#22c3d6"/></pattern>
+  </defs>
+  <symbol id="iron" viewBox="0 0 352 100"><path fill="currentColor" fill-rule="evenodd" d="M202 0L211 0L211 7L207 8L205 13L205 86L206 91L211 93L211 100L203 100L198 98L189 94L184 89L175 76L172 65L170 56L171 37L174 28L178 20L184 11L188 7L194 3ZM217 0L228 0L236 4L241 8L247 14L251 20L256 32L258 41L258 54L257 65L255 72L251 80L247 86L239 94L230 98L225 100L217 100L217 93L220 92L222 90L224 85L224 14L222 10L220 8L217 7ZM3 1L43 1L47 3L46 7L43 9L41 9L39 11L39 89L41 91L46 92L47 97L44 99L3 99L0 97L1 92L6 91L7 89L7 11L6 9L2 8L0 6L0 2ZM68 1L104 1L104 88L106 91L111 92L112 93L113 96L110 99L68 99L64 97L65 92L70 91L72 89L72 11L70 9L66 8L64 6L65 2ZM109 1L125 1L134 3L141 7L148 16L149 22L149 30L146 39L139 46L127 50L142 56L147 61L149 66L149 85L151 86L155 81L157 81L159 84L160 86L157 92L152 98L147 100L129 100L122 96L119 89L117 82L117 62L115 58L109 56L109 48L114 47L117 42L117 16L115 11L109 9ZM277 1L314 1L314 2L352 67L352 99L332 99L283 13L280 10L274 8L273 3ZM336 1L360 1L362 2L363 4L362 8L355 12L352 18L352 56L344 43L344 18L342 12L335 8L334 6L334 2ZM284 26L291 39L291 81L294 89L302 94L302 98L299 99L277 99L274 98L273 97L273 93L281 88L284 80Z"/></symbol>
+  <symbol id="hut" viewBox="0 0 46 40"><path d="M23 2l21 15h-5v21H27V26h-8v12H7V17H2z"/></symbol>
+  <symbol id="gem" viewBox="0 0 40 40"><path fill="#e0b84c" d="M10 6h20l8 11-18 20L2 17z"/><path fill="#b98f2a" d="M20 37L2 17h11zM30 6l8 11H27z"/><path fill="#f6dc8d" d="M10 6h20l-3 11H13z"/></symbol>
+  <symbol id="bars1" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 87h23v13H35zM70 87h23v13H70z"/></symbol>
+  <symbol id="bars2" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 29h23v71H35zM70 87h23v13H70z"/></symbol>
+  <symbol id="bars3" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 29h23v71H35zM70 0h23v100H70z"/></symbol>
+</svg>
+<script src="page.js"></script>
 </body>
 </html>
