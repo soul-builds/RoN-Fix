@@ -4,23 +4,27 @@
  * Included by thunk_test.c after maplist_tests.c (reuses its fake setup window, ml_fns, the add-entry and show/hide
  * fakes, lf_fcol, zero, the log capture). */
 
-#define PR_T_ROWS 24
+#define PR_T_ROWS 48
 struct pr_tcombo {
 	unsigned char c[0x600], ent[PR_T_ROWS][0x40], *arr[PR_T_ROWS];
 	WCHAR text[PR_T_ROWS][90];
 };
-static struct pr_tcombo pr_tc[PR_N], pr_tpre, pr_tlab;
+static struct pr_tcombo pr_tc[PR_N], pr_tpre, pr_tlab, pr_tban;
+static int pr_tban_on; /* the copy holds the ban list */
 static unsigned char pr_tchk[PR_NCHECK][0x300], pr_tedit[0x300];
 static WCHAR pr_tedit_buf[64];
 static void *pr_tevt[16];
 static int pr_tpicks, pr_tpick_id[96], pr_tpick_val[96], pr_ttoggles;
 
+static int pr_tgone; /* rows given a text that is on the stack */
 static struct pr_tcombo *pr_ttof(void *combo)
 {
 	if ((unsigned char *)combo == pr_tpre.c)
 		return &pr_tpre;
 	if ((unsigned char *)combo == pr_tlab.c)
 		return &pr_tlab;
+	if ((unsigned char *)combo == pr_tban.c)
+		return &pr_tban;
 	for (int k = 0; k < PR_N; k++)
 		if ((unsigned char *)combo == pr_tc[k].c)
 			return &pr_tc[k];
@@ -37,11 +41,9 @@ static int THISCALL pr_fake_add(void *combo, void *gs, int value, DWORD a, DWORD
 	zero(t->ent[n], 0x40);
 	*(int *)(t->ent[n] + 0x18) = value;
 	const WCHAR *s = *(const WCHAR *const *)gs;
-	int k = 0;
-	for (; s[k] && k < 89; k++)
-		t->text[n][k] = s[k];
-	t->text[n][k] = 0;
-	*(WCHAR **)(t->ent[n] + 0x24) = t->text[n];
+	/* the game keeps the address, not a copy (2.4-test's ban list showed squares: its texts were gone by then) */
+	pr_tgone += (const unsigned char *)s > (const unsigned char *)&n && (const unsigned char *)s < (const unsigned char *)&n + 0x10000;
+	*(const WCHAR **)(t->ent[n] + 0x24) = s;
 	t->arr[n] = t->ent[n];
 	*(int *)(t->c + 0x274) = n + 1;
 	return 1;
@@ -97,7 +99,8 @@ static int THISCALL pr_fake_toggle(void *setup, int k)
 }
 static unsigned char *pr_fake_find(unsigned char *setup, int id)
 {
-	return setup != ml_fsetup ? 0 : id == PR_COMBO_ID ? pr_tpre.c : id == PR_NAME_ID ? pr_tedit : id == PR_LABEL_ID ? pr_tlab.c : 0;
+	return setup != ml_fsetup ? 0 : id == PR_COMBO_ID ? pr_tpre.c : id == PR_NAME_ID ? pr_tedit : id == PR_LABEL_ID ? pr_tlab.c :
+	       id == PR_BANS_ID && pr_tban_on ? pr_tban.c : 0;
 }
 /* the name box's text (inline game string: pointer, offset 0, length) */
 static void pr_ttype(const WCHAR *s)
@@ -137,6 +140,8 @@ static void pr_tsetup(int mode)
 	*(void ***)pr_tpre.c = ml_tvt;
 	pr_tcombo_init(&pr_tlab, 3, 7, lower, 4);
 	*(void ***)pr_tlab.c = ml_tvt;
+	pr_tcombo_init(&pr_tban, 0, 0, lower, 4);
+	*(void ***)pr_tban.c = ml_tvt;
 	zero(pr_tedit, sizeof pr_tedit);
 	*(void ***)pr_tedit = pr_tevt;
 	*(int *)(pr_tedit + 0x0c) = PR_NAME_ID, *(DWORD *)(pr_tedit + 8) = 4, *(unsigned char **)(pr_tedit + 0x74) = lower;
@@ -154,6 +159,16 @@ static const WCHAR *pr_trow(int value) /* a row's text in the Preset dropdown */
 	unsigned char *e = lf_entry(pr_tpre.c, value);
 	return e ? *(const WCHAR **)(e + 0x24) : 0;
 }
+static const WCHAR *pr_tbrow(int value) /* a row's text in the ban list */
+{
+	unsigned char *e = lf_entry(pr_tban.c, value);
+	return e ? *(const WCHAR **)(e + 0x24) : 0;
+}
+static int pr_tbgreyed(void)
+{
+	unsigned char *e = lf_entry(pr_tban.c, PB_SUM);
+	return e && (*(DWORD *)(e + 0x38) & 4);
+}
 static int pr_tgreyed(int value)
 {
 	unsigned char *e = lf_entry(pr_tpre.c, value);
@@ -169,20 +184,19 @@ static int pr_tpicked(int id) /* the place of the first click on id, -1 = none *
 }
 /* the game's layout loop over the lower panel (0x005B6A5C-0x005B6AA7) with the step at 0x005B6A96 ours: the first
  * rect (13, 573, 40, 61), the step 25; tops[id] = where the row went */
-static int pr_tplaced, pr_tplace_t[4], pr_tsize_w[4], pr_tsize_h[4];
-static unsigned char *pr_tplace_c[4];
+static int pr_tplaced, pr_tplace_l[8], pr_tplace_t[8], pr_tsize_w[8], pr_tsize_h[8];
+static unsigned char *pr_tplace_c[8];
 static int THISCALL pr_fake_place(void *c, int l, int t)
 {
-	(void)l;
-	if (pr_tplaced < 4)
-		pr_tplace_c[pr_tplaced] = c, pr_tplace_t[pr_tplaced] = t;
+	if (pr_tplaced < 8)
+		pr_tplace_c[pr_tplaced] = c, pr_tplace_l[pr_tplaced] = l, pr_tplace_t[pr_tplaced] = t;
 	pr_tplaced++;
 	return 0;
 }
 static int THISCALL pr_fake_size(void *c, int w, int h, int a, int b)
 {
 	(void)c, (void)a, (void)b;
-	if (pr_tplaced >= 1 && pr_tplaced <= 4)
+	if (pr_tplaced >= 1 && pr_tplaced <= 8)
 		pr_tsize_w[pr_tplaced - 1] = w, pr_tsize_h[pr_tplaced - 1] = h;
 	return 0;
 }
@@ -536,7 +550,8 @@ static void test_presets(void)
 	check(o && pr_xml_ok && ml_xml_pool && p_pool > 0 && p_pool < p_r28 && p_r28 < p_pre && p_pre < p_name && p_name < p_desc &&
 	          uis_find(o, on, "<COMBOBOX name=\"ronfix_preset\" id=\"29698\" title=\"Preset:   \"") >= 0 && on == sizeof xml - 1 + lstrlenA(ml_xml_ins) + lstrlenA(pr_xml_ins) &&
 	          uis_find(o, on, "<COMBOBOX name=\"ronfix_preset_label\" id=\"29700\" title=\"Name:   \"") > p_pre &&
-	          uis_find(o, on, "<COMBOBOX name=\"ronfix_preset_label\"") < p_name,
+	          uis_find(o, on, "<COMBOBOX name=\"ronfix_preset_label\"") < p_name &&
+	          uis_find(o, on, "<COMBOBOX name=\"ronfix_bans\" id=\"29701\"") > p_pre && uis_find(o, on, "<COMBOBOX name=\"ronfix_bans\"") < p_name,
 	      "presets: the copy has the Pool and, after the lower panel's rows, the Preset dropdown and the name box");
 	if (o)
 		HeapFree(GetProcessHeap(), 0, o);
@@ -555,13 +570,134 @@ static void test_presets(void)
 
 	/* 14. the help box's lines */
 	char lines[4][120];
-	check(ml_help(PR_COMBO_ID, lines, 4) == 2 && ml_help(PR_NAME_ID, lines, 4) == 2 && ml_help(PR_LABEL_ID, lines, 4) == 2 && !ml_help(0x7405, lines, 4) &&
+	check(ml_help(PR_COMBO_ID, lines, 4) == 2 && ml_help(PR_NAME_ID, lines, 4) == 2 && ml_help(PR_LABEL_ID, lines, 4) == 2 && !ml_help(0x7409, lines, 4) &&
 	          ml_help(ML_POOL_ID, lines, 4) == 2 && pr_iron_ctl(PR_COMBO_ID) == pr_combo && pr_iron_ctl(PR_LABEL_ID) == pr_label && !pr_iron_ctl(PR_NAME_ID),
 	      "presets: help lines for the dropdown and the name box");
 
+	/* 15. the ban list: the host of an online room, the right part of the name box's row */
+	char bans[MAX_PATH];
+	int save_entry = lf_banentry;
+	lstrcpynA(bans, path, MAX_PATH);
+	lstrcpyA(bans + lstrlenA(bans) - 4, "-bans.txt");
+	lstrcpyA(lf_ban_path, bans);
+	lf_enabled = 1, lf_banentry = 1, lf_nbans = 0, lf_ban_check = 0, lf_nouts = 0;
+	*(unsigned *)(ml_fns + NETSYS_FLAGS) = 0x17;
+	pr_tban_on = 1;
+	pr_tsetup(0);
+	cap_clear();
+	pr_ttick();
+	check(ml_shown(pr_tban.c) && ml_shown(pr_tedit) && *(int *)(pr_tban.c + 0x274) == 2 && *(int *)(pr_tban.c + 0x568) == PB_SUM && !pr_tbgreyed() &&
+	          pr_tweq(pr_tbrow(PB_SUM), L"Nobody banned") && pr_tweq(pr_tbrow(PB_HINT), L"Ban: in a slot's list") &&
+	          count_of("LOBBY the ban list's dropdown shown next to the name box") == 1,
+	      "banlist: shown to the host of an online room; nobody banned: 2 rows, so that it opens");
+	ml_place = pr_fake_place, ml_tvt[0x20 / 4] = (void *)pr_fake_size, pr_tevt[0x20 / 4] = (void *)pr_fake_size;
+	pr_tplaced = 0;
+	pr_tlayout(tops, &last_bottom);
+	check(pr_tplaced == 4 && pr_tplace_c[0] == pr_tpre.c && pr_tsize_w[0] == 560 && pr_tplace_c[1] == pr_tedit && pr_tplace_l[1] == 13 && pr_tsize_w[1] == 304 &&
+	          pr_tplace_c[2] == pr_tlab.c && pr_tsize_w[2] == 304 && pr_tplace_c[3] == pr_tban.c && pr_tplace_l[3] == 13 + 308 && pr_tsize_w[3] == 252 &&
+	          pr_tplace_t[3] == pr_tplace_t[1] && pr_tsize_h[3] == pr_tsize_h[1] && pb_w == 252,
+	      "banlist: the name box and its label take the left part of their row, the ban list the right part");
+	pr_tflags(0x44, 5), pr_tflags(0x45, 5); /* an online room's 13 rows */
+	pr_tplaced = 0;
+	pr_tlayout(tops, &last_bottom);
+	check(pr_tplaced == 5 && pr_tplace_c[4] == pr_tban.c && pr_tplace_t[4] == 35 + 14 * 22 && pr_tplace_t[4] + 21 == 364 && pr_tplace_t[2] == pr_tplace_t[4],
+	      "banlist: no row of its own: an online room's rows as without it, the last one ends at the divider");
+	check(pb_width(249) == 128 && pb_width(930) == 418 && pb_width(150) == 90, "banlist: its width: not under 128 at a small screen, never over 3/5");
+
+	lf_ban_add("BBBB2222BBBB2222", "76561198000000002", "Bob");
+	pr_ttick();
+	const WCHAR *r0 = pr_tbrow(PB_ROW);
+	check(*(int *)(pr_tban.c + 0x274) == 2 && pr_tweq(pr_tbrow(PB_SUM), L"Banned (1)") && !pr_tbgreyed() && r0 && lstrlenW(r0) == 21 && r0[8] == L'b' && r0[9] == L' ',
+	      "banlist: one ban: its row with the date, the summary stays in the list so that it opens");
+	lf_ban_add("CCCC3333CCCC3333", "", "#ICON87 A very long name of a player");
+	pr_ttick();
+	check(*(int *)(pr_tban.c + 0x274) == 3 && pr_tweq(pr_tbrow(PB_SUM), L"Banned (2)") && pr_tbgreyed() &&
+	          pr_tweq(pr_tbrow(PB_ROW), L"Unban ICON87 A very long name of a player") && *(int *)(pr_tban.c + 0x568) == PB_SUM,
+	      "banlist: a new ban on top at the next tick; no code in a name, no date where it does not fit; 2 bans: the summary is only the title");
+
+	/* a pick: as the host only; done at the next tick, never for the game; an open list is left alone */
+	v = PB_ROW + 1;
+	*(unsigned *)(ml_fns + NETSYS_FLAGS) = 0x16;
+	pr_tpicks = 0;
+	int handled = ml_cmd(PR_BANS_ID, &v), guest = pb_asked;
+	pr_ttick();
+	int hidden = !ml_shown(pr_tban.c) && !ml_shown(pr_tedit) && lf_banned("BBBB2222BBBB2222");
+	*(unsigned *)(ml_fns + NETSYS_FLAGS) = 0x17;
+	pr_ttick();
+	check(handled == 1 && !guest && hidden && ml_shown(pr_tban.c), "banlist: a guest: hidden, a pick does nothing");
+	v = PB_SUM;
+	ml_cmd(PR_BANS_ID, &v);
+	v = PB_ROW + 2;
+	ml_cmd(PR_BANS_ID, &v);
+	check(!pb_asked, "banlist: a pick of the summary, or of a row that is not there, does nothing");
+	*(DWORD *)(pr_tban.c + 0x28c + 8) = 1; /* open */
+	lf_ban_gen++;
+	*(int *)(pr_tban.c + 0x274) = 1;
+	pr_ttick();
+	int left_alone = *(int *)(pr_tban.c + 0x274) == 1;
+	*(DWORD *)(pr_tban.c + 0x28c + 8) = 0;
+	pr_ttick();
+	check(left_alone && *(int *)(pr_tban.c + 0x274) == 3, "banlist: while it is open it is not filled anew");
+	v = PB_ROW + 1;
+	*(int *)(pr_tban.c + 0x568) = v;
+	handled = ml_cmd(PR_BANS_ID, &v);
+	cap_clear();
+	pr_ttick();
+	check(handled == 1 && pr_tpicks == 0 && !lf_banned("BBBB2222BBBB2222") && !lf_banned("76561198000000002") && lf_banned("CCCC3333CCCC3333") &&
+	          count_of("LOBBY ban list: Bob unbanned in the lobby (1 line, 1 ban left)") == 1 && pr_tweq(pr_tbrow(PB_SUM), L"Banned (1)") &&
+	          *(int *)(pr_tban.c + 0x274) == 2 && *(int *)(pr_tban.c + 0x568) == PB_SUM,
+	      "banlist: the host picks a row: that player is unbanned at the next tick, the list shows the rest");
+	v = PB_ROW;
+	ml_cmd(PR_BANS_ID, &v);
+	pr_ttick();
+	check(lf_nbans == 0 && GetFileAttributesA(bans) == INVALID_FILE_ATTRIBUTES && pr_tweq(pr_tbrow(PB_SUM), L"Nobody banned"), "banlist: the last one unbanned: nobody banned");
+	check(!pr_tgone, "presets and banlist: every row's text stays where it is while the game shows it");
+
+	/* removed too often from this room: the row says when the player can come back; more than 40 */
+	lf_ban_add("BBBB2222BBBB2222", "76561198000000002", "Bob");
+	lf_out_new("BBBB2222BBBB2222")->blocked = 1;
+	pr_ttick();
+	check(pr_tweq(pr_tbrow(PB_ROW), L"Unban Bob (next room)"), "banlist: a player PlayFab keeps out of this room: the row says next room");
+	lf_nouts = 0;
+	for (int k = 0; k < 44; k++) {
+		char id[24], nm[24];
+		wsprintfA(id, "%X", 0xB000 + k), wsprintfA(nm, "P%d", k);
+		lf_ban_add(id, "", nm);
+	}
+	pr_ttick();
+	check(*(int *)(pr_tban.c + 0x274) == 42 && pr_tweq(pr_tbrow(PB_SUM), L"Banned (45)") && pr_tweq(pr_tbrow(PB_MORE), L"5 more: in the IRoN app"),
+	      "banlist: 45 bans: 40 rows, and one that says where the others are");
+	v = PB_MORE;
+	ml_cmd(PR_BANS_ID, &v);
+	check(!pb_asked, "banlist: a pick of that row does nothing");
+
+	/* where it is not shown the name box keeps its row: Ban (IRoN) off, a game alone, a copy without it */
+	lf_banentry = 0;
+	pr_ttick();
+	pr_tplaced = 0;
+	pr_tlayout(tops, &last_bottom);
+	int off = !ml_shown(pr_tban.c) && pr_tplaced == 4 && pr_tplace_c[2] == pr_tedit && pr_tsize_w[2] == 560;
+	lf_banentry = 1;
+	pr_ttick();
+	int again = ml_shown(pr_tban.c);
+	pr_tsetup(2);
+	pr_ttick();
+	pr_tplaced = 0;
+	pr_tlayout(tops, &last_bottom);
+	check(off && again && !ml_shown(pr_tban.c) && ml_shown(pr_tedit) && pr_tplaced == 3 && pr_tplace_c[1] == pr_tedit && pr_tsize_w[1] == 560,
+	      "banlist: Ban (IRoN) off, or a game alone: no ban list, the name box as wide as before");
+	v = PB_ROW;
+	ml_cmd(PR_BANS_ID, &v);
+	check(!pb_asked && ml_help(PR_BANS_ID, lines, 4) == 2 && lstrlenA(lines[0]) < 119 && lstrlenA(lines[1]) < 119 && pr_iron_ctl(PR_BANS_ID) == pr_bans,
+	      "banlist: no pick in a game alone; its help lines");
+	ml_place = ml_fake_place, ml_tvt[0x20 / 4] = (void *)ml_fake_size, pr_tevt[0x20 / 4] = (void *)ml_fake_size;
+	DeleteFileA(bans);
+	lf_ban_path[0] = 0;
+	lf_enabled = 0, lf_banentry = save_entry, lf_nbans = 0, lf_ban_check = 0, pr_tban_on = 0, pr_bans = 0;
+
 	lf_add = save_add, lf_colors = save_col, lf_netsys_global = save_ns, lf_cmd_orig = save_cmd;
 	ml_ok = 0, ml_list = 0, ml_pool_on = 0, ml_ini[0] = 0, ml_clear = 0, ml_find = 0, ml_place = 0, ml_relayout = 0;
-	ml_setup_pp = ml_conn_pp = ml_settings_pp = 0, ml_last_setup = ml_pool = 0, ml_row_e = ml_row_combo = 0, ml_rowpatch = 0, ml_help_safe = 0;
+	ml_setup_pp = ml_conn_pp = ml_settings_pp = 0, ml_last_setup = ml_pool = 0, ml_row_combo = 0, ml_rowpatch = 0, ml_help_safe = 0;
 	pr_on = 0, pr_rowpatch = 0, pr_cmd = 0, pr_help_fn = 0, pr_pick = 0, pr_toggle = 0, pr_find = 0, pr_n = 0, pr_xml_ok = 0, ml_xml_pool = 0;
 	pr_setup_seen = pr_combo = pr_edit = pr_label = 0, pr_name_ok = 0, pr_pending = -1;
 	pr_file[0] = 0;

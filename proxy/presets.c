@@ -24,22 +24,39 @@
  * settings change as after the host's own clicks. Never the scenario lists (0x4B, 0x4C) or Teams & Allies' Load Saved
  * Game (13), never during the host's start countdown.
  * Stored in ronfix\presets.ini (UTF-16, so a name keeps its letters), a section per preset in the list's order.
- * [lobby] Presets=1 (0 = none of this). */
+ * [lobby] Presets=1 (0 = none of this).
+ *
+ * The ban list (core v35; the user, 2026-12-22: "I want the ban list to be there somewhere within the game menu. Maybe
+ * the lobby menu. not outside."): dropdown "ronfix_bans" (id 0x7405, no title), in an online room, to the host only
+ * ([lobby] Fixes and BanEntry on): the right part of the name box's row, as the panel has no place for a row more. Its
+ * rows: how many are banned, then "Unban <name>" for each, the newest first; a pick takes the player off the list at the
+ * next tick (lobbyfix.c: lf_ban_rows, lf_unban). */
 
 #define PR_COMBO_ID 0x7402 /* the Preset dropdown (setupwin copy: id 29698) */
 #define PR_NAME_ID 0x7403  /* the name box (29699) */
 #define PR_LABEL_ID 0x7404 /* the name box's label: a combo whose title says "Name:" (29700) */
+#define PR_BANS_ID 0x7405  /* the ban list (29701) */
 #define PR_SUM 0x100       /* the dropdown's summary row */
 #define PR_ROW 0x140       /* a preset's row: PR_ROW + its index */
 #define PR_SAVE 0x180
 #define PR_DEL 0x181
 #define PR_MAX 16
 #define PR_NAMELEN 24
+#define PB_SUM 0x200       /* the ban list's summary row */
+#define PB_HINT 0x201      /* nobody banned: how to ban */
+#define PB_MORE 0x202      /* more than LF_ROWS players: where the others are */
+#define PB_ROW 0x240       /* "Unban <name>": PB_ROW + its place in lf_rows */
+#define PB_GAP 4           /* between the name box and the ban list */
+#define PB_MINW 128        /* the ban list's least width: "Nobody banned" and the arrow (text does not grow with the screen) */
 #define PR_FIRST 0x30 /* the options dropdowns 0x30-0x4D */
 #define PR_N 0x1e
 #define PR_CUSTOM 0x2f04 /* the lower options panel */
 #define PR_CHECK_AT(k) (0x21f4 + 4 * (k))
 #define PR_NCHECK 11
+#define NK_PRESET_ARM 14 /* a preset's boxes 14 and 15: No Armageddon and No Nukes (nukes.c) */
+static int nk_ready;
+static unsigned nk_preset_now(void);
+static int nk_preset_apply(unsigned has, unsigned on);
 #define PR_LOADGAME 13 /* Teams & Allies' Load Saved Game */
 #define PR_ROOM 324  /* the lower panel's rows: from the first one's top (40) to the divider above the check boxes (364) */
 #define PR_SHIFT 6   /* the first row may go up by this much: the divider above it ends at 33 */
@@ -48,13 +65,17 @@ struct pr_preset {
 	WCHAR name[PR_NAMELEN + 1];
 	unsigned char has[PR_N], val[PR_N]; /* per options dropdown: saved, its value */
 	unsigned short chk_has, chk_on;     /* per check box (bit k) */
-	unsigned char pool;                 /* Map Pool chosen, with these maps */
-	unsigned maps;
+	unsigned char pool;                 /* 1: Map Pool chosen, with these maps; 2: one of IRoN's maps by name (its bit) */
+	ml_set maps;
 };
 static struct pr_preset pr_list[PR_MAX], pr_now; /* pr_now: what the player can change now, as it is */
 static int pr_n;
 static WCHAR pr_file[MAX_PATH];
-static unsigned char *pr_setup_seen, *pr_combo, *pr_edit, *pr_label;
+static unsigned char *pr_setup_seen, *pr_combo, *pr_edit, *pr_label, *pr_bans;
+static int pb_w, pb_n, pb_dirty = 1, pb_asked, pb_tries; /* the ban list: its width, its Unban rows; a pick, its tries */
+static unsigned pb_gen;
+static DWORD pb_at, pb_ask_at; /* the last fill; the last try of an unban */
+static struct lf_banrow pb_pick; /* the player picked, as the row showed */
 static int pr_dirty = 1, pr_need_layout, pr_pending = -1, pr_match = -1, pr_rowpatch, pr_top0;
 static int pr_raised, pr_label_off; /* the name box brought in front of its label: tries in a row; given up: no label */
 static int pr_name_ok; /* the name box is there with its id (else an EditBox of the copy without it: kept hidden) */
@@ -125,13 +146,13 @@ static void pr_write(const struct pr_preset *p)
 			n += wsprintfW(v + n, n ? L" %d:%d" : L"%d:%d", PR_FIRST + i, p->val[i]);
 	WritePrivateProfileStringW(p->name, L"Settings", v, pr_file);
 	n = 0, v[0] = 0;
-	for (int k = 1; k < PR_NCHECK; k++)
+	for (int k = 1; k < 16; k++) /* 14 and 15: No Armageddon, No Nukes (nukes.c) */
 		if (p->chk_has >> k & 1)
 			n += wsprintfW(v + n, n ? L" %d:%d" : L"%d:%d", k, p->chk_on >> k & 1);
 	WritePrivateProfileStringW(p->name, L"Checks", v, pr_file);
-	WritePrivateProfileStringW(p->name, L"Pool", p->pool ? L"1" : L"0", pr_file);
+	WritePrivateProfileStringW(p->name, L"Pool", p->pool == 2 ? L"2" : p->pool ? L"1" : L"0", pr_file);
 	n = 0, v[0] = 0;
-	for (int m = ML_FIRST; m <= ML_LAST; m++)
+	for (int m = ML_FIRST; m <= ML_NEWLAST; m++)
 		if (p->maps >> m & 1)
 			n += wsprintfW(v + n, n ? L",%d" : L"%d", m);
 	WritePrivateProfileStringW(p->name, L"Maps", v, pr_file);
@@ -156,6 +177,14 @@ static int pr_pairs(const WCHAR *s, int *a, int *b, int max)
 	}
 	return n;
 }
+/* the IRoN map a preset holds by name: 1 + k, 0 = none */
+static int pr_one(const struct pr_preset *p)
+{
+	for (int k = 0; k < NM_COUNT; k++)
+		if (p->maps == ML_BIT(ML_NEW + k))
+			return 1 + k;
+	return 0;
+}
 static void pr_load(void)
 {
 	static WCHAR names[4096];
@@ -177,20 +206,21 @@ static void pr_load(void)
 				p->has[a[i] - PR_FIRST] = 1, p->val[a[i] - PR_FIRST] = (unsigned char)b[i];
 		GetPrivateProfileStringW(s, L"Checks", L"", v, 400, pr_file);
 		for (int i = 0, n = pr_pairs(v, a, b, 64); i < n; i++)
-			if (a[i] >= 1 && a[i] < PR_NCHECK && (b[i] == 0 || b[i] == 1))
+			if (a[i] >= 1 && (a[i] < PR_NCHECK || a[i] == NK_PRESET_ARM || a[i] == NK_PRESET_ARM + 1) && (b[i] == 0 || b[i] == 1))
 				p->chk_has |= (unsigned short)(1u << a[i]), p->chk_on |= (unsigned short)(b[i] << a[i]);
-		p->pool = GetPrivateProfileIntW(s, L"Pool", 0, pr_file) == 1;
+		int pool = (int)GetPrivateProfileIntW(s, L"Pool", 0, pr_file);
+		p->pool = (unsigned char)(pool == 1 || pool == 2 ? pool : 0);
 		GetPrivateProfileStringW(s, L"Maps", L"", v, 400, pr_file);
 		for (const WCHAR *c = v; *c;) {
 			int m = 0, d = 0;
 			while (*c >= L'0' && *c <= L'9')
 				m = d++ < 3 ? m * 10 + (*c - L'0') : 999, c++;
-			if (d && m >= ML_FIRST && m <= ML_LAST && (ML_ROLLABLE >> m & 1))
-				p->maps |= 1u << m;
+			if (d && m >= ML_FIRST && m <= ML_NEWLAST && (ml_listable() >> m & 1))
+				p->maps |= ML_BIT(m);
 			while (*c && (*c < L'0' || *c > L'9'))
 				c++;
 		}
-		if (!p->maps)
+		if (!p->maps || (p->pool == 2 && !pr_one(p)))
 			p->pool = 0;
 		pr_n++;
 	}
@@ -223,8 +253,10 @@ static void pr_read(unsigned char *setup, struct pr_preset *p, int all)
 		if (st & 1)
 			p->chk_on |= (unsigned short)(1u << k);
 	}
-	p->pool = (unsigned char)(ml_ok && ml_active(setup) && ml_list);
-	p->maps = p->pool ? ml_list : 0;
+	if (nk_ready) /* the host's switches: his choice, also while a player without them keeps it from counting */
+		p->chk_has |= (unsigned short)(3u << NK_PRESET_ARM), p->chk_on |= (unsigned short)nk_preset_now();
+	p->pool = (unsigned char)(!ml_ok ? 0 : ml_one_active(setup) ? 2 : ml_active(setup) && ml_list);
+	p->maps = p->pool == 2 ? ML_BIT(ML_NEW + ml_one - 1) : p->pool ? ml_list : 0;
 }
 /* the preset's settings are the ones now (where the player can change them) */
 static int pr_same(const struct pr_preset *p, const struct pr_preset *now)
@@ -248,9 +280,9 @@ static int pr_live(unsigned char *c)
 /* the clicks for a preset; returns the changes made, *passes the passes that made some */
 static int pr_apply(unsigned char *setup, const struct pr_preset *p, int *passes)
 {
-	int total = 0, pass = 0;
+	int total = nk_preset_apply(p->chk_has, p->chk_on), pass = 0;
 	unsigned toggled = 0;
-	if (p->pool && ml_ok && ml_list != p->maps) { /* the Pool's maps first: the Map Pool is then chosen with them */
+	if (p->pool == 1 && ml_ok && ml_list != p->maps) { /* the Pool's maps first: the Map Pool is then chosen with them */
 		ml_list = p->maps;
 		ml_texts();
 		ml_save();
@@ -267,12 +299,13 @@ static int pr_apply(unsigned char *setup, const struct pr_preset *p, int *passes
 				continue;
 			int want = p->val[id - PR_FIRST], now = ml_value(c);
 			if (id == ML_STYLE_CONTROL && ml_ok) {
-				int on = ml_active(setup);
-				if (want == ML_SECRET && p->pool) { /* Map Pool */
-					if (on)
+				int one = p->pool == 2 ? pr_one(p) : 0, on = ml_active(setup) || ml_one_active(setup);
+				int row = one ? ML_ONE + one - 1 : ML_ROW;
+				if (want == ML_SECRET && p->pool) { /* Map Pool, or one of IRoN's maps */
+					if (one ? ml_one_active(setup) && ml_one == one : ml_active(setup))
 						continue;
-					if (lf_entry(c, ML_ROW))
-						want = ML_ROW;
+					if (lf_entry(c, row))
+						want = row;
 					else if (now == want)
 						continue;
 				} else if (want == ML_SECRET && on)
@@ -369,9 +402,90 @@ static void pr_fill(unsigned char *combo, int has_box)
 	*(int *)(combo + 0x568) = PR_SUM;
 }
 
+/* ---- the ban list */
+/* its rows filled anew; 0 = the file cannot be read just now. The game opens a list only with 2 rows or more that are
+ * not greyed: the summary is greyed only from 2 bans on, and without a ban a second row says how to ban. */
+static int pb_fill(unsigned char *combo)
+{
+	static WCHAR text[LF_ROWS + 2][120]; /* they stay: the game keeps the address of a row's text, it does not copy it */
+	WCHAR *t = text[0];
+	int all = lf_ban_rows(), fit = (pb_w - 12) / 7; /* the letters that fit, about */
+	if (all < 0)
+		return 0;
+	pb_n = lf_nrows;
+	ml_clear(combo);
+	if (all)
+		wsprintfW(t, L"Banned (%d)", all);
+	else
+		lstrcpynW(t, L"Nobody banned", 120);
+	ml_add_row(combo, t, PB_SUM);
+	if (!all)
+		ml_add_row(combo, fit >= 46 ? L"To ban: Ban (IRoN) in a player's dropdown" : L"Ban: in a slot's list", PB_HINT);
+	for (int k = 0; k < pb_n; k++) {
+		struct lf_banrow *r = &lf_rows[k];
+		int n = wsprintfW(t = text[k + 1], L"Unban %s", r->name), blocked = 0;
+		for (int i = 0; i < r->nid; i++) {
+			struct lf_out *o = lf_out_of(r->id[i]);
+			blocked |= o && o->blocked;
+		}
+		if (blocked) /* removed too often from this room (lobbyfix.c, LF_FREE_KICKS) */
+			lstrcpynW(t + n, L" (next room)", 120 - n);
+		else if (r->date[0] && n + 2 + lstrlenW(r->date) <= fit)
+			wsprintfW(t + n, L"  %s", r->date);
+		ml_add_row(combo, t, PB_ROW + k);
+	}
+	if (all > pb_n) {
+		wsprintfW(t = text[LF_ROWS + 1], L"%d more: in the IRoN app", all - pb_n);
+		ml_add_row(combo, t, PB_MORE);
+	}
+	unsigned char *e = lf_entry(combo, PB_SUM);
+	if (e)
+		ml_grey(e, all > 1);
+	*(int *)(combo + 0x568) = PB_SUM;
+	return 1;
+}
+/* every lobby tick while it is shown: a pick done, the rows filled anew when the list changed (its own dropdown closed) */
+static void pb_tick(DWORD now)
+{
+	if (pb_asked && (!pb_tries || now - pb_ask_at >= 250)) {
+		int r = lf_unban(&pb_pick);
+		pb_ask_at = now;
+		if (r > 0 || r < 0 || ++pb_tries >= 20) {
+			if (r <= 0)
+				logline("LOBBY ban list: NOT unbanned: %s", r < 0 ? "ronfix-bans.txt is too big to be changed here" : "ronfix-bans.txt cannot be written");
+			pb_asked = pb_tries = 0;
+			pb_dirty = 1;
+		}
+	}
+	if (ml_open(pr_bans))
+		return;
+	if ((pb_dirty || pb_gen != lf_ban_gen) && (pb_dirty != 2 || now - pb_at >= 1000)) {
+		unsigned gen = lf_ban_gen;
+		pb_at = now;
+		if (pb_fill(pr_bans))
+			pb_gen = gen, pb_dirty = 0;
+		else
+			pb_dirty = 2; /* not readable just now: again in a second */
+	} else if (ml_value(pr_bans) != PB_SUM)
+		*(int *)(pr_bans + 0x568) = PB_SUM;
+}
+static void pb_click(int value, int host)
+{
+	if (host && !pb_asked && pr_bans && ml_shown(pr_bans) && value >= PB_ROW && value < PB_ROW + pb_n) {
+		const volatile unsigned char *from = (const volatile unsigned char *)&lf_rows[value - PB_ROW]; /* volatile: no memcpy */
+		for (unsigned i = 0; i < sizeof pb_pick; i++)
+			((unsigned char *)&pb_pick)[i] = from[i];
+		pb_asked = 1, pb_tries = 0; /* done at the next tick */
+	}
+}
+
 /* SetupWin vtable +0x398 through ml_cmd: 1 = handled (never for the game) */
 static int pr_cmd_real(int control, int value, int host)
 {
+	if (control == PR_BANS_ID) {
+		pb_click(value, host);
+		return 1;
+	}
 	if (control == PR_COMBO_ID && host && ((value >= PR_ROW && value < PR_ROW + pr_n) || value == PR_SAVE || value == PR_DEL))
 		pr_pending = value; /* done at the next tick */
 	pr_dirty = 1;
@@ -379,9 +493,12 @@ static int pr_cmd_real(int control, int value, int host)
 }
 static int pr_help(int control, char (*lines)[120], int max)
 {
-	if (max < 2 || (control != PR_COMBO_ID && control != PR_NAME_ID && control != PR_LABEL_ID))
+	if (max < 2 || (control != PR_COMBO_ID && control != PR_NAME_ID && control != PR_LABEL_ID && control != PR_BANS_ID))
 		return 0;
-	if (control == PR_COMBO_ID) {
+	if (control == PR_BANS_ID) {
+		lstrcpynA(lines[0], "IRoN's ban list: these players cannot join any room you host. Pick one to unban them.", 120);
+		lstrcpynA(lines[1], "They can then join again, this room too. To ban somebody: Ban (IRoN) in the player's dropdown.", 120);
+	} else if (control == PR_COMBO_ID) {
 		lstrcpynA(lines[0], "IRoN's presets: pick one to set these options as it saved them.", 120);
 		lstrcpynA(lines[1], "To save the options as they are now, type a name below, then choose Save in this list.", 120);
 	} else {
@@ -399,16 +516,34 @@ static int pr_help(int control, char (*lines)[120], int max)
  * places our shown controls the same way. The panel is 403 high, but the divider above the check boxes starts at 364 in it
  * (setupwin.xml: RULESWIN's misc_tile2 at 569, CUSTOMWIN at 205): rows that would reach it go closer together, by at
  * least 1 between them, and what is still missing the first row goes up (an online room has 13 rows and our 2: live
- * 2026-12-21, the name box lay over the divider and the first check boxes). */
+ * 2026-12-21, the name box lay over the divider and the first check boxes). For the same reason the ban list has no row
+ * of its own: it takes the right part of the name box's. */
 static int pr_order_id(int k) { return k == 0x36 ? 0x3f : k == 0x3f ? 0x36 : k; } /* the loop's order: id at place k */
-static int pr_ours_here(unsigned char *setup) /* our controls shown in the lower panel */
+static int pr_ours_here(unsigned char *setup) /* our rows shown in the lower panel: the presets'; the name box's and the ban list's */
 {
-	unsigned char *ctl[2] = {pr_combo, pr_name_ok ? pr_edit : 0}, *parent = 0;
-	int n = 0;
-	for (int j = 0; j < 2; j++)
+	unsigned char *ctl[3] = {pr_combo, pr_name_ok ? pr_edit : 0, pr_bans}, *parent = 0;
+	int row[2] = {0, 0};
+	for (int j = 0; j < 3; j++)
 		if (ctl[j] && setup == pr_setup_seen && safe_read(ctl[j] + 0x74, &parent, 4) && parent == setup + PR_CUSTOM && ml_shown(ctl[j]))
-			n++;
-	return n;
+			row[j > 0] = 1;
+	return row[0] + row[1];
+}
+/* one of ours placed and sized, if it is shown; 1 = done */
+static int pr_put(unsigned char *c, int left, int top, int w, int h)
+{
+	void **vt = 0;
+	if (!c || !ml_shown(c) || !safe_read(c, &vt, 4) || !vt)
+		return 0;
+	ml_place(c, left, top);
+	((ml_size_vfn)vt[0x20 / 4])(c, (short)w, (short)h, 0, 0);
+	return 1;
+}
+/* the ban list's part of a row w wide */
+static int pb_width(int w)
+{
+	int b = w * 45 / 100;
+	b = b < PB_MINW ? PB_MINW : b;
+	return b > w * 3 / 5 ? w * 3 / 5 : b;
 }
 /* the lower panel's rows the game lays out: how many, this one's place among them, the last one's slot */
 static int pr_custom_rows(unsigned char *setup, unsigned char *slot, int *index, unsigned char **last)
@@ -451,19 +586,17 @@ static void pr_row_step(unsigned char *f, unsigned char *setup, unsigned char *s
 	}
 	*top = (short)(*top + step), *bottom = (short)(*bottom + step);
 	if (ours && k >= 0 && slot == last) {
-		unsigned char *ctl[2] = {pr_combo, pr_name_ok ? pr_edit : 0};
-		for (int j = 0; j < 2; j++) {
-			void **vt = 0;
-			if (!ctl[j] || !ml_shown(ctl[j]) || !safe_read(ctl[j], &vt, 4) || !vt)
-				continue;
-			ml_place(ctl[j], *(short *)(f - 0x3c), *top);
-			((ml_size_vfn)vt[0x20 / 4])(ctl[j], (short)(*(short *)(f - 0x3a) - *(short *)(f - 0x18)), (short)(*bottom - *top), 0, 0);
-			if (j == 1 && pr_label && ml_shown(pr_label) && safe_read(pr_label, &vt, 4) && vt) { /* the box's label, under it */
-				ml_place(pr_label, *(short *)(f - 0x3c), *top);
-				((ml_size_vfn)vt[0x20 / 4])(pr_label, (short)(*(short *)(f - 0x3a) - *(short *)(f - 0x18)), (short)(*bottom - *top), 0, 0);
-			}
+		int left = *(short *)(f - 0x3c), w = *(short *)(f - 0x3a) - *(short *)(f - 0x18);
+		if (pr_put(pr_combo, left, *top, w, h))
 			*top = (short)(*top + step), *bottom = (short)(*bottom + step);
-		}
+		int box = pr_name_ok && pr_edit && ml_shown(pr_edit), bans = pr_bans && ml_shown(pr_bans);
+		int bw = bans ? box ? pb_width(w) : w : 0, nw = bans ? w - bw - PB_GAP : w;
+		if (box && pr_put(pr_edit, left, *top, nw, h))
+			pr_put(pr_label, left, *top, nw, h); /* the box's label, under it */
+		if (bans && pr_put(pr_bans, left + w - bw, *top, bw, h) && bw != pb_w)
+			pb_w = bw, pb_dirty = 1; /* what fits in its rows */
+		if (box || bans)
+			*top = (short)(*top + step), *bottom = (short)(*bottom + step);
 	}
 }
 __attribute__((naked)) static void pr_row_thunk(void)
@@ -501,7 +634,7 @@ static unsigned char *pr_find_real(unsigned char *setup, int id)
 			void *vs[2] = {0, 0};
 			if (!safe_read(arr + i, &e, 4) || !e || !safe_read(e, &evt, 4) || !evt || !safe_read(e + 0x0c, &eid, 4))
 				continue;
-			if ((id == PR_COMBO_ID || id == PR_LABEL_ID) && eid == id && (void *)evt == cvt)
+			if ((id == PR_COMBO_ID || id == PR_LABEL_ID || id == PR_BANS_ID) && eid == id && (void *)evt == cvt)
 				return e;
 			if (id == PR_NAME_ID && safe_read(evt + 0x18 / 4, vs, 8) && vs[0] == pr_edit_vshow && vs[1] == pr_edit_vhide) {
 				if (eid == id)
@@ -558,7 +691,7 @@ static void pr_tick(void *self)
 	unsigned char *setup = 0, mode = 0;
 	unsigned flags = 0;
 	if (!pr_on || !pr_cmd || !ml_setup_pp || !safe_read(ml_setup_pp, &setup, 4) || !setup || !safe_read(setup + 0x1f24, &mode, 1)) {
-		pr_setup_seen = pr_combo = pr_edit = pr_label = 0, pr_pending = -1, pr_name_ok = 0;
+		pr_setup_seen = pr_combo = pr_edit = pr_label = pr_bans = 0, pr_pending = -1, pr_name_ok = 0, pb_asked = 0;
 		return;
 	}
 	int single = mode & 2;
@@ -568,28 +701,35 @@ static void pr_tick(void *self)
 		pr_combo = pr_find ? pr_find(setup, PR_COMBO_ID) : 0;
 		pr_edit = pr_find ? pr_find(setup, PR_NAME_ID) : 0;
 		pr_label = pr_find ? pr_find(setup, PR_LABEL_ID) : 0;
+		pr_bans = pr_find ? pr_find(setup, PR_BANS_ID) : 0;
 		if (pr_label && ml_clear) /* no row: its title drawn, no arrow, nothing to open (the game takes no empty row) */
 			ml_clear(pr_label);
 		int eid = 0;
 		pr_name_ok = pr_edit && safe_read(pr_edit + 0x0c, &eid, 4) && eid == PR_NAME_ID;
 		static int logged;
 		if (logged++ < 3)
-			logline("PRESETS the setup window %p: the Preset dropdown %s, the name box %s", setup, pr_combo ? "found" : "NOT found",
-			        pr_name_ok ? "found" : pr_edit ? "there WITHOUT its id (kept hidden: saves are named Preset <n>)" : "NOT found");
+			logline("PRESETS the setup window %p: the Preset dropdown %s, the name box %s, the ban list %s", setup, pr_combo ? "found" : "NOT found",
+			        pr_name_ok ? "found" : pr_edit ? "there WITHOUT its id (kept hidden: saves are named Preset <n>)" : "NOT found",
+			        pr_bans ? "found" : "NOT found");
 		pr_dirty = 1, pr_need_layout = 1, pr_pending = -1, pr_match = -1, pr_typed[0] = 0, pr_raised = pr_label_off = 0;
+		pb_dirty = 1, pb_asked = pb_n = pb_w = 0;
 	}
 	if (pr_edit && !pr_name_ok && !td_countdown())
 		ml_show(pr_edit, 0);
 	if (pr_label && (!pr_name_ok || !pr_combo) && !td_countdown())
 		ml_show(pr_label, 0);
+	if (pr_bans && !pr_combo && !td_countdown())
+		ml_show(pr_bans, 0);
 	if (!pr_combo)
 		return;
 	int dummy = 0, rows = 0;
 	unsigned char *last = 0;
 	rows = pr_custom_rows(setup, 0, &dummy, &last);
 	int want = host && pr_rowpatch && ml_place && ml_relayout && ml_help_safe && ml_clear && rows > 0;
+	int bans = want && !single && pr_bans && lf_enabled && lf_banentry && lf_ban_path[0]; /* the ban list: the host of an online room */
 	if (!td_countdown()) {
-		int changed = ml_show(pr_combo, want);
+		int changed = ml_show(pr_combo, want), bans_changed = pr_bans && ml_show(pr_bans, bans);
+		changed |= bans_changed;
 		if (pr_name_ok && pr_label) /* before the box: what is shown last is in front */
 			changed |= ml_show(pr_label, want && !pr_label_off);
 		if (pr_name_ok)
@@ -601,8 +741,15 @@ static void pr_tick(void *self)
 			static int shown_logged;
 			if (changed && shown_logged++ < 6)
 				logline("PRESETS the Preset dropdown%s %s", pr_name_ok ? " and the name box" : "", want ? "shown after the lower options" : "hidden");
+			static int bans_logged;
+			if (bans_changed && bans_logged++ < 6)
+				logline("LOBBY the ban list's dropdown %s", bans ? "shown next to the name box" : "hidden");
 		}
 	}
+	if (bans && ml_shown(pr_bans))
+		pb_tick(GetTickCount());
+	else
+		pb_asked = 0;
 	if (!want)
 		return;
 	if (pr_pending >= 0 && !td_countdown()) {
@@ -635,7 +782,7 @@ static void pr_tick(void *self)
 				int ns = 0;
 				for (int i = 0; i < PR_N; i++)
 					ns += p->has[i];
-				logline("PRESET %d of %d saved: %d settings, %d boxes, Map Pool %s", k + 1, pr_n, ns, ml_count(p->chk_has), p->pool ? "on" : "off");
+				logline("PRESET %d of %d saved: %d settings, %d boxes, Map Pool %s", k + 1, pr_n, ns, ml_count(p->chk_has), p->pool == 2 ? "off, IRoN's map" : p->pool ? "on" : "off");
 			}
 		} else if (a == PR_DEL && pr_match >= 0) {
 			int k = pr_match;
@@ -669,9 +816,10 @@ static void pr_tick(void *self)
 }
 
 /* IRoN's control of that id in the setup window now (lobbyrow.c: where its help box goes) */
+static unsigned char *nk_box[2]; /* nukes.c's check boxes */
 static unsigned char *pr_iron_ctl(int id)
 {
-	return id == ML_POOL_ID ? ml_pool : id == PR_COMBO_ID ? pr_combo : id == PR_LABEL_ID ? pr_label : 0;
+	return id == ML_POOL_ID ? ml_pool : id == PR_COMBO_ID ? pr_combo : id == PR_LABEL_ID ? pr_label : id == PR_BANS_ID ? pr_bans : id == 0x7406 || id == 0x7407 ? nk_box[id - 0x7406] : 0;
 }
 
 /* at start-up, after ml_install */
@@ -686,11 +834,11 @@ static void pr_install(void)
 	MultiByteToWideChar(CP_ACP, 0, p, -1, pr_file, MAX_PATH);
 	pr_load();
 	/* the lower panel's step (0x005B6A96, then its copy of the top at 0x005B6AA1), its branch (parent +0x2F04), the
-	 * check box toggle (SetupWin vtable +0x31C) and EditBox's show and hide, each as in this build */
+	 * check box toggle (SetupWin vtable +0x31C; by now nukes.c's, which checked it) and EditBox's show and hide, each as in this build */
 	unsigned char *at = LF_EX(0x005b6a96), **tslot = (unsigned char **)LF_EX(0x00b3ae60), **evt = (unsigned char **)LF_EX(0x00b2ef1c);
 	int code_ok = pr_on && pr_xml_ok && ml_place && ml_relayout && ml_clear && bytes_are(at, "8b55a4660155c8660155ca8b45c889450c") &&
 	              bytes_are(LF_EX(0x005b6a5c), "8d96042f0000") && bytes_are(LF_EX(0x005b6a93), "ff5220") && lf_seh_at(0x005c5920, 0x00a86d53) &&
-	              *tslot == LF_EX(0x005c5920) && evt[0x18 / 4] == LF_EX(0x00530ae0) && evt[0x1c / 4] == LF_EX(0x00530b30);
+	              (*tslot == LF_EX(0x005c5920) || nk_ready) && evt[0x18 / 4] == LF_EX(0x00530ae0) && evt[0x1c / 4] == LF_EX(0x00530b30);
 	if (code_ok) {
 		unsigned char code[11] = {0xE8, 0, 0, 0, 0, 0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00}; /* call pr_row_thunk; a 6-byte nop */
 		*(int *)(code + 1) = (int)((unsigned char *)pr_row_thunk - (at + 5));
@@ -712,5 +860,5 @@ static void pr_install(void)
 		logline("PRESETS NOT possible: the layout's or the check boxes' code not as expected");
 	else
 		logline("PRESETS on ([lobby] Presets=1): a Preset dropdown and a name box after the lobby's lower options (host or a game "
-		        "alone); %d preset%s in ronfix\\presets.ini", pr_n, pr_n == 1 ? "" : "s");
+		        "alone), the ban list next to it (host online); %d preset%s in ronfix\\presets.ini", pr_n, pr_n == 1 ? "" : "s");
 }

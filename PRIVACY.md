@@ -36,7 +36,7 @@ problem can be followed across games, but the name or ID cannot be read back fro
 
 ## Other network traffic
 
-IRoN also does four things that send no logs and no personal data:
+IRoN also does five things that send no logs:
 
 - **Update checks:** about 20 seconds after the game starts, IRoN downloads its update list from GitHub
   (github.com/soul-builds/RoN-Fix), and new files from there when there is a new version. GitHub sees
@@ -52,6 +52,11 @@ IRoN also does four things that send no logs and no personal data:
   network to the other players in the same game who also run IRoN. The messages contain IRoN's version
   number, counters and timings, and which player the game is waiting for. They measure whether Steam's network
   would carry the game better. To switch this off, set `Shadow=0` under `[steam]` in `ronfix.ini`.
+
+- **Who is in your room** (from 2.4): while you host an online room, its entry in the game's list of rooms also carries the
+  names of the players in it, so that other players' IRoN can show them. The entry is on the game's own online service
+  (PlayFab), which already lists the room and its host; everybody who joins sees the names anyway. To switch this
+  off, set `RoomPlayers=0` under `[lobby]` in `ronfix.ini`.
 
 ## Who sees it, and for how long
 

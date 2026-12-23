@@ -52,6 +52,9 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
   every earlier version had it).
 - Replays (from 2.3; 2.2's fix for this did not work): each recording plays back with the rules and the command delay its
   match was played with. Recordings IRoN has no note of play as the original game, unless every player had IRoN.
+- An out-of-sync within seconds between two players with IRoN, from the second match after starting the game: IRoN's own mistake in
+  2.0 to 2.3 (fixed in 2.4).
+- Crashes when a login to the online service fails late, and at the start after changing the monitor or its resolution (from 2.4).
 - Memory: lets the game use 4 GB instead of 2 GB (the same change as the well-known "4GB patch",
   which Steam updates remove).
 - Frozen players: a player whose game data stops arriving is reported as lost after 20 seconds,
@@ -73,18 +76,21 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 
 Only the host needs IRoN for these; everyone else simply sees the player leave.
 
-In every lobby (from 2.2), on your screen only: the mark **IRON** stands in front of the name of every player who has
-IRoN, and after each name your Steam ping to that player, as signal bars and in milliseconds. With the mouse on a name,
-the game's help box gives his IRoN version, Steam level and games played and won, unless he hides them on Steam.
+In every lobby (from 2.2), on your screen only: a small bolt stands behind the name of every player who has IRoN, and at the
+right edge of the row your Steam ping to that player, as signal bars and in milliseconds. With the mouse on a name, the
+game's help box gives his IRoN version, Steam level and multiplayer games played and won, unless he hides them on Steam.
+
+In the list of online rooms (from 2.4), rest the mouse on a room to see who is in it, computer players too. The names show when
+the host has IRoN 2.4 or newer.
 
 - **Boot Player really removes the player.** The game's own boot only emptied the slot and could leave a
   "ghost" behind. Now the booted player leaves the lobby for everyone. He may join again.
 - **Ban (IRoN)** (from 2.1), a row in each player's dropdown (or hold Shift while you boot): the player is removed and added
   to `ronfix-bans.txt` in the game folder, and is removed whenever he joins one of your lobbies again, until you
   unban him. You can also add PlayFab IDs or Steam IDs (64-bit numbers) to that file by hand, one per line.
-- **Unban:** open **IRoN** from the Start menu and press **Unban...**, pick the player and press **Unban**.
-  It works within a few seconds, also while the game runs. A room that already turned him away while he was
-  banned stays closed to him; he can join the next room you open.
+- **Unban:** in your online room, pick the player in the list next to the presets (from 2.4), or open **IRoN** from the Start
+  menu and press **Unban...**. It works within a few seconds, also while the game runs, and he can normally join the room
+  that is open now.
 - **Ready-click spam:** a player who toggles ready 12 times within 5 seconds is removed.
 - **Ghost rooms:** sometimes the game's **Create** gives up and drops you back in the Game Browser while your
   new room stays listed with you as host, so you can't host again. IRoN leaves that ghost room for you a
@@ -93,6 +99,9 @@ the game's help box gives his IRoN version, Steam level and games played and won
 - **Map Pool** (from 2.3): choose **Map Pool** in the Map Style list, tick maps in the **Pool** list right below it, then
   **Done**: the match starts on one of them at random. Players without IRoN play along and see Secret Random. New World and
   Colonial Powers can't be in the pool, because the game never picks them for a secret random map.
+- **No Armageddon and No Nukes** (from 2.4): two check boxes for the host at the bottom of the room's settings, and in Quick
+  Battle. With the first, nukes no longer count towards the end of the world; with the second, nobody can research or build
+  Nuclear Missiles and ICBMs. Every player in the room needs IRoN 2.4 or newer.
 - **Lobby presets** (from 2.3): type a name at the end of the lobby's options and choose **Save** in the **Preset** list. All
   options and the Map Pool are kept under that name; pick it later to set them all at once.
 
@@ -120,6 +129,15 @@ is. That is how long a click takes to become an order. In lobbies you host, IRoN
 - **Malformed messages** (from 2.1) that would crash every game in the match are refused, and the sender named.
 - **The IRON mark** (from 2.2) in front of IRoN players' names in the match's messages, chat, diplomacy and score
   windows, on your screen only.
+
+## In a replay (from 2.4)
+
+The playback panel has a time bar: click or drag it to go to a moment. Two buttons, or Ctrl+Left and Ctrl+Right, go 30
+seconds back or forward (with Shift: two and a half minutes). It is a fast-forward, not a jump as in a video: a recording
+holds only the players' orders, so the game plays everything up to that moment, as fast as your PC can and without
+drawing it. To go back, it loads the recording again first. That takes some seconds, or half a minute and more for a
+long way in a big match. In battles of Conquer the World you can only go forward. `Seek=0` under `[replay]` in
+`ronfix.ini` switches it off.
 
 ## Taunts (from 2.2)
 

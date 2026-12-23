@@ -3,9 +3,13 @@
  * smurfing ... if there was a way to display someone's steam account name or something it would be of help."
  * For every other Steam player in the lobby, in the game's help box for his row (lobbyrow.c, core v32; a line in the
  * lobby's chat before) and in ronfix-net.log, on THIS PC only: his Steam level and, when
- * his Steam lets other players see them, the game's own counts of games played and won (STAT_GAMES_PLAYED /
- * STAT_GAMES_WON, the counts the Game Browser's player panel shows; C_steam_get_user_stat 0x5970D0 reads them through
- * ISteamUserStats +0x48, the same call as the flat export used here). Facts only, never a verdict: a new real player
+ * his Steam lets other players see them, the game's own counts of MULTIPLAYER games played and won
+ * (STAT_MULTI_GAMES_PLAYED / _WON; C_steam_get_user_stat 0x5970D0 reads such counts through ISteamUserStats +0x48, the
+ * same call as the flat export used here). Up to core v34 these were the totals, STAT_GAMES_PLAYED / _WON, which count
+ * matches against the computer too (user, 2026-12-22: "multiplayer should only show multiplayer record"). The game's own
+ * player panel in the Game Browser shows the same totals: si_panel() below has it ask for the multiplayer counts, on
+ * this PC. A PC without IRoN still shows the totals: its own game asks Steam for them.
+ * Facts only, never a verdict: a new real player
  * looks like a smurf on paper. Each player is also marked "played with" in Steam, so he is one click away in this
  * user's Steam "recent players" list (his profile: account age, other games, as far as he shows them).
  * Measured live 2026-12-06 (tools/frida/steaminfo_probe.py, the game at its main menu, read only): the levels of 4 of
@@ -49,6 +53,44 @@ struct si_player {
 	int level, have, played, won; /* what his Steam shows now; have = the game counts are visible */
 };
 static struct si_player si_p[SI_PLAYERS];
+
+/* the game's player panel (Game Browser: wins, losses, ratio of the player clicked on) names its two counts in
+ * C_register_stat_callbacks 0x4C0AE0, "push offset name" at 0x4C0B89 (won) and 0x4C0C3A (played); the losses are the
+ * difference, so both change or none does. Read only by this panel: the counting of finished games uses other copies of
+ * the names. 1 = done, 0 = not the expected code (nothing changed). */
+static const char SI_PLAYED[] = "STAT_MULTI_GAMES_PLAYED", SI_WON[] = "STAT_MULTI_GAMES_WON";
+static int si_panel_at(unsigned char *won, unsigned char *played)
+{
+	static const char *const was[2] = { "STAT_GAMES_WON", "STAT_GAMES_PLAYED" };
+	const char *to[2] = { SI_WON, SI_PLAYED };
+	unsigned char *at[2] = { won, played };
+	for (int i = 0; i < 2; i++) {
+		unsigned char code[8];
+		const char *name;
+		char text[20];
+		if (!safe_read(at[i], code, 8) || code[0] != 0x68 || code[5] != 0x83 || code[6] != 0xec || code[7] != 0x60)
+			return 0;
+		name = *(const char **)(code + 1);
+		int n = lstrlenA(was[i]) + 1;
+		if (!safe_read(name, text, n))
+			return 0;
+		while (n-- > 0)
+			if (text[n] != was[i][n])
+				return 0;
+	}
+	for (int i = 0; i < 2; i++)
+		if (!write_code(at[i] + 1, (const unsigned char *)&to[i], 4)) {
+			if (i)
+				write_code(at[0] + 1, (const unsigned char *)&was[0], 4); /* the name it had, as text: both or none */
+			return 0;
+		}
+	return 1;
+}
+static void si_panel(void)
+{
+	logline(si_panel_at(LF_EX(0x004C0B89), LF_EX(0x004C0C3A)) ? "LOBBY player panel: shows multiplayer games only, on this PC"
+	                                                         : "LOBBY player panel: as the game has it (unexpected code)");
+}
 
 /* the 17-digit Steam ID64 as text -> its number; 0 = not one */
 static unsigned long long si_parse(const char *s)
@@ -95,19 +137,19 @@ static int si_init(void)
 	}
 	si_state = 1;
 	logline("LOBBY player info on ([lobby] PlayerInfo=1): Steam level%s of each player, in the lobby on this PC only",
-	        si_stats && si_req_stats && si_get_stat ? " and games played / won where his Steam shows them" : "");
+	        si_stats && si_req_stats && si_get_stat ? " and multiplayer games played / won where his Steam shows them" : "");
 	return 1;
 }
 
-/* the game's counts; 1 = his Steam shows them */
+/* the game's counts of multiplayer games; 1 = his Steam shows them */
 static int si_counts(unsigned long long sid, int *played, int *won)
 {
 	*played = *won = -1;
 	if (!si_stats || !si_get_stat)
 		return 0;
-	if (!(si_get_stat(si_stats, sid, "STAT_GAMES_PLAYED", played) & 0xff))
+	if (!(si_get_stat(si_stats, sid, SI_PLAYED, played) & 0xff))
 		return 0;
-	if (!(si_get_stat(si_stats, sid, "STAT_GAMES_WON", won) & 0xff))
+	if (!(si_get_stat(si_stats, sid, SI_WON, won) & 0xff))
 		*won = -1;
 	return *played >= 0;
 }
@@ -117,9 +159,9 @@ static void si_text(int level, int have, int played, int won, char *out)
 {
 	int n = wsprintfA(out, "Steam level %d%s", level, level ? "" : " (or hidden)");
 	if (have && won >= 0)
-		wsprintfA(out + n, ", %d games played, %d won", played, won);
+		wsprintfA(out + n, ", %d multiplayer games, %d won", played, won);
 	else if (have)
-		wsprintfA(out + n, ", %d games played", played);
+		wsprintfA(out + n, ", %d multiplayer games", played);
 	else
 		wsprintfA(out + n, ", game counts hidden");
 }

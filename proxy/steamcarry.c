@@ -251,6 +251,8 @@ static void sc_deliver(struct sl_peer *p, const unsigned char *d, unsigned n)
 	void *ns = sl_ns;
 	if (!ns || !p->ptr || !sc_listed(ns, p->ptr))
 		return; /* he has left: the game drops messages from players no longer listed, so do we */
+	if (n >= 5 && d[0] == 0x81)
+		rc_removed(ns, d); /* reconnect.c */
 	sc_dispatch_as(ns, p->ptr, d, n);
 	p->c_delivered++;
 }
@@ -329,6 +331,13 @@ static void THISCALL sc_dispatch_hook(void *self, unsigned w0, unsigned w1, unsi
                                       const unsigned char *data, unsigned len)
 {
 	nl_dispatch_fn orig = (nl_dispatch_fn)nl_dispatch_orig;
+	if (data && len >= 5 && data[0] == 0x81) { /* reconnect.c */
+		unsigned id[6] = { w0, w1, w2, w3, w4, w5 };
+		if (!rc_request(self, id, data)) {
+			orig(self, w0, w1, w2, w3, w4, w5, NULL, 0); /* no data: the DLL only frees the sender string */
+			return;
+		}
+	}
 	if (data && len && sc_any_reads()) {
 		unsigned w[6] = { w0, w1, w2, w3, w4, w5 };
 		struct sl_peer *p = sc_by_id(w);
@@ -360,7 +369,10 @@ static int sc_env(struct sl_peer *p, const unsigned char *frame, unsigned n)
 	}
 	sc_buf[0] = RFX_ENV;
 	p->c_env++;
-	if (!sl_ns || !p->ptr)
+	/* The list as it is now, not as of steam_tick's last look (up to 100 ms ago): the DLL deletes a player's object the
+	 * moment he or this PC leaves, and its send asks the object for its name (pure virtual call, abort(): the game was
+	 * gone without a word when both left a match, until core v35; found 2026-12-23 with two copies in one room). */
+	if (!sl_ns || !p->ptr || !sc_listed(sl_ns, p->ptr))
 		return 0;
 	return ((m4)orig_vt[21])(sl_ns, (int)(UINT_PTR)sc_buf, (int)n + 1, (int)(UINT_PTR)p->ptr, 0) & 0xff;
 }

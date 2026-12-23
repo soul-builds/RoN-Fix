@@ -715,6 +715,21 @@ static void test_stage4(void)
 	sc_mixed_notice();
 	check(!s4_all_mine && !s4_active(), "stage 4: a late player who is not carried ends it for the rest of the match");
 
+	/* the player's object is deleted when he leaves; the entry still holds it until the list is looked at again (100 ms).
+	 * The network DLL's send must not see it then: it ended the game (a pure virtual call, 2026-12-23) */
+	static const unsigned char frame24[24] = {1};
+	unsigned char *s_ptr = p->ptr;
+	int s_self = p->self, envs = ct_env_n;
+	void *s_ns = sl_ns, *s_send = orig_vt[21];
+	orig_vt[21] = (void *)ct_send_to_peer, sl_ns = ns;
+	p->self = 0, p->ptr = peerB;
+	ct_list3(peerA, 0, 0);
+	int g1 = sc_env(p, frame24, 24) == 0 && ct_env_n == envs;
+	ct_list3(peerA, peerB, 0);
+	int g2 = sc_env(p, frame24, 24) != 0 && ct_env_n == envs + 1;
+	p->ptr = s_ptr, p->self = s_self, sl_ns = s_ns, orig_vt[21] = s_send;
+	check(g1 && g2, "carry: nothing is sent to a player object that has left the game's list, and everything to one still in it");
+
 	sc_reset(p);
 	zero(slp, sizeof slp);
 	sl_transport = sl_carry_ok = 0, s4_all_mine = 0, s4_service = 0, s4_was = 0, s4_frame_at = 0, sl_ns = 0;

@@ -216,8 +216,8 @@ static int td_decide(void *lobby, char *why, int cap)
 	}
 	/* every human in the game's own slot table must be one of those members (AI and open slots are empty) */
 	for (int s = 0; s < 8; s++) {
-		if (!slots[s].a[0] && !slots[s].b[0])
-			continue;
+		if (!slots[s].a[0] && (!slots[s].b[0] || slots[s].v[4]))
+			continue; /* nobody there; b can still hold the platform id of who sat there in the room before (v[4]: 0 = a person) */
 		struct {
 			const char *id, *type;
 		} k = { slots[s].a, "title_player_account" };
@@ -279,9 +279,7 @@ static void td_tick(int setup_open, int setup_closed_now, int setup_opened_now)
 	if (!setup_open)
 		return;
 	/* the host's start countdown runs the ready byte 2..12: membership is locked, the decision stays */
-	int countdown = 0;
-	for (int i = 0; i < 8; i++)
-		countdown |= slots[i].v[10] >= 2 && (slots[i].a[0] || slots[i].b[0]);
+	int countdown = cd_running();
 	if (countdown != td_frozen) {
 		td_frozen = countdown;
 		if (countdown && td_capable)

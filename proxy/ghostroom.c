@@ -22,8 +22,16 @@
  *   - "member removed: us" (SetInternalCallbacks lambda_3);
  *   - "disconnected" (lambda_4).
  *
+ * The browser's chat is a lobby as well, and the game creates that one ITSELF when nobody else is in it (no chat lobby
+ * with a free place). Until core v35 this file took it for a room: a player who made the chat, then joined somebody's
+ * room whose window took longer than 3 s, had the connection to that room closed again (the host saw him join and leave
+ * at once, he sat in a dead room; found 2026-12-23 between two copies). So the kinds are asked now: string_key4 of
+ * the search properties, "Game" for a room and "Global Chat" for the chat.
+ *
  * When it acts, all of these must hold:
- *   - we created a lobby (CreateAndJoinLobbyCompleted OK), and the room window has not been open at any time
+ *   - we created a GAME ROOM and what the game joined after it is not one (gr_kind; a kind that cannot be read = nothing
+ *     is done);
+ *   - we created that lobby (CreateAndJoinLobbyCompleted OK), and the room window has not been open at any time
  *     since then;
  *   - the game then JOINED another lobby (the browser's chat): it has given up on the room. A normal Create
  *     opens the room window about 1.7 s after the create, with no join in between;
@@ -44,6 +52,26 @@ static int gr_room_seen, gr_done;
 static DWORD gr_created_at, gr_join_at;
 static void *gr_join_lobby;
 static void *gr_vt_expect, *gr_close_expect; /* set from CrossplayProxy.dll's base (tests set them) */
+
+typedef long(__stdcall *gr_search_fn)(void *lobby, const char *key, const char **value);
+static gr_search_fn gr_search; /* PFLobbyGetSearchProperty (tests set it) */
+
+/* 1 = a game room, 0 = another lobby (the chat), -1 = not known */
+static int gr_kind(void *lobby)
+{
+	const char *v = 0;
+	char t[24];
+#ifndef RONFIX_TEST
+	HMODULE pf = GetModuleHandleA("PlayFabMultiplayerWin.dll");
+	if (!gr_search && pf)
+		gr_search = (gr_search_fn)GetProcAddress(pf, "PFLobbyGetSearchProperty");
+#endif
+	t[0] = 0;
+	if (!gr_search || !lobby || gr_search(lobby, "string_key4", &v) < 0 || !v)
+		return -1;
+	read_cstr(v, t, sizeof t);
+	return !t[0] ? -1 : !lstrcmpA(t, "Game");
+}
 
 static void gr_on_created(void *lobby, DWORD now)
 {
@@ -108,6 +136,13 @@ static void gr_tick(void *self, DWORD now, void *setup, unsigned flags)
 	int no = pf_lobby_no(gr_lobby, "ghost room"), back = pf_lobby_no(gr_join_lobby, "ghost room");
 	if (flags & 0x40) {
 		logline("LOBBY ghost room? lobby #%d: the room window never opened, but a match is running: left alone", no);
+		return;
+	}
+	int kind = gr_kind(gr_lobby), kind_back = gr_kind(gr_join_lobby);
+	if (kind != 1 || kind_back != 0) {
+		logline("LOBBY no ghost room: we created lobby #%d (%s) and joined lobby #%d (%s): left alone", no,
+		        kind == 1 ? "a room" : kind ? "kind not known" : "the browser's chat", back,
+		        kind_back == 1 ? "a room" : kind_back ? "kind not known" : "the browser's chat");
 		return;
 	}
 	if (!pf_leave_orig || !pf_user[0] || !gr_service(self, &svc, &close)) {

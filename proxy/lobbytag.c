@@ -16,7 +16,8 @@
  *      LT_GRACE_MS after the member appeared, and the Steam link (when this PC has one to that player) has given
  *      up on it (24 s). Anything else is not known yet, and nothing is said about it. The Steam link only ever
  *      changes these lines: what a match uses (gameswitch.c, turndelay.c) is decided from the keys alone, which
- *      every PC sees alike;
+ *      every PC sees alike. Since core v35 a guest's IRoN does not wait for that first click: lt_early posts the
+ *      slot by itself soon after joining;
  *   3. each player is noted once (again if what is known changes), and when the host's start countdown begins one
  *      line sums the lobby up, in ronfix-net.log only:
  *        LOBBY tag: <name> has IRoN 1.0
@@ -25,7 +26,7 @@
  *        LOBBY tag: IRoN: 3 of 4 players have it; without: <name>
  *        LOBBY tag: IRoN: 3 of 5 players have it; without: <name>; not known yet: <name>
  *      (players read "IRoN", the name since 1.0 = release 16; the releases up to 0.15 were called RoN-Fix)
- * On the screen, lobbyrow.c shows the same knowledge (core v32): "[IRoN 2.2]" in front of the name in the player's
+ * On the screen, lobbyrow.c shows the same knowledge (core v32): IRoN's mark (or "[IRoN 2.2]") behind the name in the player's
  * row and the rest in the game's help box for that row. Up to core v31 these lines were drawn in the lobby's chat;
  * the user (2026-12-14): "No more messages in the chat saying who has what or doesn't. Too much clutter." Nothing is
  * sent to the other players beyond the member key, and the simulation is not touched.
@@ -40,7 +41,7 @@
 enum { LT_UNKNOWN = -1, LT_NONE = 0, LT_OLD = 1 }; /* any other state = that release number */
 
 static int lt_enabled = 1;                /* [lobby] Tags */
-static char lt_val[24];                   /* what we post, "" = nothing (release not known) */
+static char lt_val[40];                   /* what we post, "" = nothing (release not known) */
 static char lt_self[40];                  /* our own PlayFab id, noted from our member posts */
 struct lt_member {
 	char id[40], vname[16]; /* PlayFab id; the release name that member posted ("0.18") */
@@ -50,6 +51,7 @@ struct lt_member {
 };
 static struct lt_member ltm[LT_MEMBERS];
 static int lt_summed; /* the countdown's summary line is out */
+static int lt_said;   /* this PC's slot was posted since this setup window opened, our key with it */
 static DWORD lt_last_read;
 static const char *lt_mkeys[64], *lt_mvals[64];
 static unsigned lt_mu[3];
@@ -117,6 +119,7 @@ static void lt_rewrite(const void *user, const void **mu)
 	key_strings(user, id, ty);
 	if (id[0])
 		lf_strcpy(lt_self, id, sizeof lt_self);
+	lt_said = 1;
 	if (has)
 		return;
 	lt_mkeys[n] = LT_KEY, lt_mvals[n] = lt_val;
@@ -310,6 +313,68 @@ static void lt_pings(void)
 		logline("LOBBY tag: %s", line);
 }
 
+/* A guest's game posts its slot with the player's first click only (live 2026-12-22: Ready, 105 s after joining). Until
+ * then the host's IRoN does not know that this PC has IRoN: it names the stand-in for a map of IRoN's, and this PC shows
+ * Secret Random; nor has this PC the room's PlayFab handle (from its own post), so it knows nothing of the others. So a
+ * guest who has not posted yet in this window posts his slot by the game's own call (0x0094EC40, as a click does): its fields as they are; the "last sent" copy of the ready byte is made different first, for the call
+ * sends nothing when nothing changed. */
+#define LT_SLOT 0x3b
+#define LT_SENT 0xa87 /* the copy of the slots as last sent */
+#define LT_READY 0x3a
+#define LT_EARLY_MS 1500
+typedef void(THISCALL *lt_push_fn)(void *conn, unsigned slot, int force);
+static lt_push_fn lt_push;     /* (tests: a fake) */
+static unsigned char **lt_conn_pp;
+static DWORD lt_early_at;      /* since when this PC's slot is known, or the last try; 0 = not yet */
+static int lt_early_tries;
+static void lt_install(void) /* start-up, exe build checked */
+{
+	lt_conn_pp = (unsigned char **)(exe_base + RVA_SLOT_TABLE_PTR);
+	if (lf_seh2_at(0x0094ec40, 0x00aa5efa) && bytes_are(LF_EX(0x0094ec40) + 24, "83ec70"))
+		lt_push = (lt_push_fn)LF_EX(0x0094ec40);
+	else
+		logline("LOBBY tag: this PC's IRoN is known to the others only after a first click (the game's code is not as expected)");
+}
+static void lt_early(DWORD now)
+{
+	unsigned char *conn = 0;
+	const char *me = 0;
+	int host = 0, slot = -1;
+	if (!lt_push || !lt_val[0] || lt_said || lt_early_tries >= 3 || cd_running())
+		return;
+	for (int k = 0; k < 8; k++) {
+		DWORD f = 0;
+		if (!seen[k].ptr || !safe_read(seen[k].ptr + PEER_FLAGS, &f, 4))
+			continue;
+		if (f & 4)
+			me = seen[k].id, host |= f & 1;
+		else if (f & 1)
+			host |= 2; /* the host is somebody else, and here */
+	}
+	if (!me || !me[0] || host != 2)
+		return;
+	for (int i = 0; i < 8; i++)
+		if (!lstrcmpA(slots[i].a, me))
+			slot = i;
+	if (slot < 0 || slots[slot].v[4] != 0 || slots[slot].v[10] >= 2)
+		return; /* not (yet) a player's slot of this room */
+	if (!lt_early_at)
+		lt_early_at = now ? now : 1;
+	if (now - lt_early_at < (lt_early_tries ? 4000u : LT_EARLY_MS))
+		return;
+	if (!safe_read(lt_conn_pp, &conn, 4) || !conn)
+		return;
+	unsigned char ready = 0, was = 0, *sent = conn + LT_SENT + slot * LT_SLOT + LT_READY;
+	if (!safe_read(conn + slot * LT_SLOT + LT_READY, &ready, 1) || ready != slots[slot].v[10] || !safe_read(sent, &was, 1))
+		return;
+	lt_early_at = now ? now : 1, lt_early_tries++;
+	*sent = (unsigned char)~ready;
+	lt_push(conn, (unsigned)slot, 0);
+	if (*sent == (unsigned char)~ready)
+		*sent = was; /* nothing was sent */
+	logline("LOBBY tag: this PC's slot %d posted, so that the others know it has " LT_PRODUCT, slot);
+}
+
 /* every lobby tick (lobby_tick, after td_tick) */
 static void lt_tick(int setup_open, int setup_opened_now, DWORD now)
 {
@@ -318,11 +383,13 @@ static void lt_tick(int setup_open, int setup_opened_now, DWORD now)
 		for (unsigned i = 0; i < sizeof ltm; i++)
 			z[i] = 0;
 		lt_summed = 0;
+		lt_early_at = 0, lt_early_tries = 0, lt_said = 0;
 		lt_last_read = now - LT_READ_EVERY;
 	}
 	if (!lt_enabled || !setup_open || now - lt_last_read < LT_READ_EVERY)
 		return;
 	lt_last_read = now;
+	lt_early(now);
 	void *lobby = td_lobby ? td_lobby : lf_game_lobby;
 	unsigned n = 0;
 	const unsigned char *members = 0; /* PFEntityKey { const char *id, *type } */
@@ -364,9 +431,7 @@ static void lt_tick(int setup_open, int setup_opened_now, DWORD now)
 	for (int i = 0; i < LT_MEMBERS; i++) /* gone: forget, so a player who comes back is announced again */
 		if (ltm[i].id[0] && !ltm[i].here)
 			ltm[i].id[0] = 0;
-	int countdown = 0;
-	for (int i = 0; i < 8; i++)
-		countdown |= slots[i].v[10] >= 2 && (slots[i].a[0] || slots[i].b[0]);
+	int countdown = cd_running();
 	if (countdown && !lt_summed) {
 		lt_summary();
 		lt_pings();

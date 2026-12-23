@@ -31,7 +31,7 @@ static void lf_reset(DWORD *t)
 	zero(lf_pend, sizeof lf_pend);
 	zero(lf_booted, sizeof lf_booted);
 	zero(lf_ban_click, sizeof lf_ban_click);
-	lf_nkicked = 0, lf_nbooted = 0;
+	lf_nouts = 0, lf_nbooted = 0;
 	lf_last_kick = 0;
 	lf_game_lobby = 0;
 	rm_calls = 0;
@@ -130,6 +130,167 @@ static void lf_write_bans(const char *path, const char *text, int bump)
 	ft.dwLowDateTime = u.LowPart, ft.dwHighDateTime = u.HighPart;
 	SetFileTime(w, NULL, NULL, &ft);
 	CloseHandle(w);
+}
+
+/* the ban file is exactly this text; text 0 = there is no file */
+static int lf_file_is(const char *path, const char *text)
+{
+	static char b[4096];
+	DWORD got = 0;
+	HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+	if (f == INVALID_HANDLE_VALUE)
+		return !text;
+	ReadFile(f, b, sizeof b - 1, &got, NULL);
+	CloseHandle(f);
+	b[got] = 0;
+	return text && !lstrcmpA(b, text);
+}
+/* PlayFab reports B joining this room */
+static void lf_join_b(void *lobby, DWORD t)
+{
+	static struct pf_added add = { 2, 0, { "BBBB2222BBBB2222", "title_player_account" } };
+	add.lobby = lobby;
+	pf_log_change((const unsigned char *)&add, t);
+}
+/* the ban list in the lobby: a banned player's removals in one room, the rows, the unban */
+static void test_banlist(const char *path)
+{
+	DWORD t = 90000000;
+	static char big[8192], newp[MAX_PATH + 8];
+	void *room = (void *)0x7d00;
+	wsprintfA(newp, "%s.new", path);
+
+	/* 1. removed without preventRejoin at every join, once per join; from the 4th removal in one room with it */
+	lf_reset(&t);
+	lf_write_bans(path, "BBBB2222BBBB2222 76561198000000002  # Bob, banned 2026-12-22\r\n", 5);
+	lf_nbans = 0, lf_ban_check = 0;
+	lf_on_lobby_created(room);
+	cap_clear();
+	int ok = 1;
+	for (int i = 1; i <= 3; i++) {
+		lf_join_b(room, t);
+		lf_tick(ns, t + 10);
+		ok &= rm_calls == i && rm_prevent == 0;
+		lf_tick(ns, t + 700);
+		ok &= rm_calls == i;
+		t += 2000;
+	}
+	check(ok && count_of("(on the ban list): removed from the PlayFab lobby (removal ") == 3 && count_of("removed again at every return until unbanned") == 3,
+	      "banlist: a banned player is removed at each of the first 3 joins, once each, rejoin not blocked");
+	lf_join_b(room, t);
+	lf_tick(ns, t + 10);
+	check(rm_calls == 4 && rm_prevent == 1 && count_of("(removal 4 in this room), rejoin blocked: unbanned or not, only a new room lets this player in again") == 1,
+	      "banlist: the 4th removal in one room blocks the rejoin, and the log says so");
+	lf_join_b(room, t + 1000);
+	lf_tick(ns, t + 1010);
+	check(rm_calls == 4, "banlist: nothing more to remove once PlayFab keeps the player out");
+	lf_ban_rows();
+	cap_clear();
+	check(lf_nrows == 1 && lf_unban(&lf_rows[0]) == 1 && count_of("Bob unbanned in the lobby (1 line, 0 bans left); removed too often from the room now open") == 1,
+	      "banlist: unbanned after the 4th removal: the log says only the next room lets the player in");
+	lf_write_bans(path, "BBBB2222BBBB2222  # Bob, banned 2026-12-22\r\n", 6);
+	lf_ban_check = 0;
+	rm_calls = 0;
+	lf_on_lobby_created((void *)0x7d01);
+	lf_join_b((void *)0x7d01, t + 3000);
+	lf_tick(ns, t + 3010);
+	check(rm_calls == 1 && rm_prevent == 0, "banlist: a new room counts from the start");
+
+	/* 2. removed, but his game stays in the network list: once more after 10 s, not at every tick */
+	lf_reset(&t);
+	lf_on_lobby_created((void *)0x7d02);
+	peer_scan(ns, t);
+	for (int i = 1; i < 98; i++)
+		lf_tick(ns, t + i * 100);
+	int before = rm_calls;
+	for (int i = 98; i < 110; i++)
+		lf_tick(ns, t + i * 100);
+	check(before == 1 && rm_calls == 2 && rm_prevent == 0, "banlist: a removed player who stays connected is removed again after 10 s, not before");
+
+	/* 3. unban, then a join in the same room: let in; a removal still waiting is dropped */
+	lf_reset(&t);
+	lf_on_lobby_created((void *)0x7d03);
+	lf_join_b((void *)0x7d03, t);
+	lf_tick(ns, t + 10);
+	int first = rm_calls;
+	lf_join_b((void *)0x7d03, t + 100); /* back already: this removal waits for the gap */
+	lf_tick(ns, t + 110);
+	lf_ban_rows();
+	cap_clear();
+	int un = lf_unban(&lf_rows[0]);
+	lf_tick(ns, t + 700);
+	lf_join_b((void *)0x7d03, t + 6000);
+	lf_tick(ns, t + 6010);
+	check(first == 1 && un == 1 && rm_calls == 1 && lf_nbans == 0 && lf_file_is(path, 0) && count_of("Bob unbanned in the lobby (1 line, 0 bans left)") == 1 &&
+	          count_of("removed too often") == 0,
+	      "banlist: unbanned while the room is open: the player can join that room; the last ban takes the file with it");
+
+	/* 4. the rows: newest first; several ids per line, a player on two lines, hand-written lines, comments */
+	static const char list[] = "# my bans\r\n"
+	                           "AAAA0000AAAA0001 76561198000000011  # Ann, banned 2026-12-01\r\n"
+	                           "\r\n"
+	                           "BBBB2222BBBB2222  # Bob, banned 2026-12-02\r\n"
+	                           "76561198000000013\t# just a note\r\n"
+	                           "not-an-id  # nobody\r\n"
+	                           "3F\n"
+	                           "bbbb2222bbbb2222 76561198000000002 # Bob, banned again, banned 2026-12-20";
+	lf_write_bans(path, list, 7);
+	lf_ban_check = 0;
+	lf_bans_load(t);
+	check(lf_nbans == 7 && lf_ban_rows() == 4 && lf_nrows == 4 && !lstrcmpW(lf_rows[0].name, L"Bob, banned again") && !lstrcmpW(lf_rows[0].date, L"2026-12-20") &&
+	          lf_rows[0].nid == 2 && !lstrcmpW(lf_rows[1].name, L"3F") && !lf_rows[1].date[0] && !lstrcmpW(lf_rows[2].name, L"just a note") &&
+	          !lstrcmpW(lf_rows[3].name, L"Ann") && lf_rows[3].nid == 2,
+	      "banlist: a row per banned player, newest first, by name, else the note, else the id; comments are no bans");
+	cap_clear();
+	un = lf_unban(&lf_rows[0]);
+	check(un == 1 && lf_file_is(path, "# my bans\r\nAAAA0000AAAA0001 76561198000000011  # Ann, banned 2026-12-01\r\n\r\n76561198000000013\t# just a note\r\n"
+	                                  "not-an-id  # nobody\r\n3F\n") &&
+	          !lf_banned("BBBB2222BBBB2222") && !lf_banned("76561198000000002") && lf_banned("AAAA0000AAAA0001") && lf_banned("3f") && lf_nbans == 4 &&
+	          count_of("(2 lines, 3 bans left)") == 1 && GetFileAttributesA(newp) == INVALID_FILE_ATTRIBUTES,
+	      "banlist: an unban takes every line of that player and leaves every other byte; in memory at once");
+	lf_ban_check = 0;
+	lf_bans_load(t);
+	check(lf_nbans == 4, "banlist: read again from the file: the same bans");
+	un = lf_ban_rows();
+	for (int k = 0; k < 3; k++)
+		un = un * 10 + lf_unban(&lf_rows[k]);
+	check(un == 3111 && lf_nbans == 0 && lf_file_is(path, 0) && lf_ban_rows() == 0 && lf_nrows == 0, "banlist: the last ban removed: no file, nobody banned, no row");
+
+	/* 5. names: no '#' (the game's codes in a row), UTF-8, else the ANSI code page, a long one cut */
+	lf_write_bans(path, "11  # #ICON87 Bob\x01, banned 2026-12-02\r\n12 # Ren\xC3\xA9" "e\r\n13 # Ren\xE9\r\n"
+	                    "14 # 0123456789012345678901234567890123456789012345678901234567890123456789\r\n15 #\r\n", 8);
+	check(lf_ban_rows() == 5 && !lstrcmpW(lf_rows[4].name, L"ICON87 Bob") && !lstrcmpW(lf_rows[3].name, L"Ren\x00e9" L"e") && lstrlenW(lf_rows[2].name) == 4 &&
+	          lstrlenW(lf_rows[1].name) == 63 && !lstrcmpW(lf_rows[0].name, L"15"),
+	      "banlist: odd letters in a name: no '#' or control characters, UTF-8 and ANSI read, long names cut");
+
+	/* 6. more than 40 */
+	int n = 0;
+	for (int k = 1; k <= 45; k++)
+		n += wsprintfA(big + n, "%X  # P%d, banned 2026-12-%02d\r\n", 0xA000 + k, k, 1 + k % 28);
+	lf_write_bans(path, big, 9);
+	check(lf_ban_rows() == 45 && lf_nrows == 40 && !lstrcmpW(lf_rows[0].name, L"P45") && !lstrcmpW(lf_rows[39].name, L"P6"), "banlist: 45 bans: the newest 40 as rows");
+
+	/* 7. the file held by another program: nothing changed, done once it is free */
+	lf_write_bans(path, "BBBB2222BBBB2222  # Bob, banned 2026-12-22\r\nCCCC3333CCCC3333  # Carl", 10);
+	lf_ban_check = 0;
+	lf_bans_load(t);
+	lf_ban_rows();
+	HANDLE hold = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+	un = lf_unban(&lf_rows[1]);
+	int held = lf_banned("BBBB2222BBBB2222") && GetFileAttributesA(newp) == INVALID_FILE_ATTRIBUTES;
+	CloseHandle(hold);
+	check(un == 0 && held && lf_unban(&lf_rows[1]) == 1 && lf_file_is(path, "CCCC3333CCCC3333  # Carl") && !lf_banned("BBBB2222BBBB2222"),
+	      "banlist: a file held by another program: still banned, unbanned when it is free");
+
+	/* 8. a ban after a last line without its end gets a line of its own */
+	lf_ban_add("DDDD4444DDDD4444", "", "Dan");
+	lf_nbans = 0, lf_ban_check = 0;
+	lf_bans_load(t);
+	check(lf_nbans == 2 && lf_banned("DDDD4444DDDD4444") && lf_ban_rows() == 2 && !lstrcmpW(lf_rows[0].name, L"Dan") && lf_rows[0].date[0],
+	      "banlist: a ban added after a line without its end is not lost in its comment");
+	DeleteFileA(path);
+	lf_nbans = 0, lf_ban_check = 0;
+	lf_reset(&t);
 }
 
 /* B leaves his slot 1 (cleared) while staying connected */
@@ -534,8 +695,8 @@ static void test_lobbyfix(void)
 	lf_on_lobby_created((void *)0x7901);
 	lf_on_member_added((void *)0x7901, "BBBB2222BBBB222");
 	lf_tick(ns, t + 9000);
-	check(short_banned && rm_calls == 1 && rm_prevent == 1 && !lstrcmpA(rm_id, "BBBB2222BBBB222"),
-	      "lobbyfix: a 15-digit PlayFab id is banned and removed with rejoin blocked when he comes back");
+	check(short_banned && rm_calls == 1 && rm_prevent == 0 && !lstrcmpA(rm_id, "BBBB2222BBBB222"),
+	      "lobbyfix: a 15-digit PlayFab id is banned and removed when he comes back");
 	rm_calls = 0, lf_last_kick = 0;
 	lf_kick("7", "Seven", "test", 0);
 	lf_tick(ns, t + 9600);
@@ -573,10 +734,12 @@ static void test_lobbyfix(void)
 	lf_reset(&t);
 	set_list(2, peerA, peerB);
 	peer_scan(ns, t);
-	lf_set_slot(0, L"AAAA1111AAAA1111", L"76561198000000001", 5);
+	lf_set_slot(0, L"AAAA1111AAAA1111", L"76561198000000001", 0);
 	lf_set_slot(1, L"BBBB2222BBBB2222", L"76561198000000002", 0);
 	slot_scan(tbl, t);
 	lf_on_lobby_created((void *)0x7a00);
+	lf_set_slot(0, L"AAAA1111AAAA1111", L"76561198000000001", 5); /* the countdown runs */
+	slot_scan(tbl, t + 40);
 	cap_clear();
 	lf_cmd_hook((void *)0x5e70, 1, LF_BAN_VALUE);
 	lf_boot_slot_b(t + 50);
@@ -652,6 +815,7 @@ static void test_lobbyfix(void)
 	DeleteFileA(path);
 	lf_nbans = 0, lf_ban_check = 0;
 
+	test_banlist(path);
 	DeleteFileA(path);
 	lf_ban_path[0] = 0;
 	lf_enabled = 0;

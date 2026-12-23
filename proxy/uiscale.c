@@ -395,6 +395,35 @@ static void uis_guard_leave(struct uis_regs *r, DWORD user)
 		logline("UISCALE size guard: the logical size set again (%d x %d)", *(int *)(s0 + 0x360), *(int *)(s0 + 0x364));
 }
 
+/* C_d3d11gl_apply_screen_resolution 0x1001B430 (this, index, force): the index into the list of the sizes this screen offers
+ * (this +0x2D8 their number, +0x2E4 the list: 0x30 bytes each, width, height first) is taken without a look at the number.
+ * With a saved window size the screen does not offer (the player had another screen, or another resolution of Windows) the
+ * game passes the index of a record it never filled: garbage, a screen of 0 x 0, and the game ends while it starts
+ * (the user's PC, 2026-12-22 22:12:36: 3200 x 2000 saved, 3840 x 2160 there; the original game does the same). An index
+ * outside the list becomes the entry of the size asked for, else the screen's own size, else the largest. */
+static DWORD uis_mode_enter(struct uis_regs *r, DWORD *sp)
+{
+	unsigned char *ctx = (unsigned char *)r->ecx, *s0 = uis_sys(), *list = 0;
+	int n = 0, at = (int)sp[1], best = -1, score = 0, w, h, pw = 0, ph = 0, sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+	if (!ctx || !safe_read(ctx + 0x2d8, &n, 4) || (at >= 0 && at < n) || n <= 0 || n > 4096 || !safe_read(ctx + 0x2e4, &list, 4) || !list)
+		return 0;
+	if (s0)
+		safe_read(s0 + 0x2f8, &pw, 4), safe_read(s0 + 0x2fc, &ph, 4);
+	for (int i = 0; i < n; i++) {
+		if (!safe_read(list + i * 0x30, &w, 4) || !safe_read(list + i * 0x30 + 4, &h, 4) || w <= 0 || h <= 0 || w > 32768 || h > 32768)
+			continue;
+		int sc = w == pw && h == ph ? 0x7fffffff : w == sw && h == sh ? 0x7ffffffe : w * h; /* 32768 x 32768 is below both */
+		if (best < 0 || sc > score)
+			best = i, score = sc;
+	}
+	if (best < 0)
+		return 0;
+	safe_read(list + best * 0x30, &w, 4), safe_read(list + best * 0x30 + 4, &h, 4);
+	logline("UISCALE start: the game asked for a screen size that is not in this screen's list (entry %d of %d; saved window size %d x %d): %d x %d taken", at, n, pw, ph, w, h);
+	sp[1] = (DWORD)best;
+	return 0;
+}
+
 /* ------------------------------------------------------------------ R: render targets, T: queued text */
 #define UIS_SCREEN_TARGET 0xcf4 /* sys +0x840 (screen buffer) +0x4B4 (its target interface) */
 static void *uis_rtv(unsigned char *t)
@@ -1563,7 +1592,7 @@ static int uis_opt_install(void)
 
 /* ------------------------------------------------------------------ d3dgl.dll as the game loads it */
 static struct uis_hook uis_h_w = {"W window", 1, uis_w_enter, 0, 0}, uis_h_a = {"A resolution", 1, uis_a_enter, 0, 0},
-                       uis_h_g1 = {"size guard 1", 0, 0, uis_guard_leave, 0}, uis_h_g2 = {"size guard 2", 0, 0, uis_guard_leave, 0},
+                       uis_h_g1 = {"size guard 1", 0, 0, uis_guard_leave, 0}, uis_h_g2 = {"size guard 2", 0, uis_mode_enter, uis_guard_leave, 0},
                        uis_h_g3 = {"size guard 3", 0, 0, uis_guard_leave, 0}, uis_h_push = {"R push", 0, uis_push_enter, 0, 0},
                        uis_h_pop = {"R pop", 0, uis_pop_enter, 0, 0}, uis_h_flush = {"T flush", 0, uis_flush_enter, uis_flush_leave, 0},
                        uis_h_quad = {"L lines", 0, uis_quad_enter, 0, 0}, uis_h_font = {"G fonts", 0, uis_font_enter, 0, 0};

@@ -40,6 +40,7 @@ static void gs_t_fill(void)
 	gs_t_put(GS_VA_UNLOAD, "a1"), gs_t_abs(GS_VA_UNLOAD + 1, 0xC061EC), gs_t_put(GS_VA_UNLOAD + 5, "8b15");
 	gs_t_abs(GS_VA_UNLOAD + 7, 0xCAB394), gs_t_put(GS_VA_UNLOAD + 11, "56be01000000");
 	gs_t_put(GS_VA_LOAD, "558bec64a1000000006aff68");
+	gs_t_put(GS_VA_RESTORE, "558bec6aff68"), gs_t_abs(GS_VA_RESTORE + 6, 0xA83530);
 	*(unsigned char **)gs_t(GS_VA_SETTINGS) = gs_t_rec;
 	*gs_t(GS_VA_STRTAG) = 0x5a;
 }
@@ -112,6 +113,21 @@ static void __fastcall gs_t_load(int flag)
 	gs_t_maps("techrules.xml", 0, 0);
 	/* the pack's grid, the rules' grid (the game's own files with fix F), or the original's */
 	gs_t_grid(gs_t_break_grid && gs_redirect ? 0x33 : gs_t_f_seen != 0x4894 ? 0x11 : gs_t_from_pack ? 0x22 : 0x44);
+}
+
+/* the game's own numbers put back from its file (0x5890B0): the damage grid of the start */
+static int gs_t_restores;
+static unsigned char gs_t_record[0xA00];
+static int gs_t_restore(void)
+{
+	gs_t_restores++, gs_t_order = gs_t_order * 10 + 3;
+	gs_t_grid(0x11);
+	return 0;
+}
+static void gs_t_stale(int on) /* a match has ended since (the game sets it, 0x594AA0) */
+{
+	*(unsigned char **)gs_t(GS_VA_RECORD) = gs_t_record;
+	*(int *)(gs_t_record + GS_STALE) = on;
 }
 
 /* ---------------------------------------------------------------- the stubs, entered as the game enters them */
@@ -358,15 +374,15 @@ static void test_gameswitch(void)
 	*gs_t(0x6DC73C) ^= 1;
 	check(refused == GS_NSITES && !gs_ready && gs_t_code_hash() == h0,
 	      "switch: an unexpected byte at any of the 8 fix sites, or in the code around one -> this PC does not take part, nothing written");
-	static const unsigned odd_at[6] = { 0x584642, 0x5846B4, 0x5846B8, GS_VA_XML + 3, GS_VA_UNLOAD + 12, GS_VA_LOAD + 4 };
+	static const unsigned odd_at[7] = { 0x584642, 0x5846B4, 0x5846B8, GS_VA_XML + 3, GS_VA_UNLOAD + 12, GS_VA_LOAD + 4, GS_VA_RESTORE + 5 };
 	refused = 0;
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 7; i++) {
 		*gs_t(odd_at[i]) ^= 0x10;
 		gs_init(gs_t_exe(), gs_t_dir);
 		*gs_t(odd_at[i]) ^= 0x10;
 		refused += !gs_ready && gs_t_code_hash() == h0 && has_ci(gs_not, "unexpected code in");
 	}
-	check(refused == 6, "switch: unexpected code at a set-up call, in the XML loader's entry or in a reload function -> does not take part, nothing written");
+	check(refused == 7, "switch: unexpected code at a set-up call, in the XML loader's entry or in a reload function -> does not take part, nothing written");
 	gs_want_orig ^= 1;
 	gs_init(gs_t_exe(), gs_t_dir);
 	int d1 = !gs_ready && gs_t_code_hash() == h0 && has_ci(gs_not, "not the original ones");
@@ -486,7 +502,7 @@ static void test_gameswitch(void)
 
 	/* 8. in the lobby window: decided at once, withdrawn when someone without it joins, frozen in the countdown */
 	DWORD t = GetTickCount() - 20000;
-	gs_fn_unload = gs_t_unload, gs_fn_load = gs_t_load;
+	gs_fn_unload = gs_t_unload, gs_fn_load = gs_t_load, gs_fn_restore = gs_t_restore;
 	gs_setup_a_orig = gs_t_target, gs_setup_b_orig = gs_t_target;
 	gs_grid_want[0] = gs_t_grid_of(0x11), gs_grid_want[1] = gs_t_grid_of(0x22);
 	gs_t_grid(0x11);
@@ -608,11 +624,11 @@ static void test_gameswitch(void)
 	int solo_on = reg && gs_loaded == 1 && gs_sites_state(&bad) == 1 && count_of("no other player: [gamefix] Solo=1") == 1;
 	again = gs_t_loads;
 	reg = gs_t_setup((void *)gs_setup_b);
-	int same = reg && gs_loaded == 1 && gs_t_loads == again;
+	int same = reg && gs_loaded == 1 && gs_t_loads == again + 1;
 	gs_solo = 0;
 	reg = gs_t_setup((void *)gs_setup_b);
-	check(solo_on && same && reg && gs_loaded == 0 && gs_t_loads == again + 1 && gs_t_code_hash() == h1,
-	      "switch: alone with Solo=1 -> the pack; the same mode again -> no reload; with Solo=0 the saved-game path loads the original back");
+	check(solo_on && same && reg && gs_loaded == 0 && gs_t_loads == again + 2 && gs_t_code_hash() == h1,
+	      "switch: alone with Solo=1 -> the pack; the same mode again -> loaded again (the game has put its own numbers back since); with Solo=0 the saved-game path loads the original back");
 
 	/* 13. never play on in a half-switched state */
 	gs_solo = 1, gs_t_break_grid = 1;
@@ -1032,14 +1048,14 @@ static void test_gamerules(void)
 	/* 1. what this PC says, and what older cores make of it */
 	lt_set_release(24, "1.2");
 	gs_ready = 0, gs_rules_ready = 1, gs_tag();
-	int t1 = !lstrcmpA(lt_val, "24:1.2::r3");
+	int t1 = !lstrcmpA(lt_val, "24:1.2::r4");
 	gs_ready = 1, gs_tag();
-	int t2 = !lstrcmpA(lt_val, "24:1.2:g1:r3");
+	int t2 = !lstrcmpA(lt_val, "24:1.2:g1:r4");
 	gs_ready = gs_rules_ready = 0, gs_tag();
 	int t3 = !lstrcmpA(lt_val, "24:1.2");
 	lt_set_release(24, "");
 	gs_rules_ready = 1, gs_tag();
-	int t4 = !lstrcmpA(lt_val, "24:::r3") && gs_rparse(lt_val) == 3;
+	int t4 = !lstrcmpA(lt_val, "24:::r4") && gs_rparse(lt_val) == 4;
 	lt_set_release(24, "1.2");
 	gs_tag();
 	check(t1 && t2 && t3 && t4, "rules: our lobby value gets a fourth part r2 (with an empty third part without the pack), and loses it when not ready");
@@ -1085,19 +1101,19 @@ static void test_gamerules(void)
 	check(seven, "rules: the other seven data files (help.xml and the like) may differ: the rules only need the six the simulation is built from");
 	gs_init(gs_t_exe(), gs_t_dir);
 	unsigned char *sa = gs_t(GS_VA_SETUP_A);
-	check(gs_rules_ready && !gs_ready && !lstrcmpA(lt_val, "24:1.2::r3") && gs_sites_state(&bad) == 0 && gs_loaded == GS_M_ORIG &&
+	check(gs_rules_ready && !gs_ready && !lstrcmpA(lt_val, "24:1.2::r4") && gs_sites_state(&bad) == 0 && gs_loaded == GS_M_ORIG &&
 	          sa + 5 + *(int *)(sa + 1) == (unsigned char *)(void *)gs_setup_a && has_ci(gs_not, "switch=0"),
-	      "rules: no pack, Switch=0, everything else as expected -> this PC plays the rules (r3); the hooks are in, the fix sites stay original");
+	      "rules: no pack, Switch=0, everything else as expected -> this PC plays the rules (r4); the hooks are in, the fix sites stay original");
 	unsigned h1 = gs_t_code_hash();
 
 	/* 3. the decision */
-	static const char R1[] = "25:1.3.1::r3", GR[] = "25:1.3.1:g1:r3";
+	static const char R1[] = "25:1.3.1::r4", GR[] = "25:1.3.1:g1:r4";
 	gs_t_lobby(R1, "24:1.2::r1"); /* a 1.2 player plays rules 1: never mixed with rules 2 */
-	int d0 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 3 (or has not said so yet)");
+	int d0 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 4 (or has not said so yet)");
 	gs_t_lobby(R1, R1);
 	int d1 = d0 && gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES;
 	gs_t_lobby(R1, "23:1.1");
-	int d2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 3 (or has not said so yet)");
+	int d2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 4 (or has not said so yet)");
 	gs_t_lobby(R1, 0);
 	int d3 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG;
 	gs_t_lobby(GR, GR);
@@ -1109,14 +1125,50 @@ static void test_gamerules(void)
 	gs_ready = 0;
 	gs_t_lobby(R1, R1);
 	lf_strcpy(slots[3].a, "CCCC3333CCCC3333", 48);
-	int d7 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with IRoN gameplay fixes 3");
+	int d7 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "slot 3 (CCCC3333CCCC3333) is not a lobby member with IRoN gameplay fixes 4");
+	gs_t_lobby(R1, R1);
+	gs_t_lobby(R1, R1);
+	/* an open slot keeps the platform id of the player who sat there in the room before (live 2026-12-23): nobody */
+	lf_strcpy(slots[3].b, "76561190000000001", 48), slots[3].v[4] = 4;
+	int d8 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES;
+	slots[3].v[4] = 0; /* a person whose PlayFab id is not there yet: not known to have them */
+	d8 = d8 && gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && has_ci(why, "slot 3 (76561190000000001)");
+	slots[3].b[0] = 0;
+	check(d8, "rules: an open slot with the id of a player from the room before is empty; a person without a PlayFab id yet is not");
 	gs_t_lobby(R1, R1);
 	check(d1 && d2 && d3 && d4 && d5 && d6 && d7,
 	      "rules: everyone r2 -> the rules; one player without them (a 1.2 player's r1 included), or a human slot outside the lobby -> the original, and who; everyone with the pack -> the pack");
 
+	/* 3b. IRoN's own maps (newmaps.c): said after the rules, agreed on by everyone or not at all, never with the original rules */
+	static const char M1[] = "25:2.3::r4:m3"; /* what this IRoN says (NM_VERSION 3) */
+	nm_ready = 1, gs_tag();
+	int m0 = !lstrcmpA(lt_val, "24:1.2::r4:m3");
+	nm_ready = 0, gs_tag();
+	m0 = m0 && !lstrcmpA(lt_val, "24:1.2::r4");
+	int m1 = gs_mparse(M1) == NM_VERSION && gs_rparse(M1) == 4 && gs_mparse("25:2.3:g1:r4:m1:later") == 1 && !gs_mparse(R1) && !gs_mparse("25:2.3::r4:") &&
+	         !gs_mparse("25:2.3::r4:mx") && !gs_mparse("25:2.3::m1") && !gs_mparse("25:2.3");
+	check(m0 && m1, "newmaps: this PC says \":m3\" after its rules; a player's value read, older ones have none");
+	nm_ready = 1;
+	gs_t_lobby(M1, M1);
+	int e1 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES && nm_everyone;
+	gs_t_lobby(M1, R1); /* a 2.2 player: the fixes for all, the maps for nobody */
+	int e2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES && !nm_everyone;
+	gs_t_lobby(M1, "26:2.4::r4:m1"); /* a test version of 2.4 with the first twelve maps only */
+	int e3 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES && !nm_everyone;
+	gs_t_lobby(M1, M1);
+	lf_strcpy(slots[3].a, "CCCC3333CCCC3333", 48);
+	int e4 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !nm_everyone;
+	gs_t_lobby(M1, "25:2.3::r1:m3");
+	int e5 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !nm_everyone;
+	nm_ready = 0;
+	gs_t_lobby(M1, M1);
+	int e6 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES && !nm_everyone;
+	check(e1 && e2 && e3 && e4 && e5 && e6, "newmaps: agreed on only when every player has the same maps and the fixes");
+	gs_t_lobby(R1, R1);
+
 	/* 4. in the lobby, and the match's set-up */
 	DWORD t = GetTickCount() - 20000;
-	gs_fn_unload = gs_t_unload, gs_fn_load = gs_t_load;
+	gs_fn_unload = gs_t_unload, gs_fn_load = gs_t_load, gs_fn_restore = gs_t_restore;
 	gs_setup_a_orig = gs_t_target, gs_setup_b_orig = gs_t_target;
 	gs_grid_want[0] = gs_t_grid_of(0x11), gs_grid_want[1] = gs_t_grid_of(0x22), gs_grid_want[2] = gs_t_grid_of(0x44);
 	gs_t_grid(0x11);
@@ -1127,7 +1179,7 @@ static void test_gamerules(void)
 	cap_clear();
 	gs_tick(1, 0, 1, t);
 	gs_tick(1, 0, 0, t + 300);
-	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 3 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
+	int l1 = gs_decided == GS_M_RULES && count_of("GAMEPLAY IRoN gameplay fixes 4 ON for this lobby") == 1 && gs_loaded == GS_M_ORIG && !gs_t_loads;
 	slots[0].v[10] = 2;
 	gs_tick(1, 0, 0, t + 600);
 	check(l1 && gs_frozen && count_of("GAMEPLAY start countdown: the IRoN gameplay fixes for this match (final)") == 1,
@@ -1136,7 +1188,7 @@ static void test_gamerules(void)
 	int reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == GS_M_RULES && gs_t_order == 12 && gs_t_f_seen == 0x4894 && gs_t_redirect_seen == 0 && gs_t_from_pack == 0 &&
 	          gs_sites_state(&bad) == 1 && gs_grid_seen == gs_grid_want[2] && gs_t_rec_is(5, 1, 2, 0) &&
-	          count_of("GAMEPLAY IRoN gameplay fixes 3 loaded for this session") == 1,
+	          count_of("GAMEPLAY IRoN gameplay fixes 4 loaded for this session") == 1,
 	      "rules: the match's set-up writes the code fixes, reloads the game's own files (no redirect) and checks the rules' damage grid");
 	gs_tick(0, 1, 0, t + 900);
 	slots[0].v[10] = 0;
@@ -1149,6 +1201,24 @@ static void test_gamerules(void)
 	gs_solo = 1;
 	reg = gs_t_setup((void *)gs_setup_a);
 	int s1 = reg && gs_loaded == GS_M_RULES && gs_sites_state(&bad) == 1;
+	/* 5b. a second match (2026-12-23: two PCs out of sync at frame 3, one had played before and one had not) */
+	again = gs_t_loads, gs_t_restores = 0;
+	gs_t_grid(0x11), gs_t_stale(0); /* a room was opened since: the game has put its own numbers back */
+	reg = gs_t_setup((void *)gs_setup_a);
+	int a1 = reg && gs_loaded == GS_M_RULES && gs_t_loads == again + 1 && !gs_t_restores && gs_grid_hash() == gs_grid_want[2];
+	gs_t_stale(1), gs_t_order = 0; /* no room since: the game would do it after this set-up */
+	reg = gs_t_setup((void *)gs_setup_a);
+	int a2 = reg && gs_loaded == GS_M_RULES && gs_t_loads == again + 2 && gs_t_restores == 1 && gs_t_order == 312 &&
+	         !*(int *)(gs_t_record + GS_STALE) && gs_grid_hash() == gs_grid_want[2];
+	check(a1 && a2, "rules: loaded again for every match, whatever the game put back since; what it still means to put back comes first, not after");
+	gs_solo = 0, gs_t_stale(1), gs_t_restores = 0;
+	reg = gs_t_setup((void *)gs_setup_a);
+	int a3 = reg && gs_loaded == GS_M_ORIG && gs_t_loads == again + 3 && !gs_t_restores && *(int *)(gs_t_record + GS_STALE);
+	reg = gs_t_setup((void *)gs_setup_a);
+	check(a3 && reg && gs_loaded == GS_M_ORIG && gs_t_loads == again + 3 && *(int *)(gs_t_record + GS_STALE),
+	      "rules: the original game again: the game puts its numbers back itself, when it does it anyway");
+	gs_t_stale(0), gs_solo = 1;
+	gs_t_setup((void *)gs_setup_a);
 	check(s0 && s1, "rules: alone with Solo=0 -> the original back, byte for byte; with Solo=1 -> the rules");
 	gs_solo = 0;
 	gs_t_setup((void *)gs_setup_a);
@@ -1160,7 +1230,7 @@ static void test_gamerules(void)
 	again = gs_t_loads;
 	reg = gs_t_setup((void *)gs_setup_a);
 	check(reg && gs_loaded == GS_M_ORIG && !gs_rules_ready && gs_t_loads == again + 2 && gs_t_code_hash() == h1 && !lstrcmpA(lt_val, "24:1.2") &&
-	          count_of("GAMEPLAY switch FAILED: IRoN gameplay fixes 3 did not load as expected") == 1 && count_of("The original rules are loaded again") == 1,
+	          count_of("GAMEPLAY switch FAILED: IRoN gameplay fixes 4 did not load as expected") == 1 && count_of("The original rules are loaded again") == 1,
 	      "rules: the damage grid after loading is not the rules' -> the original loaded again, this PC stops announcing them, logged");
 	gs_grid_want[2] = 0;
 	gs_rules_ready = 1, gs_tag();
@@ -1202,12 +1272,13 @@ static void gr_play(const WCHAR *file, int flags)
 }
 /* a recording: players sending every `turn` frames, `turns` times; odd: that many turns of 2 frames in between;
  * how: 0 = as the game leaves one it never finished (not packed), 1 = gzip, 2 = gzip, damaged */
+static unsigned gr_first = 1; /* the frame of the first turn */
 static void gr_file(const WCHAR *path, int players, int turn, int turns, int odd, int how)
 {
 	static unsigned char d[0x18000];
 	static volatile unsigned char z[0x18100]; /* volatile: no call to memcpy, which the test DLL does not have */
 	DWORD n = 0x400, w;
-	unsigned at = 1;
+	unsigned at = gr_first;
 	zero(d, sizeof d);
 	d[0] = 0x16, d[1] = 0x42;
 	*(unsigned *)(d + 0x380) = 5, *(unsigned *)(d + 0x388) = 1, *(unsigned short *)(d + 0x390) = 3; /* looks like a package, is none */
@@ -1275,19 +1346,44 @@ static __attribute__((noinline)) void test_gamerec(void)
 	gs_rec_cf(sp);
 	DWORD n = 0;
 	char *t = (char *)uis_read_file(gs_rec_index, &n);
-	int w1 = t && !lstrcmpA(t, "rules 3\tplayback - 2026-12-14 20.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n");
+	int w1 = t && !lstrcmpA(t, "rules 4\tplayback - 2026-12-14 20.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n");
 	if (t)
 		HeapFree(GetProcessHeap(), 0, t);
 	/* a note from another IRoN's fixes, and a recording noted twice (the last note counts) */
-	static const char more[] = "rules 2\told one.rcx\r\npack 1\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n";
+	static const char more[] = "rules 2\told one.rcx\r\nrules 3\t2.3's.rcx\r\npack 1\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n";
 	HANDLE f = CreateFileA(gs_rec_index, FILE_APPEND_DATA, 0, NULL, OPEN_ALWAYS, 0, NULL);
 	DWORD w;
 	WriteFile(f, more, sizeof more - 1, &w, NULL), CloseHandle(f);
 	WCHAR b1[MAX_PATH], b2[MAX_PATH];
 	gs_rec_base(r1, b1, MAX_PATH), gs_rec_base(r2, b2, MAX_PATH);
-	int m1 = gs_rec_mode(b1) == GS_M_RULES && gs_rec_mode(b2) == GS_M_ORIG && gs_rec_mode(L"old one.rcx") == -2 && gs_rec_mode(L"unknown.rcx") == -1;
+	int m1 = gs_rec_mode(b1) == GS_M_RULES && gs_rec_mode(b2) == GS_M_ORIG && gs_rec_mode(L"old one.rcx") == -2 && gs_rec_mode(L"2.3's.rcx") == GS_M_RULES && gs_rec_mode(L"unknown.rcx") == -1;
 
 	check(w1 && m1, "recordings: the rules of the match noted when the game writes its recording, once; another IRoN's fixes and no note told apart");
+
+	/* a match on one of IRoN's own maps: a second note when the map is made, never for an earlier recording */
+	static WCHAR r3[] = L"C:\\x\\Playback - map.rcx", r4[] = L"C:\\x\\Playback - other map.rcx";
+	WCHAR b3[MAX_PATH], b4[MAX_PATH];
+	gs_rec_base(r3, b3, MAX_PATH), gs_rec_base(r4, b4, MAX_PATH);
+	gs_loaded = GS_M_RULES;
+	sp[1] = (DWORD)r3, sp[2] = GENERIC_WRITE;
+	gs_rec_cf(sp);
+	int g1 = gs_rec_mode(b3) == GS_M_RULES && gs_rec_maps == 0;
+	gs_rec_map(), gs_rec_map();
+	int g2 = gs_rec_mode(b3) == GS_M_RULES && gs_rec_maps == NM_VERSION;
+	DWORD l3 = 0, l4 = 0;
+	char *x3 = (char *)uis_read_file(gs_rec_index, &l3);
+	gs_rec_new = 0; /* a new session set-up, in which nothing is recorded: a playback */
+	gs_rec_map();
+	char *x4 = (char *)uis_read_file(gs_rec_index, &l4);
+	int g3 = x3 && x4 && l3 == l4 && has(x4, "rules 4 m3\tplayback - map.rcx\r\n");
+	if (x3)
+		HeapFree(GetProcessHeap(), 0, x3);
+	if (x4)
+		HeapFree(GetProcessHeap(), 0, x4);
+	f = CreateFileA(gs_rec_index, FILE_APPEND_DATA, 0, NULL, OPEN_ALWAYS, 0, NULL);
+	WriteFile(f, "rules 4 m99\tplayback - other map.rcx\r\n", 39, &w, NULL), CloseHandle(f);
+	int g4 = gs_rec_mode(b4) == GS_M_RULES && gs_rec_maps == 99 && gs_rec_mode(b1) == GS_M_RULES && gs_rec_maps == 0;
+	check(g1 && g2 && g3 && g4, "recordings: a match on one of IRoN's own maps is noted with their version, once, and never an earlier recording");
 
 	/* 2. the code that opens a recording, checked before its fields are used */
 	gr_exe = VirtualAlloc(NULL, 0xAA0000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1334,6 +1430,19 @@ static __attribute__((noinline)) void test_gamerec(void)
 	gs_rec_on = 1;
 	check(s1 && s2 && s3 && s4 && s5 && s6 && s7,
 	      "recordings: played back with the rules of their match; without a note (another PC's, older) as the original game, never by [gamefix] Solo");
+	int s_ready = nm_ready;
+	nm_ready = 1;
+	gr_play(r1, 0x14);
+	int k1 = gs_needed(&why) == GS_M_RULES && !nm_may; /* noted without a map of IRoN's, whatever the seed says */
+	gr_play(r3, 0x14);
+	int k2 = gs_needed(&why) == GS_M_RULES && nm_may;
+	cap_clear();
+	gr_play(r4, 0x14);
+	int k3 = gs_needed(&why) == GS_M_RULES && !nm_may && count_of("this PC makes other ones") == 1;
+	gr_play(L"C:\\elsewhere\\from a friend.rcx", 0x14);
+	int k4 = gs_needed(&why) == GS_M_ORIG && nm_may;
+	nm_ready = s_ready;
+	check(k1 && k2 && k3 && k4, "recordings: only one noted with this version of IRoN's maps is played back on such a map");
 	gr_play(0, 0);
 	int n1 = gs_needed(&why) == GS_M_RULES && has(why, "Solo=1");
 	lw_set(gr_record + 0x53C, other); /* a saved game played alone: the fixes, as before */
@@ -1368,6 +1477,12 @@ static __attribute__((noinline)) void test_gamerec(void)
 	int t9 = gr_turns(2, 3, 200, 0, 2) == GS_M_ORIG && td_is_own();  /* damaged */
 	gr_record[0x29] = 3; /* fast: 50 ms a frame */
 	int t10 = gr_turns(2, 8, 200, 0, 1) == GS_M_ORIG && gr_turns(2, 4, 200, 0, 1) == GS_M_RULES;
+	gr_record[0x29] = 4, gr_first = 199; /* the fastest: 1 ms a frame */
+	int t11 = gr_turns(2, 200, 200, 0, 1) == GS_M_RULES && td_is_short();
+	gr_first = 399;
+	int t12 = gr_turns(2, 400, 200, 0, 1) == GS_M_ORIG && td_is_own();
+	gr_first = 1;
+	check(t11 && t12, "recordings: turns of 200 and 400 frames at the fastest speed are told apart too");
 	gr_record[0x29] = 2;
 	check(t5 && t6 && t7 && t8 && t9 && t10, "recordings: the line between the short delay and the game's own turns depends on players and game speed; "
 	                                         "a few odd turns or a damaged file change nothing");

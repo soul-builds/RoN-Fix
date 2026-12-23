@@ -250,3 +250,115 @@ static void test_lobbytag(void)
 	zero(seen, sizeof seen);
 	zero(ltm, sizeof ltm);
 }
+
+/* the exe's connection data: the slots, and the copy of them as last sent (+0xA87); the game's call that sends one */
+static unsigned char lt_tconn[0xd00], *lt_tconn_ptr = lt_tconn;
+static unsigned short lt_th[2][20];
+static int lt_tpushes, lt_tok, lt_tsays;
+static void THISCALL lt_fake_push(void *conn, unsigned slot, int force)
+{
+	unsigned char *c = conn, *e = c + slot * LT_SLOT, *sent = c + LT_SENT + slot * LT_SLOT;
+	lt_tpushes++;
+	lt_tok += c == lt_tconn && slot == 1 && !force && sent[LT_READY] != e[LT_READY];
+	if (lt_tsays) { /* posted: the copy brought up to date, our key with it (lt_rewrite) */
+		sent[LT_READY] = e[LT_READY];
+		lt_said = 1;
+	}
+}
+static void test_lobby_leftover(void)
+{
+	static unsigned char pb[0xb0], pa[0xb0];
+	DWORD t = 500000;
+	zero(lt_tconn, sizeof lt_tconn);
+	zero(slots, sizeof slots);
+	zero(seen, sizeof seen);
+	mk_wstr(lt_tconn, L"BBBB2222BBBB2222", lt_th[0]), mk_wstr(lt_tconn + SLOT_SIZE, L"AAAA1111AAAA1111", lt_th[1]);
+	lt_tconn[LT_READY] = 12, lt_tconn[SLOT_SIZE + LT_READY] = 1; /* left over from the match before */
+	slots_valid = 0;
+	td_frozen = 0;
+	slot_scan(lt_tconn, t);
+	td_tick(1, 0, 1);
+	int left = !cd_running() && !td_countdown();
+	slot_scan(lt_tconn, t + 100);
+	td_tick(1, 0, 0);
+	check(left && !cd_running() && !td_countdown(), "countdown: a ready byte left over from the match before (12) is none, however long the window stays open");
+	lt_tconn[LT_READY] = 0;
+	slot_scan(lt_tconn, t + 200);
+	int zero_ = !cd_running();
+	lt_tconn[LT_READY] = 2;
+	slot_scan(lt_tconn, t + 300);
+	td_tick(1, 0, 0);
+	int runs = cd_running() && td_countdown();
+	slots_valid = 0; /* the next window, opened with 2 left over; the host's next countdown is seen from its first other value */
+	slot_scan(lt_tconn, t + 400);
+	td_tick(1, 0, 1);
+	int next = !cd_running() && !td_countdown();
+	lt_tconn[LT_READY] = 3;
+	slot_scan(lt_tconn, t + 500);
+	check(zero_ && runs && next && cd_running(), "countdown: seen as soon as the host's ready byte is 2 or more and not what the window found");
+	lt_tconn[LT_READY] = 0;
+	slot_scan(lt_tconn, t + 600);
+	td_tick(1, 0, 0);
+
+	/* a guest says that this PC has IRoN before his first click */
+	*(unsigned *)(pb + PEER_FLAGS) = 1, *(unsigned *)(pa + PEER_FLAGS) = 4;
+	seen[0].ptr = pb, seen[1].ptr = pa;
+	lf_strcpy(seen[0].id, "BBBB2222BBBB2222", 40), lf_strcpy(seen[1].id, "AAAA1111AAAA1111", 40);
+	lt_tconn[SLOT_SIZE + LT_READY] = 0, lt_tconn[LT_SENT + SLOT_SIZE + LT_READY] = 0;
+	slot_scan(lt_tconn, t + 700);
+	lt_enabled = 1, lt_push = lt_fake_push, lt_conn_pp = &lt_tconn_ptr, lt_tpushes = lt_tok = 0, lt_tsays = 1;
+	void *lob = td_lobby, *lob2 = lf_game_lobby;
+	td_lobby = lf_game_lobby = 0; /* not known before this PC's first post */
+	lt_set_release(26, "2.4");
+	cap_clear();
+	lt_tick(1, 1, t);
+	lt_tick(1, 0, t + 1000);
+	int wait = !lt_tpushes;
+	lt_tick(1, 0, t + 2000);
+	int one = lt_tpushes == 1 && lt_tok == 1 && lt_tconn[LT_SENT + SLOT_SIZE + LT_READY] == 0;
+	for (int i = 3; i < 30; i++)
+		lt_tick(1, 0, t + i * 1000);
+	check(wait && one && lt_tpushes == 1 && count_of("LOBBY tag: this PC's slot 1 posted") == 1,
+	      "tags: a guest's slot is posted by the game's own call 2 s after joining, once, without a click and without the room's handle");
+	lt_tsays = 0, lt_tpushes = lt_tok = 0; /* nothing goes out: three tries, and the copy stays as it was */
+	lt_tick(1, 1, t += 100000);
+	for (int i = 1; i < 40; i++)
+		lt_tick(1, 0, t + i * 1000);
+	int three = lt_tpushes == 3 && lt_tok == 3 && lt_tconn[LT_SENT + SLOT_SIZE + LT_READY] == 0;
+	lt_tpushes = 0;
+	*(unsigned *)(pb + PEER_FLAGS) = 0, *(unsigned *)(pa + PEER_FLAGS) = 5; /* this PC hosts */
+	lt_tick(1, 1, t += 100000), lt_tick(1, 0, t + 5000), lt_tick(1, 0, t + 10000);
+	*(unsigned *)(pb + PEER_FLAGS) = 1, *(unsigned *)(pa + PEER_FLAGS) = 4;
+	lt_tconn[LT_READY] = 2; /* the countdown runs */
+	slot_scan(lt_tconn, t + 11000);
+	lt_tick(1, 1, t += 100000), lt_tick(1, 0, t + 5000), lt_tick(1, 0, t + 10000);
+	lt_tconn[LT_READY] = 0, lt_tconn[SLOT_SIZE + 0x34] = 7; /* he is being booted */
+	slot_scan(lt_tconn, t + 11000);
+	lt_tick(1, 1, t += 100000), lt_tick(1, 0, t + 5000), lt_tick(1, 0, t + 10000);
+	lt_tconn[SLOT_SIZE + 0x34] = 0;
+	slot_scan(lt_tconn, t + 11000);
+	lt_enabled = 0;
+	lt_tick(1, 1, t += 100000), lt_tick(1, 0, t + 5000), lt_tick(1, 0, t + 10000);
+	lt_enabled = 1;
+	check(three && !lt_tpushes, "tags: three tries at most; none as the host, in the countdown, while being booted, or with Tags=0");
+	static const char *kc[] = { "chat" }, *ks[] = { "_tribe_1" }, *vv[] = { "1" };
+	static struct pf_key me = { "AAAA1111AAAA1111", "title_player_account" };
+	static unsigned m1[3], m2[3];
+	const void *mu = m1;
+	m1[0] = 1, m1[1] = (unsigned)kc, m1[2] = (unsigned)vv, m2[0] = 1, m2[1] = (unsigned)ks, m2[2] = (unsigned)vv;
+	lt_said = 0;
+	lt_rewrite(&me, &mu);
+	int chat = !lt_said;
+	mu = m2;
+	lt_rewrite(&me, &mu);
+	check(chat && lt_said, "tags: this PC's own post of its slot counts as said, a post to the chat lobby does not");
+
+	lt_push = 0, lt_conn_pp = 0, lt_said = 0, lt_val[0] = 0, lt_self[0] = 0;
+	td_lobby = lob, lf_game_lobby = lob2;
+	zero(slots, sizeof slots);
+	zero(cd_found, sizeof cd_found), zero(cd_live, sizeof cd_live);
+	zero(seen, sizeof seen);
+	zero(ltm, sizeof ltm);
+	slots_valid = 0;
+	td_tick(0, 1, 0);
+}

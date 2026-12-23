@@ -108,11 +108,11 @@ static __attribute__((noinline)) void test_fontmark(void)
 			wsprintfA(p, "%sronfix\\fonts\\%s.ttf", base, fm_name[k]);
 			r0 = r0 && GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES;
 		}
-		check(r0, "font mark: with fonts it cannot mark, no copy, no mark, nothing redirected: the text in front of the names");
+		check(r0, "font mark: with fonts it cannot mark, no copy, no mark, nothing redirected: the text behind the names");
 		goto done;
 	}
 	int r1 = fm_init(ini) == 1 && fm_ready == FM_FONTS && lr_mark == 1 && uis_cf_more == fm_redirect &&
-	         count_of("LOBBY mark: IRON in front of the names of IRoN players, drawn with the game's fonts (8 copies made, 0 kept") == 1;
+	         count_of("LOBBY mark: a small bolt behind the names of IRoN players, drawn with the game's fonts (8 copies made, 0 kept") == 1;
 	uis_cf_more = 0, lr_mark = 0;
 	cap_clear();
 	int r2 = fm_init(ini) == 1 && count_of("(0 copies made, 8 kept") == 1;
@@ -138,7 +138,7 @@ static __attribute__((noinline)) void test_fontmark(void)
 	uis_createfile_enter(&regs, sp);
 	hook_ok = hook_ok && sp[1] == (DWORD)in[0] && count_of("LOBBY mark: the game reads its fonts with IRoN's mark in them (first: arial.ttf)") == 1;
 
-	/* one font missing (or not a font): no mark at all (a box would stand in front of names in that font), the text instead */
+	/* one font missing (or not a font): no mark at all (a box would stand next to names in that font), the text instead */
 	uis_cf_more = 0, lr_mark = 0;
 	wsprintfA(p, "%sData\\Fonts\\ariali.ttf", base);
 	uis_write_file(p, "not a font", 10);
@@ -149,7 +149,7 @@ static __attribute__((noinline)) void test_fontmark(void)
 	int r4 = fm_init(ini) == 0 && !lr_mark;
 	check(r1 && r2 && hook_ok && r3 && r4,
 	      "font mark: all eight fonts copied with the mark and the game's reads of them redirected; unchanged copies kept; one font "
-	      "missing, NameMark=0: no mark, the text in front of the names");
+	      "missing, NameMark=0: no mark, the text behind the names");
 
 done:
 
@@ -212,7 +212,7 @@ static __attribute__((noinline)) void test_fontmark_match(void)
 	*(DWORD *)(frame + 4) = (DWORD)FM_VA(0x006D3013 + 5);
 	int s2 = !fm_site((DWORD)FM_VA(FM_VIA_RET), ebp) && !fm_site((DWORD)FM_VA(0x009E589E + 5), 0) && !fm_site((DWORD)FM_VA(0x0099F1E9 + 5), 0);
 
-	/* 3. the name as drawn: the mark in front of an IRoN player's, once; nothing for another player's, a moved table or a
+	/* 3. the name as drawn: the mark behind an IRoN player's, once; nothing for another player's, a moved table or a
 	 * record outside it */
 	struct uis_regs r;
 	DWORD sp[4];
@@ -223,9 +223,9 @@ static __attribute__((noinline)) void test_fontmark_match(void)
 	DWORD u = fm_name_enter(&r, sp);
 	fm_name_leave(&r, u);
 	WCHAR t[LR_TEXT];
-	int n1 = u == (DWORD)out && lr_read(out, t, LR_TEXT) && lr_weq(t, L"\xe001 Bravo");
+	int n1 = u == (DWORD)out && lr_read(out, t, LR_TEXT) && lr_weq(t, L"Bravo \xe001");
 	fm_name_leave(&r, fm_name_enter(&r, sp)); /* drawn again from the same string: not twice */
-	int n2 = lr_read(out, t, LR_TEXT) && lr_weq(t, L"\xe001 Bravo");
+	int n2 = lr_read(out, t, LR_TEXT) && lr_weq(t, L"Bravo \xe001");
 	r.ecx = (DWORD)rec_other;
 	int n3 = !fm_name_enter(&r, sp);
 	r.ecx = (DWORD)(rec + 4);
@@ -238,7 +238,7 @@ static __attribute__((noinline)) void test_fontmark_match(void)
 	sp[0] = (DWORD)FM_VA(0x006D3393 + 5), fm_match_on = 0;
 	int n7 = !fm_name_enter(&r, sp);
 	check(c1 && s1 && s2 && n1 && n2 && n3 && n4 && n5 && n6 && n7,
-	      "font mark in a match: who has IRoN noted at the countdown; the mark in front of their names only where the game just "
+	      "font mark in a match: who has IRoN noted at the countdown; the mark behind their names only where the game just "
 	      "draws them (never in a chat line that is sent, a file, the scenario script), once; nobody else's, never on a doubtful table");
 
 	fm_match_on = 0, fm_nids = 0, exe_base = save_base;

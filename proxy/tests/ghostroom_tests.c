@@ -21,6 +21,15 @@ static void THISCALL gr_fake_close(void *self)
 	gr_close_calls++;
 	gr_close_at = ++gr_seq;
 }
+/* the kinds of the lobbies: A (0x9100) is a room and B (0x9200) the browser's chat unless a test says otherwise */
+static const char *gr_ka = "Game", *gr_kb = "Global Chat";
+static long __stdcall gr_fake_search(void *lobby, const char *key, const char **v)
+{
+	if (lstrcmpA(key, "string_key4"))
+		return (long)0x80004005;
+	*v = lobby == (void *)0x9100 ? gr_ka : gr_kb;
+	return 0;
+}
 static void *gr_vt[60], *gr_vt_other[60];
 static void *gr_svc[1] = { gr_vt }, *gr_svc_other[1] = { gr_vt_other };
 
@@ -69,6 +78,7 @@ static void test_ghostroom(void)
 	gr_vt[51] = (void *)gr_fake_close, gr_vt_other[51] = (void *)gr_fake_close;
 	gr_vt_expect = gr_vt, gr_close_expect = (void *)gr_fake_close;
 	zero(pf_h, sizeof pf_h);
+	gr_search = gr_fake_search;
 
 	/* 0. once per start: is the service object CrossplayProxy's? */
 	gr_reset();
@@ -161,7 +171,30 @@ static void test_ghostroom(void)
 	check(other == 0 && other_log == 1 && gr_lv_calls == 0 && gr_close_calls == 0 && count_of("our PlayFab id is not known yet") == 1,
 	      "ghost room: unexpected service object or unknown PlayFab id -> logged, nothing called");
 
+	/* 6. the game created the browser's chat itself (nobody else was in it) and then joined somebody's room, whose window
+	 *    opens late: that connection must stay. The same when a kind cannot be read, or no way to ask */
 	lstrcpyA(pf_user, "AAAA1111AAAA1111");
+	static const char *const kinds[5][2] = { { "Global Chat", "Game" }, { "Global Chat", "Global Chat" }, { "Game", "Game" }, { 0, "Global Chat" }, { "Game", "" } };
+	int touched = 0, said = 0;
+	for (int i = 0; i < 6; i++) {
+		gr_reset();
+		t += 100000;
+		gr_ka = i < 5 ? kinds[i][0] : "Game", gr_kb = i < 5 ? kinds[i][1] : "Global Chat";
+		gr_search = i < 5 ? gr_fake_search : 0;
+		gr_pf_created(A, 0, t);
+		gr_pf_joined(B, t + 8000);
+		gr_tick(ns, t + 11100, 0, 6);
+		gr_tick(ns, t + 11200, 0, 6);
+		touched += gr_lv_calls + gr_close_calls, said += count_of("LOBBY no ghost room:");
+	}
+	check(touched == 0 && said == 6, "ghost room: the browser's chat created by this PC, then a room joined (or a kind not known) -> the room's connection stays");
+	gr_ka = "Game", gr_kb = "Global Chat", gr_search = gr_fake_search;
+	gr_reset();
+	gr_pf_created(A, 0, t + 50000);
+	gr_pf_joined(B, t + 53000);
+	gr_tick(ns, t + 56100, 0, 0);
+	check(gr_lv_calls == 1 && gr_close_calls == 1, "ghost room: a room left behind is still cleaned up after that");
+	gr_search = 0;
 	*(void **)(ns + NETSYS_SERVICE) = 0;
 	gr_lobby = 0;
 	gr_vt_expect = gr_close_expect = 0;

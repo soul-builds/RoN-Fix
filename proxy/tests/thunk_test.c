@@ -186,11 +186,16 @@ static void test_g3(void)
 #include "lobbyfix_tests.c"
 #include "maplist_tests.c"
 #include "presets_tests.c"
+#include "nukes_tests.c"
+#define GS_M_RULES_T 2 /* gameswitch.c's GS_M_RULES */
+#include "newmaps_tests.c"
 #include "steaminfo_tests.c"
 #include "cbp_tests.c"
 #include "oos_tests.c"
 #include "ghostroom_tests.c"
 #include "joinfix_tests.c"
+#include "loginfix_tests.c"
+#include "reconnect_tests.c"
 #include "soundfix_tests.c"
 #include "uiscale_tests.c"
 #include "gfxfix_tests.c"
@@ -200,8 +205,10 @@ static void test_g3(void)
 #include "lobbytag_tests.c"
 #include "lobbyline_tests.c"
 #include "lobbyrow_tests.c"
+#include "roomlist_tests.c"
 #include "fontmark_tests.c"
 #include "gameswitch_tests.c"
+#include "replayseek_tests.c"
 #include "exefix_tests.c"
 #include "carry_tests.c"
 #include "defaults_tests.c"
@@ -218,12 +225,16 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_lobbyfix();
 	test_maplist();
 	test_presets();
+	test_nukes();
+	test_newmaps();
 	test_steaminfo();
 	test_cbp();
 	test_oos();
 	test_match_lines();
 	test_ghostroom();
 	test_joinfix();
+	test_loginfix();
+	test_reconnect();
 	test_soundfix();
 	test_soundswitch();
 	test_mixrate();
@@ -234,13 +245,16 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_taunts();
 	test_turndelay();
 	test_lobbytag();
+	test_lobby_leftover();
 	test_lobbyline();
 	test_lobbyrow();
+	test_roomlist();
 	test_fontmark();
 	test_fontmark_match();
 	test_gameswitch();
 	test_gamerules();
 	test_gamerec();
+	test_replayseek();
 	test_slotfix();
 	test_rngfix();
 	test_crashlines();

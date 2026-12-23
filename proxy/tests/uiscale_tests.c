@@ -361,6 +361,34 @@ static void test_uis_handlers(void)
 	int g1 = *(int *)(ut_sys + 0x360) == 2560 && uis_rf(ut_sys + 0x350) == 1.5f && count_of("size guard") == 1;
 	uis_guard_leave(&r, 0); /* nothing to do now */
 	check(g1 && count_of("size guard") == 1, "ui scale: the size guard puts the layout back after a mode set, and only when needed");
+	/* the index of a screen size that is not in the screen's list (a saved window size of another screen) */
+	static int list[5][12], ctx[0x300 / 4];
+	int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN), keep_w = *(int *)(ut_sys + 0x2f8), keep_h = *(int *)(ut_sys + 0x2fc);
+	DWORD msp[4] = {0x1234, 0, 0, 0};
+	struct uis_regs mr;
+	zero(&mr, sizeof mr);
+	list[0][0] = 640, list[0][1] = 480, list[1][0] = sw, list[1][1] = sh, list[2][0] = 9000, list[2][1] = 9000, list[3][0] = 1600, list[3][1] = 901;
+	ctx[0x2d8 / 4] = 5, ctx[0x2e4 / 4] = (int)list, mr.ecx = (DWORD)ctx; /* the fifth is 0 x 0 */
+	int ok = 1;
+	cap_clear();
+	for (int i = 0; i < 5; i++)
+		msp[1] = (DWORD)i, uis_mode_enter(&mr, msp), ok &= msp[1] == (DWORD)i;
+	ok &= count_of("UISCALE start:") == 0;
+	*(int *)(ut_sys + 0x2f8) = 3201, *(int *)(ut_sys + 0x2fc) = 2001;
+	msp[1] = 0x65702022, uis_mode_enter(&mr, msp);
+	int m1 = msp[1] == 1 && msp[0] == 0x1234 && count_of("UISCALE start:") == 1; /* the screen's own size */
+	*(int *)(ut_sys + 0x2f8) = 1600, *(int *)(ut_sys + 0x2fc) = 901;
+	msp[1] = (DWORD)-1, uis_mode_enter(&mr, msp);
+	int m2 = msp[1] == 3; /* the size asked for */
+	list[1][0] = 17, *(int *)(ut_sys + 0x2f8) = 3201;
+	msp[1] = 5, uis_mode_enter(&mr, msp);
+	int m3 = msp[1] == 2; /* the largest */
+	ctx[0x2d8 / 4] = 0, msp[1] = 77, uis_mode_enter(&mr, msp);
+	int m4 = msp[1] == 77;
+	ctx[0x2d8 / 4] = 5, ctx[0x2e4 / 4] = 0, uis_mode_enter(&mr, msp);
+	check(ok && m1 && m2 && m3 && m4 && msp[1] == 77, "start: a screen size outside the screen's list becomes the size asked for, else the screen's own, else the largest; "
+	                                                  "every index inside the list, and a list that cannot be read, stay as they are");
+	*(int *)(ut_sys + 0x2f8) = keep_w, *(int *)(ut_sys + 0x2fc) = keep_h;
 
 	/* uis_changed: the native code's values; O's shadow follows the scale */
 	unsigned char shadow_mem[4][3] = {{0x8d, 0x46, 1}, {0x8d, 0x47, 1}, {0x8d, 0x43, 1}, {0x8d, 0x41, 1}};

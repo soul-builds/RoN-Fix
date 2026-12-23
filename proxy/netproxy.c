@@ -93,6 +93,20 @@
  *        Also: the Community Balance Patch taken off the PC at every start (cbpremove.c, rules in cbp_clean.h, user
  *        2026-12-20): its rows of the game's mod list switched off before the game reads it, and this Steam
  *        account's subscription to its Workshop items ended (Steam deletes the files). No switch.
+ *        Also: the host's Map Pool (maplist.c) and lobby presets (presets.c). (IRoN 2.3, release 25.)
+ *   v34: IRoN's own maps (NOT in 2.4, NM_SHIPPED; newmaps.c, newmap_layout.h, newmap_styles.h; [maps] New=1): fourteen maps in the lobby's Map Style
+ *        list and the Map Pool, played when every player has them, otherwise a map of the game's. The lobby keeps the
+ *        game's Secret Random and the host's seed names the map; agreed on as the gameplay fixes are (":m3").
+ *        Also: forward and back in recorded games (replayseek.c; [replay] Seek=1): a time bar, two buttons, two keys.
+ *        And a login error that comes too late is dropped instead of crashing the game (loginfix.c; [lobby] LoginFix=1).
+ *   v35 (IRoN 2.4, release 27): NOT in 2.4 (RC_SHIPPED): a connection that breaks for some seconds and comes back no longer freezes the match for ever
+ *        (reconnect.c; [match] Reconnect=1): the turns anybody missed are sent again, and this PC tries to rejoin every second.
+ *        IRoN's mark is a small bolt head behind the name (no more IRON in front of it), the ping stands at the row's right
+ *        edge in green, amber or red (lobbyrow.c, fontmark.c). The seed IRoN writes for the Map Pool or a map of its own is
+ *        sent to the players at once (maplist.c: before, only with the host's next click, and the match could begin on two
+ *        maps); a guest's IRoN says so soon after joining (lobbytag.c, lt_early); a ready byte left over from the match
+ *        before is no countdown any more (cd_running).
+ *        The mouse on a room in the online list shows who is in it, computer players too (roomlist.c; [lobby] RoomPlayers=1).
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -174,7 +188,10 @@ static void td_init(unsigned char *exe);
 static int gs_switch, gs_solo, gs_ready; /* gameplay pack per match (gameswitch.c, v19) */
 static int gs_rules_on = 1, gs_rules_ready; /* IRoN's gameplay fixes per match, without the pack (gameswitch.c, v24) */
 static void gs_init(unsigned char *exe, const char *gamedir);
+static void gs_tag(void);
 static void gs_rec_init(void); /* recordings remember their rules (gameswitch.c) */
+static void rs_init(const char *ini); /* seeking in a recorded game (replayseek.c) */
+static int rs_spare(const unsigned char *mgr);
 static void gs_log_start(void);
 static void bar_ours(DWORD now);
 
@@ -515,6 +532,8 @@ static void THISCALL c_finish_recording(void *game, int arg)
 		logline("fix D: game folder table already gone (game being torn down): match recording not finished, instead of crashing");
 		return;
 	}
+	if (rs_spare(game)) /* the recording being played (replayseek.c): never deleted or written over */
+		return;
 	((finish_rec_fn)finish_rec_orig)(game, arg);
 }
 
@@ -911,6 +930,11 @@ static void sl_wait_back_line(char *out, int gone);
 static unsigned char *sl_wait_peer;    /* steamlink.c (core v25): the awaited player's network object, 0 = none */
 static void ms_show(const char *line); /* lobbyline.c: a line in the match's message area, this PC only */
 static int wait_shown;                 /* this wait's line is on the screen */
+static int rc_waiting(void *ns, int player, int ms, DWORD now); /* reconnect.c: a connection that came back */
+static void rc_tick(void *ns, DWORD now);
+static void rc_removed(void *ns, const unsigned char *msg);
+static int rc_request(void *ns, const void *id, const unsigned char *msg);
+static void rc_reset(void);
 static DWORD wait_line_at[8];          /* per player: when the last wait line was shown (at most one per 30 s) */
 
 /* core v29: repeated short stalls. A wait under 3 s gets no line, but several in a row are the stutter players
@@ -973,7 +997,8 @@ static int THISCALL w_waiting(void *self, int player, int ms)
 	}
 	wait_last_call = now;
 	int r = ((m2)orig_vt[62])(self, player, ms);
-	if (report_ms > 0 && ms >= report_ms)
+	int repairing = rc_waiting(self, player, ms, now);
+	if (report_ms > 0 && ms >= report_ms && !repairing)
 		report_lost(self, player, ms);
 	return r;
 }
@@ -1130,6 +1155,7 @@ static void match_end_reset(void)
 		((volatile unsigned *)stall_k)[i] = 0, ((volatile DWORD *)stall_line_at)[i] = 0;
 	}
 	sus_reset();
+	rc_reset();
 }
 /* every tick (main thread; the game runs netsys slot 15 on every pass of its pump, also while the vote is open) */
 static void av_tick(DWORD now)
@@ -1292,6 +1318,7 @@ static int THISCALL w_check_pulse(void *self)
 		steam_tick(self);
 		sl_data_poll(); /* mirror: Steam's frames of this pass, before the game takes PlayFab's (w_pop) */
 		av_tick(GetTickCount());
+		rc_tick(self, GetTickCount());
 	}
 	if (wait_player >= 0 && GetTickCount() - wait_last_call > 1500) {
 		char st[512];
@@ -1638,15 +1665,25 @@ static int td_countdown(void); /* the host's start countdown runs (membership lo
 static int lt_enabled;
 /* player info in the lobby (steaminfo.c, included at the end): Steam level and game counts, this PC only */
 static int si_enabled;
+static void si_panel(void); /* steaminfo.c: the game's player panel counts multiplayer games only */
 static void si_tick(int setup_open, int setup_opened_now, DWORD now);
 static void lt_set_release(unsigned release, const char *name);
 static void lt_rewrite(const void *user, const void **mu);
+/* who is in a room, seen from outside (roomlist.c) */
+static int rl_enabled; /* [lobby] RoomPlayers */
+static int rl_rewrite(void *lobby, const void *user, const void **lu);
+static void rl_failed(int ours);
+static void ml_post_refused(void); /* maplist.c */
+static void rl_forget(void);
+static void rl_found(const unsigned char *sc, DWORD now);
+static void rl_init(void);
+static void lt_install(void);
 static void lt_tick(int setup_open, int setup_opened_now, DWORD now);
 /* gameplay switch (gameswitch.c, included at the end): the gameplay pack per match, agreed through the same key */
 static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, DWORD now);
 /* match lines (lobbyline.c), lobby rows (lobbyrow.c), on this PC only */
 static int lr_names; /* [lobby] NameTags */
-static int lr_mark;  /* the mark in front of names instead of the text (fontmark.c) */
+static int lr_mark;  /* the mark behind names instead of the text (fontmark.c) */
 static int fm_init(const char *ini);
 static void fm_countdown(void); /* who has IRoN, noted for the match's names (fontmark.c) */
 static void lr_tick(int setup_open);
@@ -1742,6 +1779,23 @@ struct slot_seen { unsigned char v[11]; char a[48], b[48]; DWORD flips[16], win,
 static struct slot_seen slots[8];
 static int slots_valid;
 
+/* The host's start countdown runs his ready byte 2..12. The last value stays in the exe's table after the match: the next
+ * setup window opens with a 12 that belongs to the match before, in a single-player window for good. Up to core v35 IRoN
+ * took that for a running countdown (live 2026-12-22, a Quick Battle after an online match: the Map Pool's dropdown never
+ * hidden, IRoN's map never set, the original game instead of the fixes). So a slot counts only once its ready byte has
+ * been something else than what the window found. */
+static unsigned char cd_found[8], cd_live[8];
+static int cd_running(void)
+{
+	int r = 0;
+	for (int i = 0; i < 8; i++) {
+		if (slots[i].v[10] != cd_found[i])
+			cd_live[i] = 1;
+		r |= cd_live[i] && slots[i].v[10] >= 2 && (slots[i].a[0] || slots[i].b[0]);
+	}
+	return r;
+}
+
 static void slot_line(int i, struct slot_seen *s, DWORD now, const char *what)
 {
 	if (now - s->win >= 10000) {
@@ -1783,6 +1837,7 @@ static void slot_scan(const unsigned char *table, DWORD now)
 		for (int j = 0; j < 11; j++) s->v[j] = v[j];
 		lstrcpyA(s->a, a); lstrcpyA(s->b, b);
 		if (!slots_valid) {
+			cd_found[i] = v[10], cd_live[i] = 0;
 			if (now_taken) slot_line(i, s, now, " (as found)");
 			continue;
 		}
@@ -1946,6 +2001,7 @@ static void pf_log_change(const unsigned char *sc, DWORD now)
 			if (*(long *)(c + 4) >= 0) {
 				lf_on_lobby_created(*(void **)(c + 0xc));
 				gr_on_created(*(void **)(c + 0xc), now);
+				rl_forget();
 			}
 		}
 		break;
@@ -1986,6 +2042,7 @@ static void pf_log_change(const unsigned char *sc, DWORD now)
 			lf_on_lobby_gone(*(void **)(c + 4));
 			gr_on_gone(*(void **)(c + 4));
 			td_on_lobby_gone(*(void **)(c + 4));
+			rl_forget();
 		}
 		break;
 	case 7:
@@ -1994,6 +2051,8 @@ static void pf_log_change(const unsigned char *sc, DWORD now)
 	case 8: /* PostUpdateCompleted: result, lobby, PFEntityKey localUser, asyncContext */
 		if (safe_read(sc, c, 0xc) && *(long *)(c + 4) < 0) {
 			InterlockedIncrement(&pf_post_fail);
+			rl_failed(0);
+			ml_post_refused();
 			logline("PF our update to lobby #%d FAILED: result %08lx", pf_lobby_no(*(void **)(c + 8), "update result"), *(long *)(c + 4));
 		}
 		break;
@@ -2008,7 +2067,8 @@ static void pf_log_change(const unsigned char *sc, DWORD now)
 			td_on_lobby_gone(*(void **)(c + 4)); /* the short-delay reads stop already while it disconnects */
 		}
 		break;
-	case 12: /* FindLobbiesCompleted (lobby browser): frequent, not interesting here */
+	case 12: /* FindLobbiesCompleted (lobby browser): frequent, not logged */
+		rl_found(sc, now);
 		break;
 	default:
 		if (safe_read(sc, c, 0x10) && pf_budget(now))
@@ -2028,11 +2088,14 @@ static pf_leave_fn pf_leave_orig;
 #include "lobbyfix.c" /* host-only lobby fixes: real kick on boot, ban list, ready spam */
 #include "ghostroom.c" /* leave the lobby a failed Create left behind */
 #include "joinfix.c" /* a failed join adds no players (CrossplayProxy's missing return) */
+#include "loginfix.c" /* a late login error no longer crashes the game */
 #include "cbpremove.c" /* the Community Balance Patch off this PC: the mod list at start, the Workshop subscription */
 #include "gfxfix.c" /* [display] Graphics: a sharper 3D picture (CAS, SMAA) in place of d3dgl's FXAA pass */
 #include "uiscale.c" /* [display] UIScale: the interface drawn larger on big screens */
+#include "newmaps.c" /* IRoN's own maps: their land and water, start points and style files, named by the seed */
 #include "maplist.c" /* the host's Map Pool: "Map Pool" in Map Style, the Pool dropdown, the seed that rolls a ticked map */
 #include "presets.c" /* the host's presets of the lobby's settings: a Preset dropdown and a name box */
+#include "nukes.c"    /* the host's switches No Armageddon and No Nukes: two check boxes, everybody's match */
 #include "soundfix.c" /* quit-crash fix on the game's own dssl.dll, in memory */
 #include "soundpack.c" /* [sound] Pack: the IRoN sound pack, read in place of the game's own sounds */
 #include "taunts.c"    /* [sound] Taunts: a taunt pack the player has himself, added to the game's list */
@@ -2093,7 +2156,13 @@ static long __stdcall w_pf_post(void *lobby, const void *user, const void *lu, c
 {
 	td_rewrite(lobby, &mu); /* shorter command delay: our member key rides along (turndelay.c) */
 	lt_rewrite(user, &mu);  /* lobby tags: so does our release (lobbytag.c) */
+	const void *theirs = lu;
+	int ours = rl_rewrite(lobby, user, &lu); /* the host's room says who is in it (roomlist.c) */
 	long hr = pf_post_orig(lobby, user, lu, mu, ctx);
+	if (hr < 0 && ours) { /* never at the cost of the game's own post */
+		rl_failed(1);
+		hr = pf_post_orig(lobby, user, theirs, mu, ctx);
+	}
 	pf_log_post(lobby, user, lu, mu, hr, GetTickCount());
 	return hr;
 }
@@ -2396,11 +2465,15 @@ static void sus_check(void *self, void *buf, void **sender, unsigned *len)
 
 /* slot 23: pop one received message: char pop(this, void *buf, peer **sender, unsigned *len), ret 0xc */
 typedef int(THISCALL *pop_fn)(void *, void *, void **, unsigned *);
+#include "reconnect.c" /* a lost connection that came back: the missed turns again, a way out, sooner back */
+
 static int THISCALL w_pop(void *self, void *buf, void **sender, unsigned *len)
 {
 	int r = ((pop_fn)orig_vt[23])(self, buf, sender, len);
 	if ((r & 0xff) && exe_ok && buf && len && sender && *sender)
 		sus_check(self, buf, sender, len);
+	if ((r & 0xff) && buf && len && sender && *sender)
+		rc_take(self, (const unsigned char *)buf, *len, (const unsigned char *)*sender, GetTickCount());
 	if ((r & 0xff) && buf && len && sender && *sender)
 		sl_mirror_party((const unsigned char *)*sender, (const unsigned char *)buf, *len);
 	if ((r & 0xff) && lobby_log && buf && len && *len == 5 && *(unsigned char *)buf == 0x0A) {
@@ -2485,8 +2558,11 @@ static void lobby_tick(void *self)
 	cbp_tick(now); /* once per start: CBP's Workshop subscription ends */
 	ml_tick(self); /* the map list's rows; as host, the room's seed */
 	pr_tick(self); /* the presets' controls; a preset picked, saved or deleted */
+	nm_tick(now); /* the name of IRoN's map, once in the match */
+	nk_match_tick(now); /* ... and the switches that are on */
 	lr_tick(setup != 0);
 	gs_tick(setup != 0, closed_now, opened_now, now);
+	nk_tick(); /* after it: who has the switches is this tick's */
 }
 
 /* ------------------------------------------------------------------ settings: new defaults for installed copies */
@@ -2549,11 +2625,14 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		lf_banentry = (int)GetPrivateProfileIntA("lobby", "BanEntry", 1, ini);
 		gr_enabled = (int)GetPrivateProfileIntA("lobby", "GhostRoom", 1, ini);
 		jf_enabled = (int)GetPrivateProfileIntA("lobby", "JoinFix", 1, ini);
+		lg_enabled = (int)GetPrivateProfileIntA("lobby", "LoginFix", 1, ini);
 		lt_enabled = (int)GetPrivateProfileIntA("lobby", "Tags", 1, ini);
 		lr_names = (int)GetPrivateProfileIntA("lobby", "NameTags", 1, ini);
 		si_enabled = (int)GetPrivateProfileIntA("lobby", "PlayerInfo", 1, ini);
+		rl_enabled = (int)GetPrivateProfileIntA("lobby", "RoomPlayers", 1, ini);
 		ms_enabled = (int)GetPrivateProfileIntA("match", "WaitLines", 1, ini);
 		av_seconds = (int)GetPrivateProfileIntA("match", "AutoVoteSeconds", 10, ini);
+		rc_enabled = RC_SHIPPED && GetPrivateProfileIntA("match", "Reconnect", 1, ini);
 		td_host_wants = (int)GetPrivateProfileIntA("netfix", "ShortDelay", 1, ini);
 		td_min = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMin", 200, ini);
 		td_max = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMax", 300, ini);
@@ -2591,7 +2670,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 					vb[e] = 0;
 			lt_set_release(sl_release_no, k < got ? vb + k : "");
 		}
-		logline("==== RoN-Fix core v33, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
+		logline("==== RoN-Fix core v35, pid %lu; exe build %s; fix A %s (report after %d s without turn data); fix B (desync-vote crash) %s",
 		        GetCurrentProcessId(), exe_ok ? "ok" : "UNKNOWN", exe_ok && report_ms > 0 ? "ON" : "OFF",
 		        report_ms / 1000, exe_ok ? "ON" : "OFF");
 		sac_log();
@@ -2642,7 +2721,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		logline("short command delay: %s; %s, turn floor %u-%u ms", td_capable ? "this PC can take part" : "NOT possible (unexpected code at turn start)",
 		        td_host_wants ? "on when hosting ([netfix] ShortDelay=1)" : "off when hosting ([netfix] ShortDelay=0)", td_min, td_max);
 		if (exe_ok)
-			ls_init(exe_base), lr_init(); /* IRoN's lines in a match; the lobby's rows: if the game's code is as expected */
+			ls_init(exe_base), lr_init(), si_panel(), rl_init(); /* IRoN's lines in a match; the lobby's rows; the player panel; the room list: if the game's code is as expected */
 		if (exe_ok && av_seconds > 0)
 			logline(av_init() ? "VOTE: after a drop, %d s on, this PC votes for its player unless he voted: for the AI to take over when nobody "
 			                    "has voted, the others' option when they agree, none when they disagree ([match] AutoVoteSeconds)"
@@ -2651,6 +2730,9 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		if (exe_ok) {
 			gs_init(exe_base, dir); /* after lt_set_release: it adds its part to our lobby tag */
 			gs_rec_init();        /* recordings: their rules noted when written, used when played back */
+			rs_init(ini);         /* ... and forward and back in them */
+			nm_install(ini, gs_rules_ready); /* IRoN's own maps: agreed on with the rules, so after them */
+			gs_tag();                        /* and said in the same place */
 		}
 		gs_log_start();
 		if ((lobby_log || lf_enabled || td_capable || gs_ready || gs_rules_ready) && exe_ok)
@@ -2666,8 +2748,13 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 				hooked = lf_menu_install();
 			lf_menu_ok = hooked && lf_enabled && lf_banentry;
 			if (exe_ok) {
+				nk_prepare(ini, gs_rules_ready); /* its boxes only with every guard in place */
 				ml_install(ini, hooked);
 				pr_install();
+				nk_install();
+				gs_tag(); /* said to the others with the rules */
+				if (lt_enabled)
+					lt_install();
 			}
 		}
 		if (exe_ok && lf_enabled)
@@ -2676,7 +2763,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			        lf_menu_ok ? " or the slot menu's Ban (IRoN)" : !lf_banentry ? "; Ban (IRoN) entry off" : "; Ban (IRoN) entry NOT possible (unexpected code)",
 			        lf_spamkick);
 		if (exe_ok)
-			jf_install();
+			jf_install(), lg_install(), rc_install();
 		if (exe_ok)
 			logline("ghost room clean-up %s", gr_enabled ? "on: a room that Create left behind is left again ([lobby] GhostRoom=1)" : "off ([lobby] GhostRoom=0)");
 	}
@@ -2947,7 +3034,7 @@ static int write_code(unsigned char *p, const unsigned char *src, int n)
 {
 	DWORD old;
 	if (!VirtualProtect(p, n, PAGE_EXECUTE_READWRITE, &old)) return 0;
-	for (int i = 0; i < n; i++) p[i] = src[i];
+	for (int i = 0; i < n; i++) ((volatile unsigned char *)p)[i] = src[i]; /* (volatile: no memcpy without the C runtime) */
 	VirtualProtect(p, n, old, &old);
 	FlushInstructionCache(GetCurrentProcess(), p, n);
 	return 1;
@@ -3174,5 +3261,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #include "lobbyline.c" /* IRoN's lines in a match's message area, on this PC only */
 #include "steaminfo.c" /* each player's Steam level and game counts in the lobby, this PC only (anti-smurf) */
 #include "gameswitch.c" /* the gameplay pack per match: loaded at session set-up when every player has it */
-#include "lobbyrow.c"  /* the lobby's rows: the IRoN tag in front of the names, the rest in the help box, this PC only */
+#include "lobbyrow.c"  /* the lobby's rows: the IRoN tag behind the names, the ping at the right edge, the rest in the help box, this PC only */
+#include "roomlist.c"  /* the mouse on a room of the online list shows who is in it */
 #include "fontmark.c"  /* that tag as a mark drawn with the game's own fonts (copies with one glyph more) */
+#include "replayseek.c" /* [replay] Seek: forward and back in a recorded game */

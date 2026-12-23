@@ -8,7 +8,7 @@ struct ml_tcombo {
 	WCHAR text[ML_T_ROWS][120];
 };
 static struct ml_tcombo ml_tstyle, ml_tpool, ml_tteam, ml_tage, ml_tend;
-static unsigned char ml_fsetup[0x3000], *ml_fsetup_ptr, ml_fconn[0x300], *ml_fconn_ptr, ml_fst[0x80], *ml_fst_ptr, ml_fns[0x80],
+static unsigned char ml_fsetup[0x3400], *ml_fsetup_ptr, ml_fconn[0xd00], *ml_fconn_ptr, ml_fst[0x80], *ml_fst_ptr, ml_fns[0x80],
 	*ml_fns_ptr;
 static struct ml_tcombo *ml_tof(void *combo)
 {
@@ -100,6 +100,14 @@ static int ml_greyed(struct ml_tcombo *t, int value)
 {
 	unsigned char *e = lf_entry(t->c, value);
 	return e && (*(DWORD *)(e + 0x38) & 4);
+}
+/* the game's "send what changed": the copy of what was sent becomes the settings */
+static int ml_tsends, ml_tsend_dead;
+static void __cdecl ml_fake_send(void)
+{
+	ml_tsends++;
+	if (!ml_tsend_dead)
+		*(unsigned *)(ml_fconn + ML_CONN_SENT) = *(unsigned *)(ml_fconn + ML_CONN_SEED);
 }
 static unsigned ml_conn_seed(void) { return *(unsigned *)(ml_fconn + ML_CONN_SEED); }
 static void ml_tsetup_mode(int mode) { ml_fsetup[0x1f24] = (unsigned char)mode; }
@@ -205,13 +213,13 @@ static void test_maplist(void)
 	ml_list = (1u << 6) | (1u << 9) | (1u << 22);
 	int c6 = 0, c9 = 0, c22 = 0, bad = 0;
 	for (int k = 0; k < 900; k++) {
-		unsigned s = ml_choose(0, k & 1);
+		unsigned s = ml_choose(0, k & 1, 0);
 		int m = s ? ml_roll(s, 0, k & 1) : -1;
 		m == 6 ? c6++ : m == 9 ? c9++ : m == 22 ? c22++ : bad++;
 	}
 	check(!bad && c6 > 230 && c9 > 230 && c22 > 230, "maplist: each ticked map about a third of the time, every seed rolls one of them");
 	ml_list = 1u << 15;
-	check(ml_choose(2, 0) == 0 && ml_choose(0, 0) != 0, "maplist: Warring States alone: nothing with Assassin, a seed without");
+	check(ml_choose(2, 0, 0) == 0 && ml_choose(0, 0, 0) != 0, "maplist: Warring States alone: nothing with Assassin, a seed without");
 
 	/* 4. "Map Pool" in the Map Style combo: added after the six random styles, host or a game alone */
 	lf_add_fn save_add = lf_add;
@@ -224,6 +232,7 @@ static void test_maplist(void)
 	lf_netsys_global = (void **)&ml_fns_ptr;
 	ml_setup_pp = &ml_fsetup_ptr, ml_conn_pp = &ml_fconn_ptr, ml_settings_pp = &ml_fst_ptr;
 	ml_fconn_ptr = ml_fconn, ml_fst_ptr = ml_fst;
+	ml_send = ml_fake_send, ml_tsend_dead = 0;
 	lstrcpynA(ml_ini, ini, MAX_PATH);
 	ml_ok = 1, ml_pool_on = 0, ml_list = (1u << 6) | (1u << 21);
 	ml_texts();
@@ -231,7 +240,7 @@ static void test_maplist(void)
 	*(int *)(ml_tstyle.c + 0x568) = 2; /* Random Sea */
 	ml_tick(ml_fns);
 	unsigned char *row = lf_entry(ml_tstyle.c, ML_ROW);
-	check(row && ml_tindex(&ml_tstyle, row) == 6 && *(int *)(ml_tstyle.c + 0x274) == 24 && ml_wstarts(ml_ttext(&ml_tstyle, ML_ROW), "Map Pool") &&
+	check(row && ml_tindex(&ml_tstyle, row) == 6 && *(int *)(ml_tstyle.c + 0x274) == 24 && ml_wstarts(ml_ttext(&ml_tstyle, ML_ROW), "#ICON87Map Pool") &&
 	          lf_entry(ml_tstyle.c, 5) && ml_tindex(&ml_tstyle, lf_entry(ml_tstyle.c, 5)) == 5 && ml_tindex(&ml_tstyle, lf_entry(ml_tstyle.c, 6)) == 7,
 	      "maplist: \"Map Pool\" in the Map Style list right after Secret Random Sea, the rest moved one down");
 	ml_tick(ml_fns);
@@ -325,20 +334,50 @@ static void test_maplist(void)
 	ml_cmd(ML_POOL_ID, &val);
 	val = ML_AWAY;
 	int r3 = ml_cmd(ML_STYLE_CONTROL, &val);
-	check(!(ml_list >> 7 & 1) && ml_pool_on && r3 == 0, "maplist: as a player who is not the host nothing changes");
+	check(!(ml_list >> 7 & 1) && ml_pool_on && r3 == 1, "maplist: as a player who is not the host nothing changes, and no IRoN value reaches the game");
 	*(unsigned *)(ml_fns + NETSYS_FLAGS) = 0x17;
 
 	/* 7. the room's seed, as host: replaced when it would roll an unticked map, kept when it rolls a ticked one */
 	ml_list = (1u << 6) | (1u << 21);
-	*(unsigned *)(ml_fconn + ML_CONN_SEED) = 181800103; /* rolls 18: not ticked */
+	*(unsigned *)(ml_fconn + ML_CONN_SEED) = *(unsigned *)(ml_fconn + ML_CONN_SENT) = 181800103; /* rolls 18: not ticked */
 	cap_clear();
+	ml_tsends = 0;
 	ml_tick(ml_fns);
 	unsigned s1 = ml_conn_seed();
+	int sent1 = ml_tsends == 1 && *(unsigned *)(ml_fconn + ML_CONN_SENT) == s1 && count_of("MAPS the room's seed sent to the other players") == 1;
 	int m1 = ml_roll(s1, 0, 0);
-	check(s1 != 181800103 && (m1 == 6 || m1 == 21) && count_of("MAPS the room's seed set for the Map Pool (2 of the ticked maps possible); the map stays secret") == 1,
+	check(s1 != 181800103 && (m1 == 6 || m1 == 21) && count_of("MAPS the room's seed set for the Map Pool (2 maps possible); the map stays secret") == 1,
 	      "maplist: as host, the room's seed is set to one that rolls a ticked map; the map is not logged");
 	ml_tick(ml_fns);
 	check(ml_conn_seed() == s1, "maplist: a seed that rolls a ticked map stays");
+	check(sent1 && ml_tsends == 1, "maplist: the room's new seed is sent to the other players at the very tick it is written, once");
+	/* the host has a slot changed and not applied yet: the new seed waits, then goes out by itself */
+	ml_fsetup[ML_PENDING_AT + 2] = 1, ml_tsends = 0;
+	*(unsigned *)(ml_fconn + ML_CONN_SEED) = 181800103;
+	ml_tick(ml_fns);
+	unsigned sw = ml_conn_seed();
+	int w0 = ml_tsends;
+	ml_fsetup[ML_PENDING_AT + 2] = 0;
+	ml_tick(ml_fns);
+	int w1 = ml_tsends;
+	ml_pending_at -= ML_QUIET_MS;
+	ml_tick(ml_fns);
+	check(sw != 181800103 && !w0 && !w1 && ml_tsends == 1 && *(unsigned *)(ml_fconn + ML_CONN_SENT) == sw && ml_conn_seed() == sw,
+	      "maplist: nothing sent while the host has a change not applied, nor in the moment after Apply; then once");
+	ml_fsetup[ML_PENDING_AT + 8] = 1; /* the settings; he applies and starts at once */
+	*(unsigned *)(ml_fconn + ML_CONN_SEED) = 181800103;
+	ml_tick(ml_fns);
+	sw = ml_conn_seed(), w0 = ml_tsends;
+	ml_fsetup[ML_PENDING_AT + 8] = 0;
+	int frozen = td_frozen;
+	td_frozen = 1;
+	ml_tick(ml_fns);
+	w1 = ml_tsends;
+	*(unsigned *)(ml_fconn + ML_CONN_SEED) = s1; /* a late reply */
+	ml_tick(ml_fns), ml_tick(ml_fns);
+	check(w0 == 1 && w1 == 2 && ml_tsends == 2 && *(unsigned *)(ml_fconn + ML_CONN_SENT) == sw, "maplist: at the countdown the seed that waited is sent at once, and only once");
+	td_frozen = frozen;
+	*(unsigned *)(ml_fconn + ML_CONN_SENT) = ml_conn_seed(), ml_last_seed = s1;
 	ml_list |= 1u << 9;
 	ml_tick(ml_fns);
 	unsigned s2 = ml_conn_seed();
@@ -372,6 +411,32 @@ static void test_maplist(void)
 	check(ml_conn_seed() == 181800103, "maplist: the seed untouched when no ticked map is possible, in the countdown, as non-host, or off");
 	check(!lf_entry(ml_tstyle.c, ML_AWAY), "maplist: with another style chosen the rows are back as the game's");
 
+	/* 7b. sent again when it did not go out, five times at most; never in the countdown, by a guest or when it is out */
+	ml_tsetup(0, 0, 0, 7);
+	ml_pool_on = 1, ml_list = 1u << 6, ml_tsends = 0, ml_tsend_dead = 1;
+	*(unsigned *)(ml_fconn + ML_CONN_SEED) = *(unsigned *)(ml_fconn + ML_CONN_SENT) = 181800103;
+	for (int i = 0; i < 9; i++)
+		ml_tick(ml_fns);
+	int five = ml_tsends == 5 && ml_conn_seed() != 181800103;
+	ml_tsend_dead = 0, ml_tsends = 0;
+	*(unsigned *)(ml_fconn + ML_CONN_SEED) = 334555393; /* another one (rolls 6): written by the game, not sent */
+	td_frozen = 1;
+	ml_tick(ml_fns);
+	td_frozen = 0;
+	*(unsigned *)(ml_fns + NETSYS_FLAGS) = 0x16;
+	ml_tick(ml_fns);
+	*(unsigned *)(ml_fns + NETSYS_FLAGS) = 0x17;
+	int none = ml_tsends == 0;
+	ml_tick(ml_fns);
+	ml_tick(ml_fns);
+	check(five && none && ml_tsends == 1 && ml_conn_seed() == 334555393 && *(unsigned *)(ml_fconn + ML_CONN_SENT) == 334555393,
+	      "maplist: a seed not out yet is sent again (five tries), also one that stays; not in the countdown and not by a guest");
+	ml_send = 0;
+	*(unsigned *)(ml_fconn + ML_CONN_SEED) = 181800103;
+	ml_tick(ml_fns);
+	check(ml_conn_seed() == 181800103, "maplist: a room's seed that could not be sent is never changed (it would be another map on this PC)");
+	ml_send = ml_fake_send;
+
 	/* 8. a game alone: the seed in the game settings, from the dropdowns */
 	ml_tsetup(2, 0, 0, 7);
 	ml_pool_on = 1, ml_list = (1u << 9) | (1u << 13);
@@ -381,6 +446,7 @@ static void test_maplist(void)
 	ml_tick(ml_fns);
 	unsigned g = *(unsigned *)(ml_fst + 0x10);
 	int mg = ml_roll(g, 0, 0);
+	check(ml_tsends == 1, "maplist: a game alone sends nothing");
 	check(g != 181800103 && (mg == 9 || mg == 13) && ml_conn_seed() == 181800103, "maplist: a game alone gets a seed that rolls a ticked map (in its settings, not the room's)");
 	*(int *)(ml_tteam.c + 0x568) = 2, *(int *)(ml_tage.c + 0x568) = 9;
 	*(unsigned *)(ml_fst + 0x10) = 181800103; /* Assassin, Random Age: 13, ticked */
@@ -478,6 +544,6 @@ static void test_maplist(void)
 
 	lf_add = save_add, lf_colors = save_col, lf_netsys_global = save_ns;
 	ml_ok = 0, ml_list = 0, ml_pool_on = 0, ml_ini[0] = 0, ml_clear = 0, ml_find = 0;
-	ml_setup_pp = ml_conn_pp = ml_settings_pp = 0, ml_last_setup = ml_pool = 0, ml_row_e = ml_row_combo = 0, ml_rowpatch = 0, ml_help_safe = 0;
+	ml_setup_pp = ml_conn_pp = ml_settings_pp = 0, ml_last_setup = ml_pool = 0, ml_row_combo = 0, ml_rowpatch = 0, ml_help_safe = 0;
 	DeleteFileA(ini);
 }

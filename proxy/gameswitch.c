@@ -59,7 +59,11 @@
 #define GS_ORIG_HASH 0xc2aa5921u  /* the game's own 13 files (Steam build of 2024-06-20) */
 #define GS_GRID_ORIG 0x1e664726u  /* damage grid, FNV-1a 32: a fresh original start (sha256 501b47ed...) */
 #define GS_GRID_PACK 0x42d62a29u  /* ... a start with pack 1 and fix F (sha256 bc3a34a4...) */
-#define GS_RULES 3                /* the rules (code fixes with the game's own data) this core carries. 3 = core v26: the
+#define GS_RULES 4                /* the rules (code fixes with the game's own data) this core carries. 4 = core v35: the
+                                   * same fixes as 3, now loaded for every match (gs_at_setup): up to IRoN 2.3 a PC that
+                                   * had played before in the same run had the game's own damage numbers again, and went
+                                   * out of sync at frame 3 with one that had not (found 2026-12-23). A new number, so
+                                   * that nobody plays them with a 2.0-2.3 player. 3 = core v26: the
                                    * same fixes as 2, and the lobby's decision also holds for a load longer than 30 s
                                    * (GS_PENDING_MS); a new number because a 1.3 (r2) PC would load the original game
                                    * after such a load while this one loads the fixes. 1 = core v24 (IRoN 1.2),
@@ -76,10 +80,17 @@ enum { GS_M_ORIG = 0, GS_M_PACK = 1, GS_M_RULES = 2 };
 #define GS_VA_GRID 0xC12BF4u
 #define GS_GRID_BYTES 486098
 #define GS_VA_SETTINGS 0xC061E8u  /* -> the game-settings record */
+#define GS_VA_RECORD 0xC061ECu    /* -> the game record */
 #define GS_VA_STRTAG 0xCC2311u    /* the byte every game string carries at +11 */
 #define GS_VA_UNLOAD 0x5AA170u    /* C_shutdown_global_state, fastcall (flag) */
 #define GS_VA_LOAD 0x5AA3E0u      /* C_loading_screen_init_systems, fastcall (flag) */
 #define GS_VA_XML 0xA279E0u       /* C_xml_document_load_com */
+#define GS_VA_RESTORE 0x5890B0u   /* reads the rules' numbers as they were when the game started back from
+                                   * StateBackup\state.dat (written at start-up by 0x589210): the type objects, the nations and
+                                   * the damage grid. The game does it while +0x9E8 of the game record is set, and every
+                                   * match's end sets it (0x594AA0): when the next set-up window opens (0x5C68B4, 0x799A1C),
+                                   * else in the next session's set-up, AFTER gs_at_setup (0x58C643) */
+#define GS_STALE 0x9E8u           /* that flag, in the game record */
 #define GS_VA_SETUP_A 0x584641u   /* e8 ca f5 49 00   call 0xA23C10 (new game / recording) */
 #define GS_VA_SETUP_B 0x5846B7u   /* e8 54 d5 23 00   call 0x7C1C10 (saved game) */
 #define GS_PENDING_MS 600000      /* a session set-up this long after the last countdown tick is not that match. Was 30 s
@@ -106,6 +117,7 @@ static int gs_gen, gs_used_gen = -1;  /* lobby windows counted; the one whose de
 static int gs_await;                  /* the lobby closed during a countdown and no set-up has followed yet */
 static DWORD gs_await_at;
 static int gs_setups, gs_reloads;     /* set-ups seen, rule reloads done (for the log and the tests) */
+static int gs_put_backs;
 static unsigned gs_swapped;           /* bit i: file i was read from the pack during the last reload */
 static unsigned gs_grid_seen;         /* the damage grid's fingerprint after the last reload */
 static unsigned gs_want_pack = GS_PACK_HASH, gs_want_orig = GS_ORIG_HASH; /* tests use their own files */
@@ -115,6 +127,7 @@ static unsigned char *gs_exe;         /* exe base (tests point it at a buffer la
 
 typedef void(__fastcall *gs_reload_fn)(int flag);
 static gs_reload_fn gs_fn_unload, gs_fn_load;
+static int (*gs_fn_restore)(void);
 
 /* the stubs' exits and the two functions they call, by name for the assembler */
 void *gs_setup_a_orig __asm__("gs_setup_a_orig");
@@ -513,6 +526,8 @@ static const char *gs_code_odd(void)
 	if (!readable(gs_at(GS_VA_UNLOAD), 17) || !bytes_are(gs_at(GS_VA_UNLOAD), "a1") || !gs_abs(GS_VA_UNLOAD + 1, 0xC061EC) ||
 	    !bytes_are(gs_at(GS_VA_UNLOAD + 5), "8b15") || !gs_abs(GS_VA_UNLOAD + 7, 0xCAB394) || !bytes_are(gs_at(GS_VA_UNLOAD + 11), "56be01000000"))
 		return "the rules unload";
+	if (!readable(gs_at(GS_VA_RESTORE), 10) || !bytes_are(gs_at(GS_VA_RESTORE), "558bec6aff68") || !gs_abs(GS_VA_RESTORE + 6, 0xA83530))
+		return "the code that puts the rules' numbers back";
 	if (!readable(gs_at(GS_VA_LOAD), 12) || !bytes_are(gs_at(GS_VA_LOAD), "558bec64a1000000006aff68"))
 		return "the rules load";
 	return "";
@@ -576,6 +591,7 @@ static int gs_hooks_install(void)
 	unsigned char j[5] = { 0xE9, 0, 0, 0, 0 };
 	gs_fn_unload = (gs_reload_fn)(void *)gs_at(GS_VA_UNLOAD);
 	gs_fn_load = (gs_reload_fn)(void *)gs_at(GS_VA_LOAD);
+	gs_fn_restore = (int (*)(void))(void *)gs_at(GS_VA_RESTORE);
 	gs_xml_back = gs_at(GS_VA_XML + 5);
 	*(int *)(j + 1) = (int)((unsigned char *)(void *)gs_xml_stub - (gs_at(GS_VA_XML) + 5));
 	/* the loader first: from the moment a set-up can switch, the redirect must be there */
@@ -601,7 +617,11 @@ static void gs_tag(void)
 		lt_val[i++] = ':'; /* no release name: an empty second part keeps the third in its place */
 	i += gs_ready ? wsprintfA(lt_val + i, ":g%d", GS_PACK) : wsprintfA(lt_val + i, ":");
 	if (gs_rules_ready)
-		wsprintfA(lt_val + i, ":r%d", GS_RULES);
+		i += wsprintfA(lt_val + i, ":r%d", GS_RULES);
+	if (gs_rules_ready && nm_ready)
+		i += wsprintfA(lt_val + i, ":m%d", NM_VERSION); /* IRoN's own maps (newmaps.c), a fifth part */
+	if (gs_rules_ready && nk_ready)
+		wsprintfA(lt_val + i, ":o%d", NK_VERSION); /* the host's switches (nukes.c), after them */
 }
 
 /* a member's ronfix_ver -> the pack it has ready (1..99), 0 = none */
@@ -636,16 +656,52 @@ static int gs_rparse(const char *v)
 	return d && n >= 1 && (!v[i] || v[i] == ':') ? n : 0; /* a later release may add a fifth part */
 }
 
-/* a member's pack (return value) and rules (*rules), 0 = none */
+/* a member's ronfix_ver -> the IRoN maps it can make (1..99, the fifth part "m<N>"), 0 = none */
+static int gs_mparse(const char *v)
+{
+	int i = 0, colons = 0, n = 0, d = 0;
+	if (!gs_rparse(v))
+		return 0;
+	for (; v[i] && colons < 4; i++)
+		colons += v[i] == ':';
+	if (colons < 4 || v[i] != 'm')
+		return 0;
+	for (i++; v[i] >= '0' && v[i] <= '9' && d < 2; i++, d++)
+		n = n * 10 + (v[i] - '0');
+	return d && n >= 1 && (!v[i] || v[i] == ':') ? n : 0; /* a later release may add a sixth part */
+}
+
+/* a member's ronfix_ver -> the host's switches it knows (1..99, a part "o<N>" anywhere after the rules), 0 = none */
+static int gs_oparse(const char *v)
+{
+	if (!gs_rparse(v))
+		return 0;
+	for (int i = 0, colons = 0; v[i]; i++) {
+		colons += v[i] == ':';
+		if (v[i] != ':' || colons < 4 || v[i + 1] != 'o')
+			continue;
+		int n = 0, d = 0, j = i + 2;
+		for (; v[j] >= '0' && v[j] <= '9' && d < 2; j++, d++)
+			n = n * 10 + (v[j] - '0');
+		return d && n >= 1 && (!v[j] || v[j] == ':') ? n : 0;
+	}
+	return 0;
+}
+
+/* a member's pack (return value), rules (*rules) and, in gs_member_maps, IRoN's maps, in gs_member_sw the host's
+ * switches; 0 = none */
+static int gs_member_maps, gs_member_sw;
 static int gs_member(void *lobby, const void *key, int *rules)
 {
 	const char *v = 0;
 	char b[40];
-	*rules = 0;
+	*rules = 0, gs_member_maps = gs_member_sw = 0;
 	if (td_get_member_prop(lobby, key, LT_KEY, &v) < 0 || !v)
 		return 0;
 	read_cstr(v, b, sizeof b);
 	*rules = gs_rparse(b);
+	gs_member_maps = gs_mparse(b);
+	gs_member_sw = gs_oparse(b);
 	return gs_parse(b);
 }
 
@@ -666,8 +722,9 @@ static int gs_decide(void *lobby, char *why, int cap)
 	const unsigned char *members = 0; /* PFEntityKey { const char *id, *type } */
 	const char *p = 0;
 	char id[40], rwhy[128];
-	int pack = gs_ready, rules = gs_rules_ready, r = 0;
+	int pack = gs_ready, rules = gs_rules_ready, r = 0, maps = nm_ready, sw = nk_ready;
 	why[0] = rwhy[0] = 0;
+	nm_everyone = nk_everyone = 0; /* with the rules only: said at the end, from the same data */
 	if (!pack && !rules) {
 		lf_strcpy(why, gs_switch ? gs_not : gs_rnot, cap);
 		return GS_M_ORIG;
@@ -703,15 +760,16 @@ static int gs_decide(void *lobby, char *why, int cap)
 			rules = 0;
 			wsprintfA(rwhy, "%s has no IRoN gameplay fixes %d (or has not said so yet)", id, GS_RULES);
 		}
+		maps = maps && gs_member_maps == NM_VERSION; sw = sw && gs_member_sw == NK_VERSION;
 	}
 	/* every human in the game's own slot table must be one of those members (AI and open slots are empty) */
 	for (int s = 0; s < 8 && (pack || rules); s++) {
-		if (!slots[s].a[0] && !slots[s].b[0])
-			continue;
+		if (!slots[s].a[0] && (!slots[s].b[0] || slots[s].v[4]))
+			continue; /* nobody there; b can still hold the platform id of who sat there in the room before (v[4]: 0 = a person) */
 		struct {
 			const char *id, *type;
 		} k = { slots[s].a, "title_player_account" };
-		int g = slots[s].a[0] ? gs_member(lobby, &k, &r) : (r = 0);
+		int g = slots[s].a[0] ? gs_member(lobby, &k, &r) : (r = gs_member_maps = gs_member_sw = 0);
 		if (pack && g != GS_PACK) {
 			pack = 0;
 			wsprintfA(why, "slot %d (%s) is not a lobby member with gameplay pack %d", s, slots[s].a[0] ? slots[s].a : slots[s].b, GS_PACK);
@@ -720,11 +778,14 @@ static int gs_decide(void *lobby, char *why, int cap)
 			rules = 0;
 			wsprintfA(rwhy, "slot %d (%s) is not a lobby member with IRoN gameplay fixes %d", s, slots[s].a[0] ? slots[s].a : slots[s].b, GS_RULES);
 		}
+		maps = maps && gs_member_maps == NM_VERSION; sw = sw && gs_member_sw == NK_VERSION;
 	}
 	if (pack)
 		return GS_M_PACK;
-	if (rules)
+	if (rules) {
+		nm_everyone = maps, nk_everyone = sw;
 		return GS_M_RULES;
+	}
 	if (rules_asked)
 		lf_strcpy(why, rwhy, cap); /* the wider of the two: why not even the rules */
 	return GS_M_ORIG;
@@ -744,6 +805,19 @@ static unsigned gs_grid_hash(void)
 
 /* the game's own rules reload for a mode: the pack's files (GS_M_PACK) or the game's. 1 = the rules in memory are
  * that mode's (damage grid and files read as they must be). */
+/* The game still means to put its own numbers back in this very set-up, after us: have it done now, before the load, the
+ * way it is done when a set-up window opened in between. Then every match starts from the same numbers, whatever this PC
+ * played before. */
+static void gs_put_back(void)
+{
+	unsigned char *rec = 0;
+	if (!gs_fn_restore || !safe_read(gs_at(GS_VA_RECORD), &rec, 4) || !rec || !readable(rec + GS_STALE, 4) || !*(volatile int *)(rec + GS_STALE))
+		return;
+	gs_fn_restore();
+	*(volatile int *)(rec + GS_STALE) = 0;
+	gs_put_backs++;
+}
+
 static int gs_load(int mode)
 {
 	static const int off[4] = { 0x2A, 0x34, 0x35, 0x36 };
@@ -753,6 +827,8 @@ static int gs_load(int mode)
 	int pack = mode == GS_M_PACK;
 	if (!safe_read(gs_at(GS_VA_SETTINGS), &rec, 4) || !rec || !readable((const void *)rec, 0x38))
 		return 0;
+	if (mode != GS_M_ORIG) /* the original game: the game's own way, whenever it does it */
+		gs_put_back();
 	for (int k = 0; k < 4; k++)
 		saved[k] = rec[off[k]], rec[off[k]] = first[k];
 	gs_swapped = 0;
@@ -850,12 +926,13 @@ static int gs_others(void)
  * of (from another PC, older than this, renamed) plays as the original game, as most matches are played, unless its
  * own turns show that everybody had IRoN (gs_rec_short below). A note for other fixes than this core's (another IRoN
  * version) cannot be played right: the original game, and the log says so.
+ * A match on one of IRoN's own maps (newmaps.c) gets a second note, "<mode> m<N>", when its map is made (the recording is
+ * opened just before): only then may its playback make such a map, and only this core's version of them is the same one.
  * Core v33 (2026-12-21; a player: every replay still wrong in 2.2, other nations than in the match): v32 looked for the
  * recording's name in the game record's string +0x53C. That one names a SAVED GAME; it is empty in every playback, so no
  * recording was ever recognised and all of them kept the rule for a game alone. The recording being played is named by
  * the file manager 0xE8F7A8 +0x2C (N_load_game_state_file 0x953710 puts it there), and C_load_recorded_game_session
  * 0x586EA0 sets bit 0x10 of the game record's +0x820 before the session set-up. Both are looked at. */
-#define GS_VA_RECORD 0xC061ECu  /* -> the game record */
 #define GS_VA_FILEMGR 0xE8F7A8u /* the recordings' file manager; +0x2C the recording being played (a game string) */
 #define GS_VA_FRAME_MS 0xAFC4A4u /* milliseconds per frame, by game speed (the game record's byte +0x29) */
 static int lr_read(const void *ref, WCHAR *out, int cap); /* lobbyrow.c */
@@ -864,6 +941,8 @@ static int (*gs_rec_next)(DWORD *sp);
 static int gs_rec_on;    /* what the game writes is noted */
 static int gs_rec_known; /* the game's code that loads a recording is as expected: a playback is recognised */
 static WCHAR gs_rec_last[MAX_PATH];
+static int gs_rec_new;   /* gs_rec_last is the session's now being set up */
+static int gs_rec_maps;  /* gs_rec_mode: the note's version of IRoN's maps, 0 = the match was not on one */
 
 /* the file name of a path to a recording (*.rcx), lower case; 0 = not a recording */
 static int gs_rec_base(const WCHAR *p, WCHAR *out, int cap)
@@ -892,6 +971,27 @@ static const char *gs_rec_word(int mode)
 		lf_strcpy(w, "original", sizeof w);
 	return w;
 }
+static void gs_rec_note(const char *word)
+{
+	char line[MAX_PATH * 3 + 40], name[MAX_PATH * 3];
+	WideCharToMultiByte(CP_UTF8, 0, gs_rec_last, -1, name, sizeof name, NULL, NULL);
+	int n = wsprintfA(line, "%s\t%s\r\n", word, name);
+	HANDLE f = CreateFileA(gs_rec_index, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	DWORD w;
+	if (f != INVALID_HANDLE_VALUE)
+		WriteFile(f, line, (DWORD)n, &w, NULL), CloseHandle(f);
+	logline("GAMEPLAY recording: %s, noted as played with %s", name, word);
+}
+/* newmaps.c, as the match's map is about to be made by IRoN; in a playback nothing was noted, and nothing is */
+static void gs_rec_map(void)
+{
+	char w[40];
+	if (!gs_rec_on || !gs_rec_new || !gs_rec_last[0])
+		return;
+	wsprintfA(w, "%s m%d", gs_rec_word(gs_loaded), NM_VERSION);
+	gs_rec_note(w);
+	gs_rec_new = 0;
+}
 /* the CreateFileW hook's part: the game writes a recording -> its rules are noted */
 static int gs_rec_cf(DWORD *sp)
 {
@@ -901,17 +1001,15 @@ static int gs_rec_cf(DWORD *sp)
 		for (int i = 0; same && (base[i] || gs_rec_last[i]); i++)
 			same = base[i] == gs_rec_last[i];
 		if (!same) {
-			char line[MAX_PATH * 3 + 32], name[MAX_PATH * 3];
 			for (int i = 0; i < MAX_PATH; i++)
 				if (!(gs_rec_last[i] = base[i]))
 					break;
-			WideCharToMultiByte(CP_UTF8, 0, base, -1, name, sizeof name, NULL, NULL);
-			int n = wsprintfA(line, "%s\t%s\r\n", gs_rec_word(gs_loaded), name);
-			HANDLE f = CreateFileA(gs_rec_index, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-			DWORD w;
-			if (f != INVALID_HANDLE_VALUE)
-				WriteFile(f, line, (DWORD)n, &w, NULL), CloseHandle(f);
-			logline("GAMEPLAY recording: %s, noted as played with %s", name, gs_rec_word(gs_loaded));
+			gs_rec_note(gs_rec_word(gs_loaded));
+			gs_rec_new = 1;
+		} else if (gs_loaded != GS_M_ORIG && gs_grid_want[gs_loaded]) { /* the match is over: did it have the right numbers? */
+			unsigned g = gs_grid_hash();
+			if (g != gs_grid_want[gs_loaded])
+				logline("GAMEPLAY WARNING: the damage grid at the match's end is %08x, not %08x: this PC did not play by the rules it said", g, gs_grid_want[gs_loaded]);
 		}
 	}
 	return gs_rec_next ? gs_rec_next(sp) : 0;
@@ -923,7 +1021,10 @@ static int gs_rec_is(const char *s, DWORD n, int mode)
 	DWORD k = 0;
 	while (k < n && w[k] && s[k] == w[k])
 		k++;
-	return k == n && !w[k];
+	if (k == n && !w[k])
+		return 1;
+	/* noted by IRoN 2.2 or 2.3: the same fixes (it plays back right when it was the first match of its game run) */
+	return mode == GS_M_RULES && n == 7 && s[0] == 'r' && s[1] == 'u' && s[2] == 'l' && s[3] == 'e' && s[4] == 's' && s[5] == ' ' && s[6] == '3';
 }
 /* the rules a recording was noted with: GS_M_*, -1 = no note, -2 = other fixes than this core's */
 static int gs_rec_mode(const WCHAR *base)
@@ -931,6 +1032,7 @@ static int gs_rec_mode(const WCHAR *base)
 	char name[MAX_PATH * 3];
 	DWORD n = 0;
 	int found = -1;
+	gs_rec_maps = 0;
 	WideCharToMultiByte(CP_UTF8, 0, base, -1, name, sizeof name, NULL, NULL);
 	char *t = (char *)uis_read_file(gs_rec_index, &n);
 	for (DWORD i = 0; t && i < n;) {
@@ -944,7 +1046,15 @@ static int gs_rec_mode(const WCHAR *base)
 		while (tab + 1 + k < end && name[k] && t[tab + 1 + k] == name[k])
 			k++;
 		if (tab < end && !name[k] && tab + 1 + k == end) { /* the last note of that name counts */
-			DWORD wl = tab - i;
+			DWORD wl = tab - i, d = tab; /* "<mode>" or "<mode> m<N>" */
+			while (d > i && t[d - 1] >= '0' && t[d - 1] <= '9')
+				d--;
+			gs_rec_maps = 0;
+			if (d < tab && tab - d < 3 && d > i + 2 && t[d - 1] == 'm' && t[d - 2] == ' ') {
+				for (DWORD c = d; c < tab; c++)
+					gs_rec_maps = gs_rec_maps * 10 + (t[c] - '0');
+				wl = d - 2 - i;
+			}
 			found = gs_rec_is(t + i, wl, GS_M_ORIG) ? GS_M_ORIG : gs_rec_is(t + i, wl, GS_M_RULES) ? GS_M_RULES
 			      : gs_rec_is(t + i, wl, GS_M_PACK) ? GS_M_PACK : -2;
 		}
@@ -971,32 +1081,32 @@ static int gs_rec_loading(WCHAR *path)
 /* The turns a recorded multiplayer match was played with, read from the file. Its end is a chain of command packages,
  * one per player and turn: u32 frame, u32 player, u32 1 (0 from a player who has left), u32 turn, u16 size, the commands
  * (reverse/replay-format.md). Returns the usual distance between two turns in frames and the number of players in *who;
- * 0 = no such chain (a single-player recording, or damaged). The usual one, not the smallest: one original match of
+ * 0 = no such chain (a single-player recording, or damaged). It starts before frame `first`. The usual one, not the smallest: one original match of
  * 2026-09-10 has 16 turns of 2 frames among 9,108 of 6. */
-static int gs_rec_turn(const unsigned char *d, DWORD n, int *who)
+static int gs_rec_turn(const unsigned char *d, DWORD n, unsigned first, int *who)
 {
-	volatile int gaps[64]; /* volatile: a plain loop becomes a call to memset, which the core does not have */
+	volatile int gaps[640]; /* 200 and 400 frames at the fastest speed, 1 ms a frame. volatile: a plain loop becomes a call to memset, which the core does not have */
 	for (DWORD s = 0x300; s + 18 <= n; s++) {
-		if (d[s + 8] != 1 || d[s + 9] || d[s + 10] || d[s + 11] || *(const unsigned *)(d + s) >= 20 || *(const unsigned *)(d + s + 4) > 7 ||
+		if (d[s + 8] != 1 || d[s + 9] || d[s + 10] || d[s + 11] || *(const unsigned *)(d + s) >= first || *(const unsigned *)(d + s + 4) > 7 ||
 		    *(const unsigned short *)(d + s + 16) >= 500)
 			continue;
 		unsigned last = *(const unsigned *)(d + s), mask = 0;
 		int count = 0, best = 0;
 		DWORD r = s;
-		for (int g = 0; g < 64; g++)
+		for (int g = 0; g < 640; g++)
 			gaps[g] = 0;
 		while (r + 18 <= n) {
 			unsigned at = *(const unsigned *)(d + r), from = *(const unsigned *)(d + r + 4), size = *(const unsigned short *)(d + r + 16);
 			if (from > 7 || size > 8000 || *(const unsigned *)(d + r + 8) > 1 || at < last || at - last > 2000)
 				break;
-			if (at - last < 64)
+			if (at - last < 640)
 				gaps[at - last]++;
 			last = at, mask |= 1u << from, count++;
 			r += 18 + size;
 		}
 		if (count < 64 && (r != n || count < 3))
 			continue; /* bytes that only looked like a package */
-		for (int g = 1; g < 64; g++)
+		for (int g = 1; g < 640; g++)
 			if (gaps[g] > (best ? gaps[best] : 0))
 				best = g;
 		*who = 0;
@@ -1039,14 +1149,14 @@ static int gs_rec_short(const WCHAR *path)
 	DWORD n = 0;
 	int who = 0;
 	if (!path[0] || !safe_read(gs_at(GS_VA_RECORD), &rec, 4) || !rec || !safe_read(rec + 0x820, &flags, 1) || !(flags & 4) /* not multiplayer */ ||
-	    !safe_read(rec + 0x29, &speed, 1) || speed > 3 || !safe_read(gs_at(GS_VA_FRAME_MS + 4u * speed), &ms, 4) || !ms || ms > 1000)
+	    !safe_read(rec + 0x29, &speed, 1) || speed > 4 || !safe_read(gs_at(GS_VA_FRAME_MS + 4u * speed), &ms, 4) || !ms || ms > 1000)
 		return 0;
 	unsigned char *d = gs_rec_read(path, &n);
 	if (!d) {
 		logline("GAMEPLAY recording: the file could not be read, its turns are not known");
 		return 0;
 	}
-	int turn = gs_rec_turn(d, n, &who);
+	int turn = gs_rec_turn(d, n, ms < 10 ? 700 : 20, &who); /* the first turn ends at frame 1 to 9, at the fastest speed (1 ms a frame) at 199 */
 	HeapFree(GetProcessHeap(), 0, d);
 	unsigned floor_ms = who * 80 < 400 ? 400 : who * 80 > 600 ? 600 : (unsigned)who * 80;
 	int is_short = turn && turn < (int)((floor_ms + ms - 1) / ms);
@@ -1082,7 +1192,11 @@ static int gs_needed(const char **why)
 {
 	static char buf[160];
 	int pending = gs_pending && gs_used_gen != gs_gen && gs_others() && GetTickCount() - gs_pending_at < GS_PENDING_MS;
-	gs_pending = 0;
+	gs_pending = gs_rec_new = 0;
+	nm_may = pending ? nm_everyone : 1; /* IRoN's own maps: everyone has them; alone, the seed says; a recording's note, below */
+	WCHAR path[MAX_PATH], rec[MAX_PATH];
+	int others = gs_others(), playing = !pending && !others && gs_rec_loading(path);
+	nk_at_setup(pending ? nk_everyone : others ? 0 : playing ? -2 : -1); /* the host's switches (nukes.c) */
 	if (pending) {
 		gs_used_gen = gs_gen, gs_await = 0; /* one lobby window starts one match */
 		if (gs_decided == GS_M_PACK) {
@@ -1098,8 +1212,7 @@ static int gs_needed(const char **why)
 		return GS_M_ORIG;
 	}
 	/* a playback needs the turns of its match too (turndelay.c): also after a match that left the short ones in place */
-	WCHAR path[MAX_PATH], rec[MAX_PATH];
-	int others = gs_others(), playing = !others && gs_rec_loading(path), is_short = playing && gs_rec_short(path);
+	int is_short = playing && gs_rec_short(path);
 	td_playback(playing, is_short);
 	if (!gs_ready && !gs_rules_ready) {
 		*why = gs_switch ? gs_not : gs_rnot;
@@ -1110,7 +1223,13 @@ static int gs_needed(const char **why)
 		return GS_M_ORIG;
 	}
 	if (playing) {
+		gs_rec_maps = 0;
 		int m = gs_rec_base(path, rec, MAX_PATH) ? gs_rec_mode(rec) : -1, noted = m != -1;
+		if (noted) /* without a note (another PC's) the seed says */
+			nm_may = gs_rec_maps == NM_VERSION;
+		if (gs_rec_maps && (!nm_may || !nm_ready))
+			logline("MAPS the recording is of a match on one of IRoN's maps %d, and this PC %s: it cannot play back right", gs_rec_maps,
+			        nm_ready ? "makes other ones" : "has them off");
 		if (!noted && is_short)
 			m = GS_M_RULES; /* everybody had IRoN; the short delay is on by default since 2.0, as the fixes are */
 		if (m == GS_M_RULES && gs_rules_ready)
@@ -1138,7 +1257,9 @@ void gs_at_setup(void)
 	const char *why = "";
 	int want = gs_needed(&why);
 	gs_setups++;
-	if (want == gs_loaded) {
+	/* The fixes are loaded for every match, not only the first: since the last load the game has put its own damage numbers
+	 * back, or will after this (GS_VA_RESTORE). Up to 2.3 "already loaded" was believed here. */
+	if (want == gs_loaded && want == GS_M_ORIG) {
 		logline("GAMEPLAY session set-up: %s, already loaded (%s)", names[want], why);
 		return;
 	}
@@ -1276,7 +1397,7 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 	}
 	if (setup_opened_now) {
 		int bad = -1;
-		gs_gen++, gs_decided = -1, gs_frozen = 0, gs_pending = 0, gs_await = 0, gs_why[0] = 0;
+		gs_gen++, nm_everyone = nk_everyone = 0, gs_decided = -1, gs_frozen = 0, gs_pending = 0, gs_await = 0, gs_why[0] = 0;
 		gs_last_read = now - 1000;
 		if ((gs_ready || gs_rules_ready) && gs_sites_state(&bad) != (gs_loaded != GS_M_ORIG)) {
 			gs_fail("the game's code at the fix sites changed");
@@ -1298,9 +1419,7 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 	if (!setup_open)
 		return;
 	/* the host's start countdown runs the ready byte 2..12: membership is locked, the decision stays */
-	int countdown = 0;
-	for (int i = 0; i < 8; i++)
-		countdown |= slots[i].v[10] >= 2 && (slots[i].a[0] || slots[i].b[0]);
+	int countdown = cd_running();
 	if (countdown)
 		gs_pending_at = now, gs_pending = 1;
 	else

@@ -37,10 +37,12 @@ static unsigned char __cdecl si_fake_getstat(void *s, unsigned long long id, con
 	(void)s;
 	if (!si_f_counts_ready || id != 76561198000000002ULL)
 		return 0;
-	if (!lstrcmpA(name, "STAT_GAMES_PLAYED"))
+	if (!lstrcmpA(name, "STAT_MULTI_GAMES_PLAYED"))
 		*out = si_f_played_b;
-	else if (!lstrcmpA(name, "STAT_GAMES_WON"))
+	else if (!lstrcmpA(name, "STAT_MULTI_GAMES_WON"))
 		*out = si_f_won_b;
+	else if (!lstrcmpA(name, "STAT_GAMES_PLAYED") || !lstrcmpA(name, "STAT_GAMES_WON"))
+		*out = 9999; /* the totals, with the matches against the computer: never shown */
 	else
 		return 0;
 	return 1;
@@ -89,8 +91,8 @@ static void test_steaminfo(void)
 	/* 2. the counts arrive: one line with level, games played and won */
 	si_f_counts_ready = 1;
 	si_tick(1, 0, t + 2000);
-	check(si_nshown == 1 && count_of("LOBBY info: Bob: Steam level 7, 120 games played, 45 won") == 1,
-	      "player info: Steam level, games played and won in one line");
+	check(si_nshown == 1 && count_of("LOBBY info: Bob: Steam level 7, 120 multiplayer games, 45 won") == 1 && count_of("9999") == 0,
+	      "player info: Steam level, multiplayer games played and won in one line, never the totals");
 	si_tick(1, 0, t + 3000);
 	si_tick(1, 0, t + 9000);
 	const struct si_player *known = si_of_peer(peerB);
@@ -146,6 +148,21 @@ static void test_steaminfo(void)
 	si_tick(1, 1, t + 80000);
 	si_tick(1, 0, t + 81000);
 	check(si_state == -1 && count_of("LOBBY player info off") == 1 && si_nshown == 0, "player info: no Steam interface -> off, said once");
+
+	/* 8. the game's own player panel: both names are changed, or none */
+	{
+		static const char won[] = "STAT_GAMES_WON", played[] = "STAT_GAMES_PLAYED", other[] = "STAT_GAMES_LOST_";
+		unsigned char a[8] = { 0x68, 0, 0, 0, 0, 0x83, 0xec, 0x60 }, b[8] = { 0x68, 0, 0, 0, 0, 0x83, 0xec, 0x60 };
+		*(const char **)(a + 1) = won, *(const char **)(b + 1) = other;
+		int wrong_name = si_panel_at(a, b) == 0 && *(const char **)(a + 1) == won;
+		*(const char **)(b + 1) = played, b[5] = 0x90;
+		int wrong_code = si_panel_at(a, b) == 0 && *(const char **)(a + 1) == won && *(const char **)(b + 1) == played;
+		b[5] = 0x83;
+		int done = si_panel_at(a, b) == 1 && !lstrcmpA(*(const char **)(a + 1), "STAT_MULTI_GAMES_WON") &&
+		           !lstrcmpA(*(const char **)(b + 1), "STAT_MULTI_GAMES_PLAYED") && a[0] == 0x68 && a[5] == 0x83 && b[5] == 0x83;
+		check(wrong_name && wrong_code, "player panel: another name or other code -> nothing is changed, not even the first of the two");
+		check(done && si_panel_at(a, b) == 0, "player panel: asks for the multiplayer games played and won, changed once");
+	}
 
 	si_state = 0, si_friends = si_stats = 0;
 	set_list(2, peerA, peerB);

@@ -1089,8 +1089,8 @@ static INT_PTR CALLBACK bans_dlgproc(HWND d, UINT m, WPARAM wp, LPARAM lp)
 		ban_col(2, L"ID", 144);
 		h_ban_unban = ctl(d, L"BUTTON", L"Unban", BS_PUSHBUTTON | WS_TABSTOP, 16, 256, 120, 30, ID_BAN_UNBAN, font);
 		ctl(d, L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 364, 256, 100, 30, IDCANCEL, font);
-		ctl(d, L"STATIC", L"An unban works within a few seconds, also while the game is running. Someone you removed from "
-		                  L"the room that is open now can join again once you open a new room.",
+		ctl(d, L"STATIC", L"An unban works within a few seconds, also while the game is running. The player can then normally "
+		                  L"join the room that is open now, too. The host's lobby has this list as well, next to the presets.",
 		    0, 16, 296, 448, 40, 0, font);
 		ban_fill();
 		SetFocus(h_ban_list);

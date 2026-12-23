@@ -1,4 +1,4 @@
-/* [lobby] NameMark: IRoN's mark in front of the names of IRoN players (2026-12-14, user: "the IRoN logo shows up next to
+/* [lobby] NameMark: IRoN's mark next to the names of IRoN players (2026-12-14, user: "the IRoN logo shows up next to
  * every player's name in the lobby" ... "just IRON with bolts"). The game draws its text with FreeType (inside d3dgl.dll)
  * from the TrueType files Data\Fonts\*.ttf, which the Extended Edition gave a platform symbol at U+E000; the lobby rows
  * already put that character in front of a name (reverse/lobby-indicator.md 4.1). IRoN adds its own one the same way:
@@ -15,7 +15,7 @@
 #include "fontmark_glyph.h"
 
 #define FM_CHAR 0xE001  /* the mark; FM_CHAR + 1..3 = the ping bars, 1 to 3 of 3 */
-#define FM_VERSION 2     /* 2: the ping bars */
+#define FM_VERSION 3     /* 2: the ping bars; 3: a small bolt head, behind the names, in place of the word IRON in front of them */
 #define FM_FONTS 8
 static const char *const fm_name[FM_FONTS] = {"arial", "arialbd", "arialbi", "ariali", "georgia", "georgiab", "georgiai", "georgiaz"};
 static WCHAR fm_copy[FM_FONTS][MAX_PATH + 32];
@@ -534,10 +534,13 @@ static void fm_name_leave(struct uis_regs *r, DWORD out)
 {
 	static WCHAR now[LR_TEXT], want[LR_TEXT]; /* main thread only */
 	(void)r;
-	if (!out || !lr_read((const void *)out, now, LR_TEXT - 2) || now[0] == FM_CHAR)
+	if (!out || !lr_read((const void *)out, now, LR_TEXT - 2))
 		return;
-	want[0] = FM_CHAR, want[1] = L' ';
-	lr_wcpy(want + 2, now, LR_TEXT - 2);
+	int n = lr_wlen(now);
+	if (!n || now[n - 1] == FM_CHAR)
+		return;
+	lr_wcpy(want, now, LR_TEXT);
+	want[n] = L' ', want[n + 1] = FM_CHAR, want[n + 2] = 0;
 	lr_put((void *)out, want);
 }
 static struct uis_hook fm_h_name = {"NAME mark", 0, fm_name_enter, fm_name_leave, 0};
@@ -599,10 +602,10 @@ static int fm_init(const char *ini)
 			MultiByteToWideChar(CP_ACP, 0, cp, -1, fm_copy[k], MAX_PATH + 32);
 	}
 	fm_ready = made + kept;
-	if (fm_ready != FM_FONTS) { /* a font the rows use could lack the mark: a box in front of the name; the text instead */
+	if (fm_ready != FM_FONTS) { /* a font the rows use could lack the mark: a box next to the name; the text instead */
 		for (int k = 0; k < FM_FONTS; k++)
 			fm_copy[k][0] = 0;
-		logline("LOBBY mark: not used (%d of %d of the game's fonts could be given the mark): [IRoN <version>] in front of the names instead",
+		logline("LOBBY mark: not used (%d of %d of the game's fonts could be given the mark): [IRoN <version>] behind the names instead",
 		        fm_ready, FM_FONTS);
 		fm_ready = 0;
 		return 0;
@@ -611,16 +614,16 @@ static int fm_init(const char *ini)
 		for (int k = 0; k < FM_FONTS; k++)
 			fm_copy[k][0] = 0;
 		fm_ready = 0;
-		logline("LOBBY mark: OFF (Windows' CreateFileW is not as expected): the text in front of the names instead");
+		logline("LOBBY mark: OFF (Windows' CreateFileW is not as expected): the text behind the names instead");
 		return 0;
 	}
 	fm_next = uis_cf_more;
 	uis_cf_more = fm_redirect;
 	lr_mark = 1;
-	logline("LOBBY mark: IRON in front of the names of IRoN players, drawn with the game's fonts (%d copies made, %d kept; "
+	logline("LOBBY mark: a small bolt behind the names of IRoN players, drawn with the game's fonts (%d copies made, %d kept; "
 	        "ronfix\\fonts; [lobby] NameMark=1)", made, kept);
 	fm_match_on = GetPrivateProfileIntA("match", "NameMark", 1, ini) && fm_match_install();
-	logline(fm_match_on ? "MATCH mark: IRON also in front of IRoN players' names in a match, where the game only draws them ([match] NameMark=1)"
+	logline(fm_match_on ? "MATCH mark: also behind IRoN players' names in a match, where the game only draws them ([match] NameMark=1)"
 	                    : "MATCH mark: off in a match ([match] NameMark=0, or the game's code is not what was expected)");
 	return 1;
 }

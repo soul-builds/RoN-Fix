@@ -1,4 +1,4 @@
-/* Unit tests for lobbyrow.c (the IRoN tag in front of the names in the lobby's rows, and the help box). Included by
+/* Unit tests for lobbyrow.c (the IRoN tag behind the names in the lobby's rows, the ping at their right edge, and the help box). Included by
  * thunk_test.c after lobbyline_tests.c. A fake setup window with 8 player dropdowns, each with an entry of value 0 whose
  * text is a game string, and fakes of the game's functions that really copy texts, so what a row shows can be read. */
 
@@ -104,6 +104,8 @@ static int THISCALL lw_layout(void *box, const void *rect, int a, int b)
 	lw_layouts += box == (void *)(lw_setup + LR_HELPBOX) && *(const int *)rect == 0x00640032 && !a && b == 1000;
 	return 0;
 }
+static int lw_boxhelps;
+static void THISCALL lw_boxhelp(void *setup, unsigned box) { (void)setup, (void)box, lw_boxhelps++; }
 static void THISCALL lw_help(void *setup, unsigned control, int a, int b)
 {
 	unsigned char *list = lw_setup + LR_HELPBOX + 0x284;
@@ -139,6 +141,113 @@ static void THISCALL lw_fake_rect(void *render, void *rect)
 	r[0] = 220, r[1] = 100, r[2] = 300, r[3] = 121;
 }
 
+/* the window's drawing of a closed dropdown: the call at 0x5C54D1 through the same thunk, ecx = the text context, ebx = the
+ * dropdown, three arguments the callee removes; a font whose characters are 7 wide */
+struct lw_drawn { WCHAR text[LR_TEXT]; short at[4]; int len; DWORD color; };
+static struct lw_drawn lw_dr[4];
+static int lw_ndr;
+static int THISCALL lw_fake_text(void *ctx, const void *ref, const short *rect, int len)
+{
+	struct lw_drawn *d = &lw_dr[lw_ndr++ & 3];
+	lr_read(ref, d->text, LR_TEXT);
+	for (int i = 0; i < 4; i++)
+		d->at[i] = rect[i];
+	d->len = len, d->color = *(DWORD *)((unsigned char *)ctx + LR_CTX_COLOR);
+	return 77;
+}
+static int THISCALL lw_fake_width(void *ctx, const void *ref)
+{
+	WCHAR t[LR_TEXT];
+	(void)ctx;
+	return lr_read(ref, t, LR_TEXT) ? 7 * lr_wlen(t) : 0;
+}
+__attribute__((used)) static void *lw_draw_target __asm__("lw_draw_target") = (void *)lr_draw_thunk;
+__attribute__((naked)) static int __cdecl lw_draw_call(void *ctx, const void *ref, const short *rect, int len, void *combo)
+{
+	__asm__ volatile("pushl %ebp\n\t"
+	                 "movl %esp, %ebp\n\t"
+	                 "pushl %ebx\n\t"
+	                 "pushl %esi\n\t"
+	                 "movl %esp, %esi\n\t"
+	                 "movl 24(%ebp), %ebx\n\t"
+	                 "movl 8(%ebp), %ecx\n\t"
+	                 "pushl 20(%ebp)\n\t"
+	                 "pushl 16(%ebp)\n\t"
+	                 "pushl 12(%ebp)\n\t"
+	                 "calll *lw_draw_target\n\t"
+	                 "subl %esp, %esi\n\t"
+	                 "addl %esi, lw_unbalanced\n\t"
+	                 "addl %esi, %esp\n\t"
+	                 "cmpl 24(%ebp), %ebx\n\t"
+	                 "je 1f\n\t"
+	                 "incl lw_unbalanced\n\t"
+	                 "1:\n\t"
+	                 "popl %esi\n\t"
+	                 "popl %ebx\n\t"
+	                 "popl %ebp\n\t"
+	                 "ret\n");
+}
+static int lw_draw(int row, short right)
+{
+	static unsigned char ctx[0x120];
+	short rect[4] = {10, right, 40, 60};
+	*(DWORD *)(ctx + LR_CTX_COLOR) = 0xFF000000, *(DWORD *)(ctx + LR_CTX_COLOR + 4) = 0x1234, *(DWORD *)(ctx + LR_CTX_COLOR + 8) = 9;
+	lw_ndr = 0;
+	int ret = lw_draw_call(ctx, lw_ent[row][0] + 0x24, rect, 5, lw_combo[row]);
+	return ret == 77 && *(DWORD *)(ctx + LR_CTX_COLOR) == 0xFF000000 && *(DWORD *)(ctx + LR_CTX_COLOR + 4) == 0x1234 &&
+	       *(DWORD *)(ctx + LR_CTX_COLOR + 8) == 9 && rect[0] == 10 && rect[1] == right && lw_dr[0].len == 5 && lw_dr[0].color == 0xFF000000;
+}
+/* rows: 0 = Bravo, who has a Steam link here, 1 = this PC, 2 = Charlie without one */
+static void lw_ping_tests(const char *b)
+{
+	int save = lr_mark;
+	lr_mark = 1;
+	lt_slp_keep(0);
+	lt_slp_set(0, b, 1, 23, 0);
+	slp[0].pong_at = 1, slp[0].srtt = 67, sl_enabled = 1, sl_broken = 0;
+	lw_sync(0, 1, L"Bravo"), lw_sync(1, 0, L"Alpha"), lw_sync(2, 2, L"Charlie");
+	int inl = lw_row_is(0, L"Bravo \xe001  \xe004 65 ms");
+	lr_mark = 0;
+	lr_tick(1);
+	int inl2 = lw_row_is(0, L"Bravo [IRoN 2.1]  (65 ms)");
+	check(inl && inl2, "rows: without a place at the right edge the ping follows the name and the mark");
+	lr_mark = 1, lr_text = lw_fake_text, lr_width = lw_fake_width;
+	lr_tick(1);
+	int name = lw_row_is(0, L"Bravo \xe001");
+	int d0 = lw_draw(0, 300) && lw_ndr == 2 && lr_weq(lw_dr[0].text, L"Bravo \xe001") && lr_weq(lw_dr[1].text, L"\xe004 65 ms") && lw_dr[1].len == 7 &&
+	         lw_dr[1].at[1] == 294 && lw_dr[1].at[0] == 294 - 49 && lw_dr[1].at[2] == 40 && lw_dr[1].at[3] == 60 && lw_dr[1].color == 0xFF008000;
+	check(name && d0 && !lw_unbalanced, "rows: the ping drawn at the right edge of the name's box, on its line, in green; the text's colour, the stack and the registers put back");
+	slp[0].srtt = 150;
+	lr_tick(1);
+	int d1 = lw_draw(0, 300) && lw_ndr == 2 && lr_weq(lw_dr[1].text, L"\xe003 150 ms") && lw_dr[1].color == 0xFF0064B4;
+	slp[0].srtt = 260;
+	lr_tick(1);
+	int before = lw_assigns;
+	lr_tick(1);
+	int d2 = lw_draw(0, 300) && lw_ndr == 2 && lr_weq(lw_dr[1].text, L"\xe002 260 ms") && lw_dr[1].color == 0xFF0000C0 && lw_assigns == before;
+	check(d1 && d2, "rows: 100 ms and more in amber, 200 and more in red; a new ping does not write the row again");
+	int fit = lw_draw(0, 10 + 49 + 12 + 56 + 6) && lw_ndr == 2, tight = lw_draw(0, 10 + 49 + 12 + 56 + 5) && lw_ndr == 1;
+	check(fit && tight, "rows: no ping where it would touch the name");
+	int me = lw_draw(1, 300) && lw_ndr == 1, no = lw_draw(2, 300) && lw_ndr == 1, other = lw_draw(5, 300) && lw_ndr == 1;
+	*(int *)(lw_combo[0] + 0x568) = 4; /* the row now shows "open" */
+	int open = lw_draw(0, 300) && lw_ndr == 1;
+	*(int *)(lw_combo[0] + 0x568) = 0;
+	static unsigned char elsewhere[0x40];
+	lw_arr[0][0] = elsewhere;
+	*(int *)(elsewhere + 0x18) = 0; /* filled anew by the game */
+	int gone = lw_draw(0, 300) && lw_ndr == 1;
+	lw_arr[0][0] = lw_ent[0][0];
+	ls_thread = GetCurrentThreadId() + 1;
+	int thr = lw_draw(0, 300) && lw_ndr == 1;
+	ls_thread = GetCurrentThreadId();
+	check(me && no && other && open && gone && thr && !lw_unbalanced,
+	      "rows: no ping in this PC's own row, a row without one, an open slot, a row filled anew or off the game's thread");
+	lr_text = 0, lr_width = 0, lr_mark = save;
+	lt_slp_keep(1);
+	sl_enabled = 0;
+	lw_sync(0, 1, L"Bravo"), lw_sync(1, 0, L"Alpha"), lw_sync(2, 2, L"Charlie");
+}
+
 static void test_lobbyrow(void)
 {
 	static const char A[] = "AAAA1111AAAA1111", B[] = "BBBB2222BBBB2222", C[] = "CCCC3333CCCC3333";
@@ -166,50 +275,50 @@ static void test_lobbyrow(void)
 	lr_assign_orig = (void *)lw_assign, ls_ctor = lw_ctor, ls_free = lw_free, ls_thread = GetCurrentThreadId();
 	lw_live = lw_assigns = lw_unbalanced = 0;
 
-	/* 1. the game writes the names: the tag in front for who has IRoN, also before the window pointer is set */
+	/* 1. the game writes the names: the tag behind the name of who has IRoN, also before the window pointer is set */
 	lw_sync(0, 1, L"\xe000 Bravo (Host)");
 	lw_sync(1, 0, L"Alpha");
 	lw_sync(2, 2, L"Charlie");
-	check(lw_row_is(0, L"[IRoN 2.0] \xe000 Bravo (Host)") && lw_row_is(1, L"[IRoN 2.2] Alpha") && lw_row_is(2, L"Charlie") && !lw_live && !lw_unbalanced,
-	      "rows: [IRoN <version>] in front of the game's own text for who has IRoN, this PC included, already in the window's first pass; "
+	check(lw_row_is(0, L"\xe000 Bravo (Host) [IRoN 2.0]") && lw_row_is(1, L"Alpha [IRoN 2.2]") && lw_row_is(2, L"Charlie") && !lw_live && !lw_unbalanced,
+	      "rows: [IRoN <version>] behind the game's own text for who has IRoN, this PC included, already in the window's first pass; "
 	      "nobody else changed; our strings released, the stack as the game left it");
 	lr_mark = 1; /* the fonts have IRoN's mark (fontmark.c): the mark and a space instead of the text */
 	lw_sync(1, 0, L"Alpha");
 	lw_sync(0, 1, L"\xe000 Bravo (Host)");
-	int marked = lw_row_is(1, L"\xe001 Alpha") && lw_row_is(0, L"\xe001 \xe000 Bravo (Host)") && lw_row_is(2, L"Charlie");
+	int marked = lw_row_is(1, L"Alpha \xe001") && lw_row_is(0, L"\xe000 Bravo (Host) \xe001") && lw_row_is(2, L"Charlie");
 	lr_mark = 0;
 	lw_sync(1, 0, L"Alpha");
 	lw_sync(0, 1, L"\xe000 Bravo (Host)");
-	check(marked && lw_row_is(1, L"[IRoN 2.2] Alpha") && !lw_unbalanced, "rows: with the mark in the fonts, the mark in front of the name instead of the text");
+	check(marked && lw_row_is(1, L"Alpha [IRoN 2.2]") && !lw_unbalanced, "rows: with the mark in the fonts, the mark behind the name instead of the text");
 
-	/* 2. the lobby tick: what becomes known later is put in front of the game's text; nothing is written twice */
+	/* 2. the lobby tick: what becomes known later is added to the game's text; nothing is written twice */
 	win = lw_setup;
 	int before = lw_assigns;
 	lr_tick(1);
 	int quiet = lw_assigns == before;
 	ltm[2].state = 24, lf_strcpy(ltm[2].vname, "2.2", 16);
 	lr_tick(1);
-	int later = lw_row_is(2, L"[IRoN 2.2] Charlie");
+	int later = lw_row_is(2, L"Charlie [IRoN 2.2]");
 	before = lw_assigns;
 	lr_tick(1);
 	check(quiet && later && lw_assigns == before && !lw_live, "rows: a version that becomes known later is added within a tick, once");
 	ltm[2].state = LT_OLD, ltm[2].vname[0] = 0;
 	lr_tick(1);
-	int old = lw_row_is(2, L"[RoN-Fix] Charlie");
+	int old = lw_row_is(2, L"Charlie [RoN-Fix]");
 	ltm[2].state = 30;
 	lr_tick(1);
-	int unnamed = lw_row_is(2, L"[IRoN] Charlie");
+	int unnamed = lw_row_is(2, L"Charlie [IRoN]");
 	ltm[2].state = LT_NONE;
 	lr_tick(1);
 	check(old && unnamed && lw_row_is(2, L"Charlie"), "rows: RoN-Fix 0.11 to 0.15 and an unnamed release have their own tag; without IRoN the game's text is back");
 
 	/* 3. a name that looks like a tag is the player's own text: never stripped, never doubled */
-	lw_sync(2, 2, L"[IRoN 9.9] Charlie");
+	lw_sync(2, 2, L"Charlie [IRoN 9.9]");
 	lr_tick(1);
-	int fake = lw_row_is(2, L"[IRoN 9.9] Charlie");
+	int fake = lw_row_is(2, L"Charlie [IRoN 9.9]");
 	ltm[2].state = 24, lf_strcpy(ltm[2].vname, "2.2", 16);
 	lr_tick(1);
-	check(fake && lw_row_is(2, L"[IRoN 2.2] [IRoN 9.9] Charlie"), "rows: a player's own name is kept whole, whatever it says");
+	check(fake && lw_row_is(2, L"Charlie [IRoN 9.9] [IRoN 2.2]"), "rows: a player's own name is kept whole, whatever it says");
 
 	/* 4. left alone: text the game wrote another way, a row that shows somebody else, another window, a closed one */
 	WCHAR other[] = L"Open";
@@ -222,7 +331,7 @@ static void test_lobbyrow(void)
 	*(int *)(elsewhere + 0x18) = 0;
 	ltm[1].state = 23, lf_strcpy(ltm[1].vname, "2.1", 16);
 	lr_tick(1);
-	int refilled = !lr_row_at(lw_setup + LR_COMBOS)->dst && lw_row_is(0, L"[IRoN 2.0] \xe000 Bravo (Host)");
+	int refilled = !lr_row_at(lw_setup + LR_COMBOS)->dst && lw_row_is(0, L"\xe000 Bravo (Host) [IRoN 2.0]");
 	lw_arr[0][0] = lw_ent[0][0];
 	lr_tick(0);
 	int closed = 1;
@@ -251,6 +360,11 @@ static void test_lobbyrow(void)
 	ls_thread = GetCurrentThreadId();
 	check(nobody && lng && off1 && off2 && thr && !lw_unbalanced, "rows: the game's own text for an empty row, a name with no room for the tag, NameTags=0, Tags=0, or off the game's thread");
 
+	/* 5b. the ping at the row's right edge */
+	win = lw_setup;
+	ltm[2].state = LT_NONE;
+	lw_ping_tests(B);
+
 	/* 6. the help box: what is known about the player, in place of the column's own help */
 	for (int i = 0; i < 8; i++)
 		lw_lines[i] = lw_line[i];
@@ -267,7 +381,7 @@ static void test_lobbyrow(void)
 	si_p[0].sid = 76561198000000002ull, si_p[0].told = 1, si_p[0].level = 4, si_p[0].have = 1, si_p[0].played = 3239, si_p[0].won = 1614;
 	si_p[1].sid = 76561198000000003ull, si_p[1].told = 1, si_p[1].level = 0, si_p[1].have = 0;
 	lr_help_hook(lw_setup, 0, 7, 8);
-	int h1 = lw_help_n() == 3 && lw_help_is(0, L"Has IRoN 2.1") && lw_help_is(1, L"Steam ping: 67 ms") && lw_help_is(2, L"Steam level 4, 3239 games played, 1614 won") &&
+	int h1 = lw_help_n() == 3 && lw_help_is(0, L"Has IRoN 2.1") && lw_help_is(1, L"Steam ping: 67 ms") && lw_help_is(2, L"Steam level 4, 3239 multiplayer games, 1614 won") &&
 	         lw_clears == 1 && lw_layouts == 1;
 	slp[0].srtt = 320;
 	lr_help_hook(lw_setup, 0, 7, 8);
@@ -344,6 +458,19 @@ static void test_lobbyrow(void)
 	*(DWORD *)(lw_setup + LR_HELPBOX + 8) = 0, *(int *)(lw_setup + LR_HELPBOX + 0x284 + 4) = 0, lw_off = 1;
 	lr_help_hook(lw_setup, 0x7401, 7, 8);
 	check(lw_resets == 1 && lw_help_n() == 0, "help box: not while the game's hover help is off");
+	/* 10. IRoN's check boxes: the game asks another function, with the box's number */
+	lw_off = 0, lr_help_ctl = 0, lw_boxhelps = 0;
+	int s_nk = nk_ready;
+	nk_box[0] = nk_box[1] = wctl, lr_boxhelp_orig = lw_boxhelp, nk_ready = 1;
+	lr_boxhelp_hook(lw_setup, 0x7407);
+	check(!lw_boxhelps && lw_resets == 2 && *(int *)(lw_setup + LR_HELPBOX + 0x308) == 0x006400dc && lw_help_n() >= 2 &&
+	          lw_help_is(0, L"IRoN: nobody can build Nuclear Missiles or ICBMs, computer players neither."),
+	      "help box: the mouse on IRoN's own check box: its text beside it, never the game's function (it crashed there)");
+	lr_boxhelp_hook(lw_setup, 0x74ff);
+	int far_one = lw_boxhelps;
+	lr_boxhelp_hook(lw_setup, 3), lr_boxhelp_hook(lw_setup, 0xfffffffeu);
+	check(!far_one && lw_boxhelps == 2, "help box: the game's own check boxes: its own function");
+	nk_box[0] = nk_box[1] = 0, lr_boxhelp_orig = 0, nk_ready = s_nk;
 	ml_pool = 0, lr_reset = 0, lr_screen = 0, lr_help_off = 0, lr_help_ctl = 0, lw_off = 0;
 
 	lw_box_off = 0, lw_last_control = -1;
