@@ -61,12 +61,12 @@
 
 <!-- ============ NEW IN THIS VERSION ============ -->
 <section class="new wrap" id="new" aria-labelledby="new-h">
-  <h2 id="new-h">New in 2.3</h2>
+  <h2 id="new-h">New in 2.4</h2>
   <ul>
-    <li><a href="#map-pool"><b>Map Pool</b><span>A random map from your own list</span></a></li>
-    <li><a href="#presets"><b>Lobby presets</b><span>All your settings in one click</span></a></li>
-    <li><a href="#sharper"><b>A sharper picture</b><span>Buildings, units and the land</span></a></li>
-    <li><a href="#replays"><b>Replays that play back right</b><span>With the rules of their match</span></a></li>
+    <li><a href="#crashes"><b>In sync from the start</b><span>Our own mistake, fixed</span></a></li>
+    <li><a href="#nukes"><b>No Armageddon, No Nukes</b><span>Two check boxes for the host</span></a></li>
+    <li><a href="#replay-bar"><b>A time bar for replays</b><span>Fast-forward to any moment</span></a></li>
+    <li><a href="#who"><b>Who is in a room</b><span>Before you join it</span></a></li>
   </ul>
 </section>
 
@@ -95,10 +95,21 @@
 <section class="grp wrap" id="lobby">
   <h2>A lobby worth hosting</h2>
 
+  <article class="ft flip" id="nukes">
+    <div class="tx">
+      <h3>No Armageddon, No Nukes</h3>
+      <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i><i class="nw">New in 2.4</i></p>
+      <p><b>No Armageddon:</b> nukes explode as always, but they are not counted, so they never end the match for everybody.</p>
+      <p><b>No Nukes:</b> nobody can research or build Nuclear Missiles and ICBMs, computer players neither. V2 Rockets and Cruise Missiles stay.</p>
+      <p class="fine">Two check boxes at the bottom of the match settings, in rooms and in a Quick Battle. A room needs IRoN 2.4 or newer on every PC; until then the boxes stay grey.</p>
+    </div>
+    <figure><img src="img/nukes.webp" width="640" height="148" loading="lazy" alt="The check boxes at the bottom of the match settings, with No Nukes and No Armageddon ticked"></figure>
+  </article>
+
   <article class="ft" id="map-pool">
     <div class="tx">
       <h3>Map Pool</h3>
-      <p class="tags"><i class="k k-host">you host</i><i class="nw">New in 2.3</i></p>
+      <p class="tags"><i class="k k-host">you host</i></p>
       <p>Choose Map Pool in the Map Style list, tick your maps in the list right below it, and the match starts on one of them at random.</p>
       <p>Players without IRoN play along and see Secret Random, as usual. It works in a Quick Battle too.</p>
       <p class="fine">New World and Colonial Powers can't be in the pool: the game never picks them for a secret random map.</p>
@@ -109,7 +120,7 @@
   <article class="ft flip" id="presets">
     <div class="tx">
       <h3>Lobby presets</h3>
-      <p class="tags"><i class="k k-host">you host</i><i class="nw">New in 2.3</i></p>
+      <p class="tags"><i class="k k-host">you host</i></p>
       <p>Type a name, choose Save, and every option of the room is kept, your Map Pool included. Next time you pick the preset and they are all set.</p>
       <p>The other players see the settings change as if you had clicked them one by one. They need no IRoN.</p>
     </div>
@@ -120,18 +131,18 @@
     <div class="tx">
       <h3>See who has IRoN, and how far away they are</h3>
       <p class="tags"><i class="k k-you">on your screen only</i></p>
-      <p>The IRON mark stands in front of the name of every player who has it. After the name comes your Steam ping to them, as signal bars and in milliseconds.</p>
-      <p>Point at a name for the player's IRoN version, Steam level, and games played and won, unless they hide those on Steam. Handy when a “beginner” joins.</p>
+      <p>A small bolt stands behind the name of every player who has it. At the right edge of the row is your Steam ping to them, as signal bars and in milliseconds.</p>
+      <p>Point at a name for the player's IRoN version, Steam level, and multiplayer games played and won, unless they hide those on Steam. Handy when a “beginner” joins.</p>
     </div>
     <div class="pair">
-      <figure><img src="img/lobby-mark.webp" width="580" height="125" loading="lazy" alt="A real room: the first slot reads IRON Soul, with IRoN's mark in front of the player's name, and the other slots are open"><figcaption>The mark in a real room.</figcaption></figure>
+      <figure><img src="img/lobby-mark.webp" width="656" height="156" loading="lazy" alt="A room with three players: a small bolt stands behind the names Kestrel and Juniper, 90 ms at the right edge of Juniper's row, and nothing behind Ostrava"><figcaption>In the game's own room window.</figcaption></figure>
       <figure class="draw">
-        <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Kestrel</b><svg class="bars" aria-hidden="true"><use href="#bars3"/></svg><span>45 ms</span></div>
-        <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Juniper</b><svg class="bars" aria-hidden="true"><use href="#bars2"/></svg><span>130 ms</span></div>
+        <div class="pl"><b>Kestrel</b><svg class="bo" role="img" aria-label="IRoN"><use href="#bolt"/></svg><span class="pi p1"><svg class="bars" aria-hidden="true"><use href="#bars3"/></svg>45 ms</span></div>
+        <div class="pl"><b>Juniper</b><svg class="bo" role="img" aria-label="IRoN"><use href="#bolt"/></svg><span class="pi p2"><svg class="bars" aria-hidden="true"><use href="#bars2"/></svg>130 ms</span></div>
         <div class="pl"><b>Ostrava</b></div>
-        <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Marlow</b><svg class="bars" aria-hidden="true"><use href="#bars1"/></svg><span>245 ms</span></div>
-        <div class="tip"><b>Kestrel</b>Has IRoN 2.3<br>Steam ping: 45 ms<br>Steam level 23, 1204 games played, 611 won</div>
-        <figcaption>Drawing, made-up players. Three bars under 100 ms, two under 200, one above.</figcaption>
+        <div class="pl"><b>Marlow</b><svg class="bo" role="img" aria-label="IRoN"><use href="#bolt"/></svg><span class="pi p3"><svg class="bars" aria-hidden="true"><use href="#bars1"/></svg>245 ms</span></div>
+        <div class="tip"><b>Kestrel</b>Has IRoN 2.4<br>Steam ping: 45 ms<br>Steam level 23, 1204 multiplayer games, 611 won</div>
+        <figcaption>Drawing, made-up players. Green and three bars under 100 ms, amber and two under 200, red and one above.</figcaption>
       </figure>
     </div>
   </article>
@@ -141,7 +152,7 @@
       <h3>A boot that boots, and a ban that holds</h3>
       <p class="tags"><i class="k k-host">you host</i></p>
       <p>Boot Player really removes the player for everyone, with no ghost left in the slot. They may join again.</p>
-      <p>Ban (IRoN), a row in the same list, keeps them out of every room you host until you unban them in the IRoN app.</p>
+      <p>Ban (IRoN), a row in the same list, keeps them out of every room you host until you unban them: in your room, in the list next to the presets, or in the IRoN app.</p>
     </div>
     <figure class="draw dd">
       <div class="pl"><b>Ostrava</b><svg class="ar" viewBox="0 0 10 6" aria-hidden="true"><path d="M0 0h10L5 6z"/></svg></div>
@@ -153,6 +164,7 @@
   <div class="also">
     <h3>Also in the lobby</h3>
     <ul>
+      <li id="who"><b>Who is in a room.</b> Rest the mouse on a room in the online list to see its players, computer players too. Names show when the host has IRoN 2.4 or newer. <i class="nw">New in 2.4</i></li>
       <li><b>Ready-click spam ends.</b> Twelve ready toggles in five seconds and the player is removed. <i class="k k-host">you host</i></li>
       <li><b>Ghost rooms are cleared.</b> When creating a room fails but it stays listed with you as host, IRoN leaves it for you, so you can press Create again.</li>
       <li><b>No more grey after a failed join.</b> A room you couldn't join no longer leaves you greyed out in the next one.</li>
@@ -219,7 +231,7 @@
     <h3>Also in a match</h3>
     <ul>
       <li><b>Frozen players are let go.</b> A player whose data stops arriving is reported lost after 20 seconds, so the match can drop them and carry on. <i class="k k-all">everyone has IRoN</i></li>
-      <li><b>The IRON mark, here too.</b> In front of IRoN players' names in messages, chat, diplomacy and scores, on your screen only.</li>
+      <li><b>IRoN's bolt, here too.</b> Behind IRoN players' names in messages, chat, diplomacy and scores, on your screen only.</li>
       <li><b>Who left, who is back.</b> When a wait ends, a line says whether the player is back or has left the game.</li>
     </ul>
   </div>
@@ -317,7 +329,7 @@
 
   <article class="wide" id="sharper">
     <h3>A sharper picture</h3>
-    <p class="tags"><i class="k k-you">only you need it</i><i class="nw">New in 2.3</i></p>
+    <p class="tags"><i class="k k-you">only you need it</i></p>
     <p>Buildings, units and the land drawn sharper, or sharper with smoother edges. It is off until you turn it on in Options &gt; Graphics, and only changes your own screen. Drag the line to compare.</p>
     <figure class="ba">
       <picture><source media="(max-width: 700px)" srcset="img/sharp-iron-s.webp" width="800" height="450"><img src="img/sharp-iron.webp" width="1280" height="720" loading="lazy" alt="A French town in the game with IRoN's sharper picture: crisp roofs, trees and grass"></picture>
@@ -380,6 +392,9 @@
       <p class="tags"><i class="k k-you">only you need it</i></p>
       <ul class="ticks">
         <li>The freeze at start-up, before the game's window appears</li>
+        <li>An out of sync within seconds between two IRoN players: our own mistake, fixed in 2.4 <i class="nw">New in 2.4</i></li>
+        <li>The game closing when you leave a match <i class="nw">New in 2.4</i></li>
+        <li>The crash at the start after a change of monitor or resolution <i class="nw">New in 2.4</i></li>
         <li>The crash when you quit</li>
         <li>A path check outside the map that crashed every player at the same moment</li>
         <li>An order about a building that was only half there</li>
@@ -395,10 +410,21 @@
     </figure>
   </article>
 
+  <article class="ft" id="replay-bar">
+    <div class="tx">
+      <h3>Go forward and back in a replay</h3>
+      <p class="tags"><i class="k k-you">only you need it</i><i class="nw">New in 2.4</i></p>
+      <p>The playback panel has a time bar. Click or drag it to the moment you want to see. Two buttons, or Ctrl+Left and Ctrl+Right, go 30 seconds back or forward.</p>
+      <p>It is a fast-forward, not a jump as in a video: a recording holds only the players' orders, so the game plays everything up to that moment, as fast as your PC can. To go back, it loads the recording again first.</p>
+      <p class="fine">Expect some seconds, and half a minute or more for a long way in a big match. In battles of Conquer the World you can only go forward.</p>
+    </div>
+    <figure><img src="img/replay-bar.webp" width="938" height="322" loading="lazy" alt="The game's playback panel with two more buttons and a time bar below them, showing the time played and the length of the match"></figure>
+  </article>
+
   <article class="ft flip" id="replays">
     <div class="tx">
       <h3>Replays that play back right</h3>
-      <p class="tags"><i class="k k-you">only you need it</i><i class="nw">New in 2.3</i></p>
+      <p class="tags"><i class="k k-you">only you need it</i></p>
       <p>IRoN remembers the rules and the command delay each match was played with, and plays its recording back the same way. Recordings it knows nothing about play as the original game.</p>
       <p class="fine">Earlier IRoN versions got this wrong, often with other nations than in the match. 2.3 puts it right.</p>
     </div>
@@ -462,7 +488,7 @@
 
 <footer class="wrap">
   <p class="links"><a href="https://github.com/soul-builds/RoN-Fix/releases/latest">What's new</a><a href="https://github.com/soul-builds/RoN-Fix/releases">All versions</a><a href="https://github.com/soul-builds/RoN-Fix">Source code</a><a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a></p>
-  <!-- PAGE VERSION --><p>This page describes IRoN 2.3 (21 December 2026).</p>
+  <!-- PAGE VERSION --><p>This page describes IRoN 2.4 (23 December 2026).</p>
   <p>IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers. Rise of Nations and its pictures belong to their owners. The screenshots were taken in the game with IRoN; drawings say that they are drawings.</p>
 </footer>
 
@@ -477,6 +503,7 @@
   <symbol id="gem" viewBox="0 0 40 40"><path fill="#e0b84c" d="M10 6h20l8 11-18 20L2 17z"/><path fill="#b98f2a" d="M20 37L2 17h11zM30 6l8 11H27z"/><path fill="#f6dc8d" d="M10 6h20l-3 11H13z"/></symbol>
   <symbol id="bars1" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 87h23v13H35zM70 87h23v13H70z"/></symbol>
   <symbol id="bars2" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 29h23v71H35zM70 87h23v13H70z"/></symbol>
+  <symbol id="bolt" viewBox="0 0 866 1000"><path fill="currentColor" fill-rule="evenodd" d="M433 0L866 250V750L433 1000L0 750V250ZM203 780H663V650H523V350H663V220H203V350H343V650H203Z"/></symbol>
   <symbol id="bars3" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 29h23v71H35zM70 0h23v100H70z"/></symbol>
 </svg>
 <script src="page.js"></script>
