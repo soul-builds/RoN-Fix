@@ -94,7 +94,7 @@
  *        2026-12-20): its rows of the game's mod list switched off before the game reads it, and this Steam
  *        account's subscription to its Workshop items ended (Steam deletes the files). No switch.
  *        Also: the host's Map Pool (maplist.c) and lobby presets (presets.c). (IRoN 2.3, release 25.)
- *   v34: IRoN's own maps (NOT in 2.4, NM_SHIPPED; newmaps.c, newmap_layout.h, newmap_styles.h; [maps] New=1): fourteen maps in the lobby's Map Style
+ *   v34: IRoN's own maps (from 2.5 on, NM_SHIPPED; newmaps.c, newmap_layout.h, newmap_styles.h; [maps] New=1): thirteen maps in the lobby's Map Style
  *        list and the Map Pool, played when every player has them, otherwise a map of the game's. The lobby keeps the
  *        game's Secret Random and the host's seed names the map; agreed on as the gameplay fixes are (":m3").
  *        Also: forward and back in recorded games (replayseek.c; [replay] Seek=1): a time bar, two buttons, two keys.

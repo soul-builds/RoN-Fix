@@ -200,6 +200,8 @@ static void test_lobbytag(void)
 	int r19 = !lstrcmpA(rn, "1.2");
 	lt_relname(22, rn, sizeof rn);
 	int r22 = !lstrcmpA(rn, "2.0");
+	lt_relname(27, rn, sizeof rn);
+	r22 = r22 && !lstrcmpA(rn, "2.4");
 	lt_relname(21, rn, sizeof rn);
 	check(r20 && r19 && r22 && !rn[0], "tags: a release number from the Steam link gets its name: ours, the known ones, none for others");
 	slots[0].v[10] = 0;
@@ -230,9 +232,9 @@ static void test_lobbytag(void)
 	lt_tick(1, 0, t + 9000);
 	check(b_once && c_wait && d_none && sum1 && count_of("LOBBY tag: Charlie plays without IRoN") == 1,
 	      "tags: the same release in his key says nothing new; posted without our key: \"without\" once the Steam link gave up (or has no entry), \"not known yet\" before");
-	lt_slp_set(1, C, 1, 25, 0); /* Charlie's IRoN answers late (a newer release than we know) */
+	lt_slp_set(1, C, 1, 99, 0); /* Charlie's IRoN answers late (a newer release than we know) */
 	lt_tick(1, 0, t + 10000);
-	check(count_of("LOBBY tag: Charlie has IRoN (release 25) (from the Steam link") == 1, "tags: a late answer over Steam corrects \"without\"");
+	check(count_of("LOBBY tag: Charlie has IRoN (release 99) (from the Steam link") == 1, "tags: a late answer over Steam corrects \"without\"");
 	sl_broken = 1; /* this PC's Steam link broke: its entries say nothing */
 	td_lob[3].slot = 0;
 	cap_clear();

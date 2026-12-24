@@ -52,9 +52,13 @@ static const unsigned char nm_base[NM_COUNT] = {6, 6, 14, 6, 10, 10, 7, 11, 9, 1
 /* the small picture before the name in the Map Style list, the game's own ("#ICON90Old World": 84 + a map style's id) */
 static const unsigned char nm_icon[NM_COUNT] = {94, 99, 98, 92, 93, 90, 91, 95, 97, 106, 100, 103, 96, 102};
 
-/* 2.4 ships without the maps (user, 2026-12-23: "Let's ship the fixes for now then. The maps can go in 2.5"): 0 = whatever ronfix.ini says (the
- * 2.4-test wrote New=1 into some), no rows, no style files, nothing said to other players, no hook. 2.5: 1, and [maps] New and One back in ronfix.ini. */
-#define NM_SHIPPED 0
+/* 2.4 shipped without the maps (0: whatever ronfix.ini says, no rows, no style files, nothing said to other players, no hook);
+ * 2.5 has them. */
+#define NM_SHIPPED 1
+/* Scarcity is not in 2.5 (the user, 2026-12-23: no metal at all on it, metal rares are to lie all over): not offered, no seed names it, its number stays
+ * its own. When it comes back it is another map: NM_VERSION 4. */
+#define NM_OFFERED (NM_COUNT - 1)
+static int nm_offered(int k) { return k >= 0 && k < NM_COUNT && k != NM_SCARCITY; }
 static int nm_enabled = 1;   /* [maps] New */
 static int nm_ready;         /* this PC can make the maps: code, files and hook are as they must be */
 static int nm_everyone;      /* every player in the lobby has them (gs_decide, with the gameplay fixes) */
@@ -102,7 +106,7 @@ static int nm_decode(unsigned seed, int *open)
 {
 	unsigned h = nm_mix(seed);
 	int k = (int)(h >> 18 & 31);
-	if (h >> 23 != 0x16D || k >= NM_COUNT)
+	if (h >> 23 != 0x16D || !nm_offered(k))
 		return -1;
 	if (open)
 		*open = (int)(h >> 17 & 1);
@@ -117,7 +121,7 @@ static unsigned ml_rand32(void);
 static unsigned nm_seed(int k, int open, int team, int predraw)
 {
 	unsigned x = ml_rand32() | 1;
-	for (int i = 0; i < 60000000; i++) {
+	for (int i = 0; nm_offered(k) && i < 60000000; i++) {
 		int o = 0;
 		x ^= x << 13, x ^= x >> 17, x ^= x << 5;
 		if (nm_decode(x, &o) == k && o == !!open && nm_fits(k, ml_roll(x, team, predraw)))
@@ -390,7 +394,7 @@ static int nm_files(void)
 	wsprintfA(p, "%sronfix\\maps", dir);
 	CreateDirectoryA(p, NULL);
 	for (int k = 0; k < NM_COUNT; k++)
-		if (!nm_file_ok(k))
+		if (nm_offered(k) && !nm_file_ok(k))
 			return 0;
 	return 1;
 }
@@ -450,5 +454,5 @@ static void nm_install(const char *ini, int rules_ready)
 	}
 	nm_ready = 1;
 	logline("MAPS IRoN's own maps %d ready ([maps] New=1): %d maps in the Map Style list and the Map Pool; played when every player has them, "
-	        "otherwise a map of the game's", NM_VERSION, NM_COUNT);
+	        "otherwise a map of the game's", NM_VERSION, NM_OFFERED);
 }

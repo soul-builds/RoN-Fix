@@ -709,6 +709,20 @@ static int lf_menu_install(void)
 	return write_code((unsigned char *)slot, (const unsigned char *)&hook, 4);
 }
 
+/* "Teams of 2 / 3 / 4": the game's check at Start (0x005BAC20) asks for at least 3 / 5 / 7 players, or, while the byte +0x1F28 of the
+ * setup window is not zero, for exactly 4 / 6 / 8 ("not enough players", also with eight in "Teams of 2"). Nothing in the game ever
+ * sets that byte, not even the window's constructor (0x005C85E0): it is what the memory held before, so the same room starts or does
+ * not, by luck (2026-12-23, proven in copies of the plain game: tools/rooms/teamflag.py). Cleared here: the host's own check only. */
+#define LF_TEAMRULE_AT 0x1f28
+static void lf_team_rule(void)
+{
+	unsigned char *setup = 0, b = 0;
+	if (!safe_read(exe_base + RVA_SETUPWIN_PTR, &setup, 4) || !setup || !safe_read(setup + LF_TEAMRULE_AT, &b, 1) || !b)
+		return;
+	setup[LF_TEAMRULE_AT] = 0;
+	logline("LOBBY teams: a leftover in the game's setup window cleared (%02x): it would have made \"Teams of 2\" and the like refuse to start", b);
+}
+
 /* every lobby tick (main thread) */
 static void lf_tick(void *self, DWORD now)
 {
@@ -716,6 +730,7 @@ static void lf_tick(void *self, DWORD now)
 	unsigned nsflags = 0;
 	if (!lf_enabled)
 		return;
+	lf_team_rule();
 	lf_menu_tick(self);
 	lf_bans_load(now);
 	for (int k = 0; k < lf_nouts; k++)

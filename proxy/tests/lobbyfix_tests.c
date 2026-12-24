@@ -648,6 +648,16 @@ static void test_lobbyfix(void)
 	lf_banentry = 1;
 	check(lf_adds == 0, "lobbyfix: no row as non-host, in a single-player set-up, or with BanEntry=0");
 	lf_menu_ok = 0, lf_add = 0, lf_colors = 0;
+	/* 13b. the leftover that makes "Teams of 2" refuse to start: cleared, and only that byte */
+	lf_fsetup[LF_TEAMRULE_AT - 1] = 0x11, lf_fsetup[LF_TEAMRULE_AT] = 0x70, lf_fsetup[LF_TEAMRULE_AT + 1] = 0x3a;
+	lf_tick(ns, t);
+	lf_tick(ns, t);
+	check(!lf_fsetup[LF_TEAMRULE_AT] && lf_fsetup[LF_TEAMRULE_AT - 1] == 0x11 && lf_fsetup[LF_TEAMRULE_AT + 1] == 0x3a && count_of("LOBBY teams: a leftover") == 1,
+	      "lobbyfix: the leftover behind \"not enough players for Teams of 2\" is cleared, nothing beside it, one line in the log");
+	lf_enabled = 0, lf_fsetup[LF_TEAMRULE_AT] = 0x70;
+	lf_tick(ns, t);
+	check(lf_fsetup[LF_TEAMRULE_AT] == 0x70, "lobbyfix: left alone with Fixes=0");
+	lf_enabled = 1, lf_fsetup[LF_TEAMRULE_AT] = 0;
 	lf_setup_ptr = (void *)0x1234;
 
 	/* 14. a booted player who stays connected while his slot never clears (no ghost watch): removed from the network

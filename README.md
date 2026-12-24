@@ -55,6 +55,8 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 - An out-of-sync within seconds between two players with IRoN, from the second match after starting the game: IRoN's own mistake in
   2.0 to 2.3 (fixed in 2.4).
 - Crashes when a login to the online service fails late, and at the start after changing the monitor or its resolution (from 2.4).
+- "Teams of 2", "Teams of 3" and "Teams of 4" sometimes refusing to start as if players were missing (from 2.5; only the host
+  needs it).
 - Memory: lets the game use 4 GB instead of 2 GB (the same change as the well-known "4GB patch",
   which Steam updates remove).
 - Frozen players: a player whose game data stops arriving is reported as lost after 20 seconds,
@@ -99,6 +101,10 @@ the host has IRoN 2.4 or newer.
 - **Map Pool** (from 2.3): choose **Map Pool** in the Map Style list, tick maps in the **Pool** list right below it, then
   **Done**: the match starts on one of them at random. Players without IRoN play along and see Secret Random. New World and
   Colonial Powers can't be in the pool, because the game never picks them for a secret random map.
+- **Thirteen new maps** (from 2.5) at the end of the Map Style list, with "(IRoN)" after the name, and in the Map Pool: Great
+  Divide, Hot Gates, Twin Lakes, Three Lanes, Four Duels, Land Rush, El Dorado, Mountain Fjords, Westeros, Middle-earth,
+  Isthmus, Fjords and Ring of Fire. In a room **every** player needs IRoN 2.5 or newer; otherwise the match starts on one of
+  the game's own maps that comes close. They work in a Quick Battle too.
 - **No Armageddon and No Nukes** (from 2.4): two check boxes for the host at the bottom of the room's settings, and in Quick
   Battle. With the first, nukes no longer count towards the end of the world; with the second, nobody can research or build
   Nuclear Missiles and ICBMs. Every player in the room needs IRoN 2.4 or newer.

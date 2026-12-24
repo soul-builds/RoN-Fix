@@ -67,6 +67,7 @@ static int ml_enabled = 1;    /* [maps] Rows */
 static int ml_ok;             /* the click hook is there: the controls are offered */
 static int ml_pool_on;        /* [maps] Pool: Map Pool chosen (kept across rooms) */
 static ml_set ml_list;        /* bit m: map id m is ticked */
+#define ML_SET 3              /* [maps] Set: the list of IRoN's maps the saved numbers belong to; 3 = 2.5's (more at the end: the same) */
 static int ml_one;            /* [maps] One: 1 + k = IRoN's map k chosen by name (the Map Pool is then off), 0 = none */
 static char ml_ini[MAX_PATH];
 static unsigned char **ml_setup_pp, **ml_conn_pp, **ml_settings_pp; /* the exe's globals (tests point them elsewhere) */
@@ -98,7 +99,7 @@ static int (*pr_help_fn)(int control, char (*lines)[120], int max); /* presets.c
 
 static const char *ml_name(int m) { return m >= ML_NEW ? m <= ML_NEWLAST ? nm_name[m - ML_NEW] : 0 : m >= 0 ? ml_names[m] : 0; }
 /* the maps the Pool can hold: those Secret Random can roll, and IRoN's own while this PC can make them */
-static ml_set ml_listable(void) { return ML_ROLLABLE | (nm_ready ? (ML_BIT(NM_COUNT) - 1) << ML_NEW : 0); }
+static ml_set ml_listable(void) { return ML_ROLLABLE | (nm_ready ? ((ML_BIT(NM_COUNT) - 1) & ~ML_BIT(NM_SCARCITY)) << ML_NEW : 0); }
 static int ml_count(ml_set set)
 {
 	int n = 0;
@@ -232,17 +233,27 @@ static void ml_load(const char *ini)
 	ml_enabled = (int)GetPrivateProfileIntA("maps", "Rows", 1, ini);
 	ml_pool_on = (int)GetPrivateProfileIntA("maps", "Pool", 0, ini) == 1;
 	int one = (int)GetPrivateProfileIntA("maps", "One", 0, ini);
-	ml_one = !ml_pool_on && nm_ready && one >= ML_NEW && one <= ML_NEWLAST ? one - ML_NEW + 1 : 0;
+	/* the test versions of 2.4 gave the numbers of IRoN's own maps to others: what was chosen there is forgotten, once. The key Set is
+	 * written here only and must not be in the shipped file: the setup adds new keys to old files */
+	int old = nm_ready && (int)GetPrivateProfileIntA("maps", "Set", 0, ini) < ML_SET;
+	if (old)
+		one = 0;
+	ml_one = !ml_pool_on && nm_ready && nm_offered(one - ML_NEW) ? one - ML_NEW + 1 : 0;
 	GetPrivateProfileStringA("maps", "List", "", v, sizeof v, ini);
 	ml_list = 0;
 	for (const char *p = v; *p;) {
 		int m = 0, digits = 0;
 		while (*p >= '0' && *p <= '9' && digits < 3)
 			m = m * 10 + (*p++ - '0'), digits++;
-		if (digits && m >= ML_FIRST && m <= ML_NEWLAST && (ml_listable() >> m & 1))
+		if (digits && m >= ML_FIRST && m <= (old ? ML_NEW - 1 : ML_NEWLAST) && (ml_listable() >> m & 1))
 			ml_list |= ML_BIT(m);
 		while (*p && (*p < '0' || *p > '9'))
 			p++;
+	}
+	if (old && GetFileAttributesA(ini) != INVALID_FILE_ATTRIBUTES) {
+		ml_save();
+		wsprintfA(v, "%d", ML_SET);
+		WritePrivateProfileStringA("maps", "Set", v, ini);
 	}
 	ml_texts();
 }
@@ -325,7 +336,7 @@ static unsigned char *ml_style_row(unsigned char *combo)
 		ml_row_combo = combo;
 	}
 	for (int i = 0; i <= (nm_ready ? NM_COUNT : 0); i++) {
-		if (ml_has_row(combo, ml_rowp[i]))
+		if ((i && !nm_offered(i - 1)) || ml_has_row(combo, ml_rowp[i]))
 			continue;
 		unsigned char *e = lf_entry(combo, ml_off_value(i));
 		if (!e && !i && lf_entry(combo, ML_AWAY) && !ml_one)

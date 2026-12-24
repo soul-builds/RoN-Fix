@@ -415,7 +415,7 @@ static void test_newmaps(void)
 	/* 2. the seed: names its map, rolls the stand-in, tells a choice by name from the Map Pool */
 	bad = 0;
 	for (int k = 0; k < NM_COUNT; k++)
-		for (int o = 0; o < 2; o++) {
+		for (int o = 0; o < 2 && nm_offered(k); o++) {
 			int open = -1, team = k & 1 ? 2 : 0;
 			unsigned s = nm_seed(k, o, team, o);
 			bad += !s || nm_decode(s, &open) != k || open != o || !nm_fits(k, ml_roll(s, team, o));
@@ -423,9 +423,13 @@ static void test_newmaps(void)
 				bad += ml_roll(s, team, o) != nm_base[k];
 		}
 	check(!bad, "newmaps: a seed for every map: it names the map and rolls its stand-in, the start age's draw and Assassin counted");
-	int hits = 0;
-	for (unsigned s = 1; s < 200000; s++)
-		hits += nm_decode(s * 2654435761u, 0) >= 0;
+	int hits = 0, scarce = 0;
+	for (unsigned s = 1; s < 4000000; s++) {
+		int k = nm_decode(s * 2654435761u, 0);
+		hits += k >= 0 && s < 200000, scarce += k == NM_SCARCITY;
+	}
+	check(!scarce && !nm_seed(NM_SCARCITY, 1, 0, 0) && !nm_offered(NM_SCARCITY) && !nm_offered(-1) && !nm_offered(NM_COUNT) && nm_offered(NM_RING),
+	      "newmaps: Scarcity is not in 2.5: no seed names it");
 	check(hits > 100 && hits < 260, "newmaps: hardly any other seed names a map (1 in 1,024 before the stand-in must fit)");
 
 	/* 3. the game's map object: IRoN's layout and style file, only for the right seed, style and match */
@@ -599,13 +603,13 @@ static void test_newmaps(void)
 	ml_setup_pp = &ml_fsetup_ptr, ml_conn_pp = &ml_fconn_ptr, ml_settings_pp = &ml_fst_ptr;
 	ml_fconn_ptr = ml_fconn, ml_fst_ptr = ml_fst;
 	lstrcpynA(ml_ini, ini, MAX_PATH);
-	ml_ok = 1, ml_pool_on = 0, ml_one = 0, ml_last_seed = 0, ml_list = ML_BIT(6) | ML_BIT(ML_NEW + NM_TWINLAKES) | ML_BIT(ML_NEW + NM_SCARCITY);
+	ml_ok = 1, ml_pool_on = 0, ml_one = 0, ml_last_seed = 0, ml_list = ML_BIT(6) | ML_BIT(ML_NEW + NM_TWINLAKES) | ML_BIT(ML_NEW + NM_ELDORADO);
 	nm_everyone = 1;
 	ml_texts();
 	ml_tsetup(0, 0, 0, 7);
 	ml_tick(ml_fns);
-	check(*(int *)(ml_tstyle.c + 0x274) == 23 + 1 + NM_COUNT && ml_wstarts(ml_ttext(&ml_tstyle, ML_ONE), "#ICON94Great Divide (IRoN)") &&
-	          ml_wstarts(ml_ttext(&ml_tstyle, ML_ONE + NM_SCARCITY), "#ICON91Scarcity (IRoN)") && ml_tindex(&ml_tstyle, lf_entry(ml_tstyle.c, ML_ROW)) == 6 &&
+	check(*(int *)(ml_tstyle.c + 0x274) == 23 + 1 + NM_OFFERED && !lf_entry(ml_tstyle.c, ML_ONE + NM_SCARCITY) && ml_wstarts(ml_ttext(&ml_tstyle, ML_ONE), "#ICON94Great Divide (IRoN)") &&
+	          ml_wstarts(ml_ttext(&ml_tstyle, ML_ONE + NM_ELDORADO), "#ICON95El Dorado (IRoN)") && ml_tindex(&ml_tstyle, lf_entry(ml_tstyle.c, ML_ROW)) == 6 &&
 	          ml_tindex(&ml_tstyle, lf_entry(ml_tstyle.c, ML_ONE)) == 24,
 	      "newmaps: a row for each map at the end of the Map Style list");
 	unsigned char *row = lf_entry(ml_tstyle.c, ML_ONE + NM_FJORDS);
@@ -669,17 +673,17 @@ static void test_newmaps(void)
 		int k = nm_decode(s, &open);
 		if (k >= 0 && open)
 			co++;
-		k == NM_TWINLAKES ? cl++ : k == NM_SCARCITY ? cu++ : ml_roll(s, 0, 0) == 6 ? c6++ : co++;
+		k == NM_TWINLAKES ? cl++ : k == NM_ELDORADO ? cu++ : ml_roll(s, 0, 0) == 6 ? c6++ : co++;
 	}
 	check(ml_pool_on && !ml_one && c6 > 12 && cl > 12 && cu > 12 && !co, "newmaps: in the Map Pool each ticked map is as likely, and the seed does not tell the lobby");
 	bad = 0;
 	for (int i = 0; i < 60; i++) {
 		unsigned s = ml_choose(0, 0, 0);
 		int m = ml_roll(s, 0, 0);
-		bad += nm_decode(s, 0) >= 0 || (m != 6 && m != nm_base[NM_TWINLAKES] && m != nm_base[NM_SCARCITY]);
+		bad += nm_decode(s, 0) >= 0 || (m != 6 && m != nm_base[NM_TWINLAKES] && m != nm_base[NM_ELDORADO]);
 	}
 	check(!bad, "newmaps: not everyone has them: the ticked maps of the game and the stand-ins");
-	check(ml_wstarts(ml_sum_text, "Old World, Twin Lakes, Scarcity") && ml_wstarts(ml_ttext(&ml_tpool, ML_MAP + ML_NEW + NM_TWINLAKES), "[x] Twin Lakes"),
+	check(ml_wstarts(ml_sum_text, "Old World, Twin Lakes, El Dorado") && ml_wstarts(ml_ttext(&ml_tpool, ML_MAP + ML_NEW + NM_TWINLAKES), "[x] Twin Lakes"),
 	      "newmaps: the Pool lists them");
 	/* a game alone: when IRoN's rules are used alone */
 	ml_tsetup(2, 0, 0, 7);
@@ -709,11 +713,24 @@ static void test_newmaps(void)
 	pre.maps |= 1u << 6;
 	check(one == 1 + NM_RING && !pr_one(&pre), "newmaps: a preset with a map of IRoN's chosen by name");
 	/* the ini */
+	char inibuf[60];
 	WritePrivateProfileStringA("maps", "One", "31", ini);
 	WritePrivateProfileStringA("maps", "Pool", "0", ini);
 	WritePrivateProfileStringA("maps", "List", "6,25,34,36,37,99", ini);
+	WritePrivateProfileStringA("maps", "Set", 0, ini); /* a file of the 2.4 test versions, where the numbers meant other maps */
+	ml_load(ini);
+	int old1 = !ml_one && ml_list == ML_BIT(6) && GetPrivateProfileIntA("maps", "One", 7, ini) == 0 && GetPrivateProfileIntA("maps", "Set", 0, ini) == ML_SET;
+	GetPrivateProfileStringA("maps", "List", "", inibuf, sizeof inibuf, ini);
+	check(old1 && !lstrcmpA(inibuf, "6"), "newmaps: a map chosen in a test version of 2.4 is forgotten, the game's own stay ticked");
+	WritePrivateProfileStringA("maps", "One", "31", ini);
+	WritePrivateProfileStringA("maps", "List", "6,25,34,36,37,99", ini);
 	ml_load(ini);
 	int ok = ml_one == 1 + 31 - ML_NEW && ml_list == (ML_BIT(6) | ML_BIT(25) | ML_BIT(34) | ML_BIT(36));
+	WritePrivateProfileStringA("maps", "One", "29", ini); /* Scarcity, chosen in the test version of 2.5 */
+	WritePrivateProfileStringA("maps", "List", "6,25,29", ini);
+	ml_load(ini);
+	check(!ml_one && ml_list == (ML_BIT(6) | ML_BIT(25)), "newmaps: Scarcity chosen or ticked before: forgotten");
+	WritePrivateProfileStringA("maps", "One", "31", ini);
 	nm_ready = 0;
 	ml_load(ini);
 	check(ok && !ml_one && ml_list == 1u << 6, "newmaps: the choice read back; none of them when this PC cannot make them");
