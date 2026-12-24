@@ -61,12 +61,11 @@
 
 <!-- ============ NEW IN THIS VERSION ============ -->
 <section class="new wrap" id="new" aria-labelledby="new-h">
-  <h2 id="new-h">New in 2.4</h2>
+  <h2 id="new-h">New in 2.5</h2>
   <ul>
-    <li><a href="#crashes"><b>In sync from the start</b><span>Our own mistake, fixed</span></a></li>
-    <li><a href="#nukes"><b>No Armageddon, No Nukes</b><span>Two check boxes for the host</span></a></li>
-    <li><a href="#replay-bar"><b>A time bar for replays</b><span>Fast-forward to any moment</span></a></li>
-    <li><a href="#who"><b>Who is in a room</b><span>Before you join it</span></a></li>
+    <li><a href="#maps"><b>Thirteen new maps</b><span>Passes, lanes, lakes full of fish</span></a></li>
+    <li><a href="#maps"><b>For every setup</b><span>1v1 to 4v4, and free for all</span></a></li>
+    <li><a href="#crashes"><b>Teams of 2, 3 and 4</b><span>No refusal in a full room</span></a></li>
   </ul>
 </section>
 
@@ -98,12 +97,21 @@
   <article class="ft flip" id="nukes">
     <div class="tx">
       <h3>No Armageddon, No Nukes</h3>
-      <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i><i class="nw">New in 2.4</i></p>
+      <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i></p>
       <p><b>No Armageddon:</b> nukes explode as always, but they are not counted, so they never end the match for everybody.</p>
       <p><b>No Nukes:</b> nobody can research or build Nuclear Missiles and ICBMs, computer players neither. V2 Rockets and Cruise Missiles stay.</p>
       <p class="fine">Two check boxes at the bottom of the match settings, in rooms and in a Quick Battle. A room needs IRoN 2.4 or newer on every PC; until then the boxes stay grey.</p>
     </div>
     <figure><img src="img/nukes.webp" width="640" height="148" loading="lazy" alt="The check boxes at the bottom of the match settings, with No Nukes and No Armageddon ticked"></figure>
+  </article>
+
+  <article class="wide" id="maps">
+    <h3>Thirteen new maps</h3>
+    <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i><i class="nw">New in 2.5</i></p>
+    <p>A mountain range with one pass, three lanes between two teams, a lake full of fish on each side, a poor middle with the riches behind walls, or a ring of land around a volcano. They are at the end of the Map Style list, and you can tick them in the Map Pool.</p>
+    <p>In a room every player needs IRoN 2.5 or newer. If somebody doesn't have it, the match starts on one of the game's own maps that comes close. They work in a Quick Battle too.</p>
+    <figure><img src="img/maps.webp" width="1600" height="602" loading="lazy" alt="Thirteen small maps side by side: Great Divide, Hot Gates, Twin Lakes, Three Lanes, Four Duels, Land Rush, El Dorado, Mountain Fjords, Westeros, Middle-earth, Isthmus, Fjords and Ring of Fire"></figure>
+    <p class="fine">Drawn from maps the game made. Red: the players' starts, grey: mountains, dark green: woods. Every match makes a new one.</p>
   </article>
 
   <article class="ft" id="map-pool">
@@ -164,7 +172,7 @@
   <div class="also">
     <h3>Also in the lobby</h3>
     <ul>
-      <li id="who"><b>Who is in a room.</b> Rest the mouse on a room in the online list to see its players, computer players too. Names show when the host has IRoN 2.4 or newer. <i class="nw">New in 2.4</i></li>
+      <li id="who"><b>Who is in a room.</b> Rest the mouse on a room in the online list to see its players, computer players too. Names show when the host has IRoN 2.4 or newer. </li>
       <li><b>Ready-click spam ends.</b> Twelve ready toggles in five seconds and the player is removed. <i class="k k-host">you host</i></li>
       <li><b>Ghost rooms are cleared.</b> When creating a room fails but it stays listed with you as host, IRoN leaves it for you, so you can press Create again.</li>
       <li><b>No more grey after a failed join.</b> A room you couldn't join no longer leaves you greyed out in the next one.</li>
@@ -392,9 +400,10 @@
       <p class="tags"><i class="k k-you">only you need it</i></p>
       <ul class="ticks">
         <li>The freeze at start-up, before the game's window appears</li>
-        <li>An out of sync within seconds between two IRoN players: our own mistake, fixed in 2.4 <i class="nw">New in 2.4</i></li>
-        <li>The game closing when another IRoN player leaves the match, or when you do: also our own mistake, fixed in 2.4 <i class="nw">New in 2.4</i></li>
-        <li>The crash at the start after a change of monitor or resolution <i class="nw">New in 2.4</i></li>
+        <li>An out of sync within seconds between two IRoN players: our own mistake, fixed in 2.4 </li>
+        <li>The game closing when another IRoN player leaves the match, or when you do: also our own mistake, fixed in 2.4 </li>
+        <li>The crash at the start after a change of monitor or resolution </li>
+        <li>"Teams of 2", "3" and "4" refusing to start as if players were missing. Only the host needs IRoN for this <i class="nw">New in 2.5</i></li>
         <li>The crash when you quit</li>
         <li>A path check outside the map that crashed every player at the same moment</li>
         <li>An order about a building that was only half there</li>
@@ -413,7 +422,7 @@
   <article class="ft" id="replay-bar">
     <div class="tx">
       <h3>Go forward and back in a replay</h3>
-      <p class="tags"><i class="k k-you">only you need it</i><i class="nw">New in 2.4</i></p>
+      <p class="tags"><i class="k k-you">only you need it</i></p>
       <p>The playback panel has a time bar. Click or drag it to the moment you want to see. Two buttons, or Ctrl+Left and Ctrl+Right, go 30 seconds back or forward.</p>
       <p>It is a fast-forward, not a jump as in a video: a recording holds only the players' orders, so the game plays everything up to that moment, as fast as your PC can. To go back, it loads the recording again first.</p>
       <p class="fine">Expect some seconds, and half a minute or more for a long way in a big match. In battles of Conquer the World you can only go forward.</p>
@@ -488,7 +497,7 @@
 
 <footer class="wrap">
   <p class="links"><a href="https://github.com/soul-builds/RoN-Fix/releases/latest">What's new</a><a href="https://github.com/soul-builds/RoN-Fix/releases">All versions</a><a href="https://github.com/soul-builds/RoN-Fix">Source code</a><a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a></p>
-  <!-- PAGE VERSION --><p>This page describes IRoN 2.4 (23 December 2026).</p>
+  <!-- PAGE VERSION --><p>This page describes IRoN 2.5 (24 December 2026).</p>
   <p>IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers. Rise of Nations and its pictures belong to their owners. The screenshots were taken in the game with IRoN; drawings say that they are drawings.</p>
 </footer>
 
