@@ -57,6 +57,9 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 - Crashes when a login to the online service fails late, and at the start after changing the monitor or its resolution (from 2.4).
 - "Teams of 2", "Teams of 3" and "Teams of 4" sometimes refusing to start as if players were missing (from 2.5; only the host
   needs it).
+- Red shapes in unexplored land and a picture drawn too dark, both only with an interface size above normal: IRoN's own mistakes in
+  2.0 to 2.5 (fixed in 2.5.1).
+- A rare crash in the first second after starting the game (from 2.5.1).
 - Memory: lets the game use 4 GB instead of 2 GB (the same change as the well-known "4GB patch",
   which Steam updates remove).
 - Frozen players: a player whose game data stops arriving is reported as lost after 20 seconds,
