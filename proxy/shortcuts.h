@@ -35,6 +35,18 @@ static void sc_notify(const WCHAR *file)
 	if (f)
 		f(0x00002000 /* SHCNE_UPDATEITEM */, 0x0005 /* SHCNF_PATHW */, file, NULL);
 }
+/* Which icon RoN-Fix.exe carries, kept as [shortcuts] Icon in ronfix.ini: 1 = the bolted letters (up to 2.5.1), 2 = the
+ * soldiers in the sunset (from 2.5.2). Windows keeps showing the old picture of a file it has seen, so once per new icon the
+ * shell is told to forget its icons (what installers do); no shortcut is changed by that. */
+#define SC_APPICON 2
+#define SC_APPICON_TEXT L"2"
+static void sc_new_icon(void)
+{
+	HMODULE sh = LoadLibraryW(L"shell32.dll");
+	sc_notify_fn f = sh ? (sc_notify_fn)GetProcAddress(sh, "SHChangeNotify") : 0;
+	if (f)
+		f(0x08000000 /* SHCNE_ASSOCCHANGED */, 0 /* SHCNF_IDLIST */, NULL, NULL);
+}
 /* Steam's own icon for the game (or none), as opposed to one the player picked */
 static int sc_steam_icon(const WCHAR *icon)
 {

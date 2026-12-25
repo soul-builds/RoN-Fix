@@ -28,7 +28,8 @@
  * tag "[IRoN 2.2]" too, without the fonts), and the ping stands at the right edge of the name's box in its own colour: the
  * setup window draws its closed dropdowns itself (vtable +0x18C, 0x5C47C0), the text with CALL 0x50F6E0 at 0x5C54D1; there
  * lr_draw_c draws the ping with the same function, right-aligned. Where that call is not as expected, or the name leaves
- * no room, the ping follows the name as before, or is left to the help box. */
+ * no room, the ping follows the name as before, or is left to the help box. Since 2.5.2 the mark is a small Greek helmet
+ * (the new logo, 2026-12-24) in the bolt head's place. */
 
 #define LR_TEXT 128   /* characters of a row's text, the tag included */
 #define LR_LINES 4

@@ -15,7 +15,7 @@
 #include "fontmark_glyph.h"
 
 #define FM_CHAR 0xE001  /* the mark; FM_CHAR + 1..3 = the ping bars, 1 to 3 of 3 */
-#define FM_VERSION 3     /* 2: the ping bars; 3: a small bolt head, behind the names, in place of the word IRON in front of them */
+#define FM_VERSION 4     /* 2: the ping bars; 3: a small bolt head, behind the names, in place of the word IRON in front of them; 4: a helmet (the new logo) */
 #define FM_FONTS 8
 static const char *const fm_name[FM_FONTS] = {"arial", "arialbd", "arialbi", "ariali", "georgia", "georgiab", "georgiai", "georgiaz"};
 static WCHAR fm_copy[FM_FONTS][MAX_PATH + 32];
@@ -620,7 +620,7 @@ static int fm_init(const char *ini)
 	fm_next = uis_cf_more;
 	uis_cf_more = fm_redirect;
 	lr_mark = 1;
-	logline("LOBBY mark: a small bolt behind the names of IRoN players, drawn with the game's fonts (%d copies made, %d kept; "
+	logline("LOBBY mark: a small helmet behind the names of IRoN players, drawn with the game's fonts (%d copies made, %d kept; "
 	        "ronfix\\fonts; [lobby] NameMark=1)", made, kept);
 	fm_match_on = GetPrivateProfileIntA("match", "NameMark", 1, ini) && fm_match_install();
 	logline(fm_match_on ? "MATCH mark: also behind IRoN players' names in a match, where the game only draws them ([match] NameMark=1)"

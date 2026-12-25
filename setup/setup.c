@@ -734,7 +734,9 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 		shortcut(copy_to, 0);
 		sc_all(copy_to, 1); /* Steam's shortcuts to the game show IRoN's icon (proxy/shortcuts.h) */
 		path(p, dir, L"ronfix.ini");
-		WritePrivateProfileStringW(L"shortcuts", L"Icon", L"1", p); /* done: the updater leaves them alone */
+		if ((int)GetPrivateProfileIntW(L"shortcuts", L"Icon", 0, p) < SC_APPICON)
+			sc_new_icon(); /* an older IRoN's icon was here: Windows would go on showing it */
+		WritePrivateProfileStringW(L"shortcuts", L"Icon", SC_APPICON_TEXT, p); /* done: the updater leaves them alone */
 	}
 	path(p, dir, L"ronfix\\version.txt");
 	char v[64];

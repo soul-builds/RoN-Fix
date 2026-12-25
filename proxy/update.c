@@ -1038,15 +1038,18 @@ static int upload_logs(void)
 
 /* ------------------------------------------------------------------ Steam's shortcuts get IRoN's icon (shortcuts.h)
  * Once, for players who only ever update and so never run the setup again; the setup does it on Install and writes
- * the same mark ([shortcuts] Icon=1), so a player who changes the icon back later keeps it. */
+ * the same mark ([shortcuts] Icon, SC_APPICON), so a player who changes the icon back later keeps it. After an update that
+ * brings a new icon, the shell only gets told to draw it (sc_new_icon). */
 static int shortcuts_once(void)
 {
 	WCHAR app[MAX_PATH];
-	if (GetPrivateProfileIntW(L"shortcuts", L"Icon", 0, ini) || !wjoin(app, MAX_PATH, gdir, SC_APP, 0) ||
+	int seen = (int)GetPrivateProfileIntW(L"shortcuts", L"Icon", 0, ini);
+	if (seen >= SC_APPICON || !wjoin(app, MAX_PATH, gdir, SC_APP, 0) ||
 	    GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES)
 		return -1;
-	int n = sc_all(app, 1);
-	WritePrivateProfileStringW(L"shortcuts", L"Icon", L"1", ini);
+	int n = seen ? 0 : sc_all(app, 1);
+	WritePrivateProfileStringW(L"shortcuts", L"Icon", SC_APPICON_TEXT, ini);
+	sc_new_icon();
 	if (n)
 		ulogf("%d of Steam's shortcuts to the game now show IRoN's icon (the old icon is kept in each shortcut for Restore)", n);
 	return n;

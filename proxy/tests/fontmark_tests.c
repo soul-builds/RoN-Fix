@@ -112,7 +112,7 @@ static __attribute__((noinline)) void test_fontmark(void)
 		goto done;
 	}
 	int r1 = fm_init(ini) == 1 && fm_ready == FM_FONTS && lr_mark == 1 && uis_cf_more == fm_redirect &&
-	         count_of("LOBBY mark: a small bolt behind the names of IRoN players, drawn with the game's fonts (8 copies made, 0 kept") == 1;
+	         count_of("LOBBY mark: a small helmet behind the names of IRoN players, drawn with the game's fonts (8 copies made, 0 kept") == 1;
 	uis_cf_more = 0, lr_mark = 0;
 	cap_clear();
 	int r2 = fm_init(ini) == 1 && count_of("(0 copies made, 8 kept") == 1;

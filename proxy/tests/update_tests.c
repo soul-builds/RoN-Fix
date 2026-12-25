@@ -710,6 +710,23 @@ static void test_shortcuts(void)
 	      "shortcuts: Restore puts Steam's icon back exactly and removes IRoN's note; the rest of the file is untouched");
 	check(sc_folder(dir, 0, moved) == 0 && sc_val_is(c, L"InternetShortcut", L"IconFile", L"D:\\My icons\\castle.ico"),
 	      "shortcuts: Restore leaves shortcuts IRoN never changed alone");
+	/* an update that brings a new icon: noted once, no shortcut touched (seen = 1 never reaches sc_all) */
+	static WCHAR old_gdir[MAX_PATH], old_ini[MAX_PATH], f[MAX_PATH];
+	lstrcpyW(old_gdir, gdir), lstrcpyW(old_ini, ini);
+	wjoin(gdir, MAX_PATH, dir, L"\\", 0);
+	wjoin(ini, MAX_PATH, gdir, L"ronfix.ini", 0);
+	wjoin(f, MAX_PATH, gdir, L"ronfix", 0);
+	CreateDirectoryW(f, NULL);
+	wjoin(f, MAX_PATH, gdir, SC_APP, 0);
+	write_file(f, "app", 3);
+	WritePrivateProfileStringW(L"shortcuts", L"Icon", L"1", ini);
+	int once = shortcuts_once(), again = shortcuts_once();
+	check(once == 0 && again == -1 && sc_val_is(ini, L"shortcuts", L"Icon", L"2"),
+	      "shortcuts: after an update with a new icon Windows is told once to draw it, no shortcut is changed");
+	DeleteFileW(f), DeleteFileW(ini);
+	wjoin(f, MAX_PATH, gdir, L"ronfix", 0);
+	RemoveDirectoryW(f);
+	lstrcpyW(gdir, old_gdir), lstrcpyW(ini, old_ini);
 	DeleteFileW(a), DeleteFileW(b), DeleteFileW(c);
 	RemoveDirectoryW(dir);
 }
