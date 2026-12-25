@@ -81,7 +81,7 @@ as the original. If it still won't start, use Steam's *Verify integrity of game 
 
 Only the host needs IRoN for these; everyone else simply sees the player leave.
 
-In every lobby (from 2.2), on your screen only: a small bolt stands behind the name of every player who has IRoN, and at the
+In every lobby (from 2.2), on your screen only: a small helmet stands behind the name of every player who has IRoN, and at the
 right edge of the row your Steam ping to that player, as signal bars and in milliseconds. With the mouse on a name, the
 game's help box gives his IRoN version, Steam level and multiplayer games played and won, unless he hides them on Steam.
 
