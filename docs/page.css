@@ -22,9 +22,9 @@ h4 { font: 700 19px/1.25 var(--head); }
 
 /* ---- first screen ---- */
 .hero { position: relative; isolation: isolate; display: flex; flex-direction: column; min-height: min(820px, 92svh); overflow: hidden; border-bottom: 1px solid #000; }
-.hero-pic { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; }
+.hero-pic { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 82%; }
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1;
-  background: linear-gradient(90deg, #0c1013f2 0, #0c1013d9 30%, #0c101366 56%, #0c101300 76%), linear-gradient(0deg, #0c1013b3 0, #0c101300 32%), linear-gradient(180deg, #0c1013a6 0, #0c101300 18%); }
+  background: linear-gradient(90deg, #0c1013e6 0, #0c1013cc 30%, #0c101373 48%, #0c101300 62%), linear-gradient(0deg, #0c1013b3 0, #0c101300 32%), linear-gradient(180deg, #0c1013a6 0, #0c101300 18%); }
 .bar { display: flex; flex-wrap: wrap; gap: 4px 26px; padding: 16px max(5vw, 18px); font-weight: 600; font-size: 16px; }
 .bar a { color: #fff; text-decoration: none; padding: 8px 0; text-shadow: 0 1px 3px #000; }
 .bar a:hover { text-decoration: underline; text-underline-offset: 5px; }
@@ -207,7 +207,7 @@ footer p + p { margin-top: 10px; max-width: 90ch; }
 }
 @media (max-width: 700px) {
   .hero { min-height: 0; }
-  .hero-pic { height: 330px; }
+  .hero-pic { height: 330px; object-position: 50% 50%; }
   .hero::before { height: 331px; bottom: auto; background: linear-gradient(0deg, #14181c 0, #14181c00 46%), linear-gradient(180deg, #0c1013b3 0, #0c101300 26%); }
   .bar { gap: 0 20px; font-size: 15px; padding-block: 10px; }
   .bar a:last-child { display: none; } /* GitHub: also in the footer */
