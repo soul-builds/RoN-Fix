@@ -93,6 +93,156 @@ static void test_uis_engine(void)
 	check(r3 == 44 && ut_rel_calls == 1, "ui scale: a call moved into the stub still reaches its target (rel32 re-aimed)");
 }
 
+/* ---------------------------------------------------------------- hooks while other threads run (the start-up crash of 2026-12-24)
+ * Windows' own CreateFileW is hooked in this process while threads open files without a pause, as the game's and Windows' own
+ * threads do at the start. A thread that jumps into the stub block while it may not be executed is caught, counted and sent on,
+ * so the old code fails this test instead of ending the process. */
+#define UT_RT_N 4
+static volatile LONG ut_rt_stop, ut_rt_noexec, ut_rt_bad, ut_rt_torn;
+static volatile LONG ut_rt_opens[UT_RT_N];
+static WCHAR ut_rt_file[MAX_PATH];
+static LONG CALLBACK ut_rt_fault(EXCEPTION_POINTERS *x)
+{
+	const EXCEPTION_RECORD *r = x->ExceptionRecord;
+	if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->ExceptionInformation[0] != 8 ||
+	    r->ExceptionInformation[1] - (DWORD)uis_blk >= UIS_BLK)
+		return EXCEPTION_CONTINUE_SEARCH;
+	InterlockedIncrement(&ut_rt_noexec);
+	Sleep(0);
+	return EXCEPTION_CONTINUE_EXECUTION; /* tried again, until the block may be executed */
+}
+static DWORD WINAPI ut_rt_open(void *k)
+{
+	for (int i = 0; !ut_rt_stop; i++) {
+		/* mostly a name that fails before Windows looks at the disk: the function's start as often as possible */
+		HANDLE f = CreateFileW(i & 63 ? L"" : ut_rt_file, GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL);
+		if ((f == INVALID_HANDLE_VALUE) != !!(i & 63))
+			InterlockedIncrement(&ut_rt_bad);
+		if (f != INVALID_HANDLE_VALUE)
+			CloseHandle(f);
+		ut_rt_opens[(int)k]++;
+	}
+	return 0;
+}
+/* every thread has left the call it was in */
+static void ut_rt_pass(void)
+{
+	for (int k = 0; k < UT_RT_N; k++)
+		for (LONG n = ut_rt_opens[k]; ut_rt_opens[k] - n < 2;)
+			Sleep(0);
+}
+static void ut_cf_off(unsigned char *cf, const unsigned char *was) /* was: the 5 bytes in front of the function and its first 5 */
+{
+	write_code(cf, was + 5, cf[0] == 0xE9 ? 5 : 2);
+	ut_rt_pass();
+	write_code(cf - 5, was, 5);
+	uis_cf_on = 0;
+}
+static unsigned char *ut_rt_at;
+static unsigned long long ut_rt_read(void)
+{
+	unsigned long long v;
+	__asm__ volatile("movq (%1), %%xmm0\n\tmovq %%xmm0, %0" : "=m"(v) : "r"(ut_rt_at) : "xmm0", "memory");
+	return v;
+}
+static DWORD WINAPI ut_rt_look(void *two)
+{
+	while (!ut_rt_stop) {
+		unsigned long long v = ut_rt_read();
+		if (v != ((unsigned long long *)two)[0] && v != ((unsigned long long *)two)[1])
+			InterlockedIncrement(&ut_rt_torn);
+	}
+	return 0;
+}
+static void test_uis_threads(void)
+{
+	/* write_code: another thread sees the old bytes or the new ones (a jump, a pointer, 8 bytes; also not aligned) */
+	static const struct { int at, n; } spot[5] = {{0x400, 5}, {0x40c, 4}, {0x413, 5}, {0x420, 8}, {0x432, 2}};
+	static const unsigned char a[8] = {0x8b, 0xff, 0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8}, b[8] = {0xe9, 0x11, 0x22, 0x33, 0x44, 0x90, 0x90, 0x90};
+	int torn = 0, right = 1;
+	for (int i = 0; i < 5; i++) {
+		unsigned long long two[2];
+		unsigned char *p = ut_code + spot[i].at;
+		DWORD id, t0;
+		ut_put(p - 8, "a1a2a3a4a5a6a7a8" "8bff558bec83e4f8" "b1b2b3b4b5b6b7b8");
+		ut_rt_at = p, two[0] = ut_rt_read(), two[1] = two[0];
+		for (int k = 0; k < spot[i].n; k++)
+			((volatile unsigned char *)&two[1])[k] = b[k];
+		ut_rt_stop = 0, ut_rt_torn = 0;
+		HANDLE t = CreateThread(NULL, 0, ut_rt_look, two, 0, &id);
+		for (t0 = GetTickCount(); GetTickCount() - t0 < 60;)
+			right &= write_code(p, b, spot[i].n) && ut_rt_read() == two[1] && write_code(p, a, spot[i].n) && ut_rt_read() == two[0];
+		ut_rt_stop = 1;
+		WaitForSingleObject(t, INFINITE), CloseHandle(t);
+		torn += ut_rt_torn != 0;
+		right &= bytes_are(p - 8, "a1a2a3a4a5a6a7a8" "8bff558bec83e4f8" "b1b2b3b4b5b6b7b8");
+	}
+	check(right && !torn, "hooks and threads: a patch goes in as one write: other threads never see half of it, the bytes beside it stay");
+	/* longer than 8 bytes, at the end of a page: only what was asked for */
+	static const unsigned char l[11] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+	unsigned char *two_pages = VirtualAlloc(0, 8192, MEM_RESERVE, PAGE_NOACCESS), *e;
+	VirtualAlloc(two_pages, 4096, MEM_COMMIT, PAGE_EXECUTE_READ);
+	e = two_pages + 4096;
+	int l1 = write_code(e - 11, l, 11) && bytes_are(e - 12, "000102030405060708090a0b"), l2 = write_code(e - 4, a, 4) && bytes_are(e - 5, "078bff558b"),
+	    l3 = write_code(e - 1, l, 1) && bytes_are(e - 5, "078bff5501");
+	MEMORY_BASIC_INFORMATION mi;
+	VirtualQuery(two_pages, &mi, sizeof mi);
+	check(l1 && l2 && l3 && mi.Protect == PAGE_EXECUTE_READ, "hooks and threads: long patches and patches at a page's end; the page's protection is put back");
+	VirtualFree(two_pages, 0, MEM_RELEASE);
+
+	unsigned char *cf = uis_cf_place(), was[10], *f = ut_code + 0x500;
+	int inside = cf != 0;
+	check(inside, "hooks and threads: Windows' CreateFileW has the start the hook expects");
+	if (!cf)
+		return;
+	for (int i = 0; i < 10; i++)
+		((volatile unsigned char *)was)[i] = cf[i - 5];
+	HANDLE t[UT_RT_N];
+	DWORD id, t0;
+	GetSystemDirectoryW(ut_rt_file, MAX_PATH - 20);
+	lstrcatW(ut_rt_file, L"\\kernel32.dll");
+	void *veh = AddVectoredExceptionHandler(1, ut_rt_fault);
+	ut_rt_stop = 0, ut_rt_noexec = 0, ut_rt_bad = 0;
+	for (int k = 0; k < UT_RT_N; k++)
+		t[k] = CreateThread(NULL, 0, ut_rt_open, (void *)k, 0, &id);
+	ut_rt_pass();
+	int cf_mark = uis_used, on = uis_cf_attach(), mark = uis_used, n = 0, ok = 1;
+	if (bytes_are(was, "cccccccccc") || bytes_are(was, "9090909090")) /* (else there is no room for it in this Windows) */
+		check(on && bytes_are(cf, "ebf9558bec") && cf[-5] == 0xE9,
+		      "hooks and threads: a thread behind CreateFileW's first instruction finds the rest of the function untouched");
+	DWORD calls = uis_h_cf.calls;
+	static struct uis_hook h = {"later", 0, 0, 0, 0};
+	for (t0 = GetTickCount(); GetTickCount() - t0 < 400; n++) { /* what the rest of the start does: more hooks into the same block */
+		uis_used = mark;
+		ut_put(f, "558bec83ec10");
+		ok &= uis_attach(&h, f, "558bec83ec10", 6, -1);
+	}
+	ut_rt_pass();
+	char s[200];
+	wsprintfA(s, "hooks and threads: %d hooks go in while %d threads open files through the CreateFileW hook: %d jumped into a block that could not be executed",
+	          n, UT_RT_N, (int)ut_rt_noexec);
+	check(on && ok && uis_h_cf.calls > calls && !ut_rt_noexec && !ut_rt_bad, s);
+	if (!ut_rt_noexec) { /* the jump itself, again and again, with threads anywhere in the function's first instructions */
+		for (n = 0, t0 = GetTickCount(); GetTickCount() - t0 < 600; n++) {
+			ut_cf_off(cf, was);
+			uis_used = cf_mark; /* the same stub at the same place: a thread still in it finds the same bytes */
+			ok &= uis_cf_attach();
+		}
+		ut_rt_pass();
+		wsprintfA(s, "hooks and threads: the CreateFileW hook goes in %d times while the threads run through the function", n);
+		check(ok && !ut_rt_noexec && !ut_rt_bad, s);
+	}
+	ut_cf_off(cf, was);
+	ut_rt_stop = 1;
+	for (int k = 0; k < UT_RT_N; k++)
+		WaitForSingleObject(t[k], INFINITE), CloseHandle(t[k]);
+	RemoveVectoredExceptionHandler(veh);
+	for (int i = 0; i < 10; i++)
+		inside &= cf[i - 5] == was[i];
+	check(inside, "hooks and threads: Windows' function is as it was after the test");
+	uis_used = mark;
+}
+
 /* ---------------------------------------------------------------- scale rule, setting, arithmetic */
 static void test_uis_rule(void)
 {
@@ -234,6 +384,9 @@ static void ut_make_d3d(void)
 	static const DWORD q[8] = {0x1002c44e, 0x1002c470, 0x1002c4a5, 0x1002c4b2, 0x1002c4da, 0x1002c505, 0x1002c528, 0x1002c53a};
 	for (int i = 0; i < 8; i++)
 		ut_put(UT_D(q[i]), i & 1 ? "f30f598954030000" : "f30f599150030000"); /* xmm1,[ecx+0x354] / xmm2,[ecx+0x350] */
+	ut_put(UT_D(0x10044e03), "8b81f8020000992bc2d1f8668945f68b81fc020000992bc2d1f8668945fa8b01");
+	ut_put(UT_D(0x10044b43), "c745f4000000028b0d00000000c745f8000000028b013d");
+	*(void **)UT_D(0x10044b4c) = (void *)UT_D(0x100fb3a0);
 	*(float *)UT_D(0x100e81e8) = 0.5f;
 	ut_put(UT_D(0x10038362), "f30f5ed085f67e");
 	static const DWORD subs[12] = {0x100384d5, 0x100384e9, 0x1003853c, 0x10038589, 0x10038ba3, 0x10038c27,
@@ -284,6 +437,21 @@ static void test_uis_d3d(void)
 	int g = bytes_are(UT_D(0x10029c85), "8a55d48b4b14") && bytes_are(UT_D(0x10028c5b), "660f7ec7") && bytes_are(UT_D(0x10028cac), "0f1f00") &&
 	        bytes_are(UT_D(0x10029178), "660f7ec1") && bytes_are(UT_D(0x1002922a), "0f1f00");
 	int p = *(void **)UT_D(0x100c4018) == (void *)uis_compile && uis_compile_orig == (uis_compile_fn)ut_compile0;
+	check(bytes_are(UT_D(0x10044e03), "8b8160030000992bc2d1f8668945f68b8164030000992bc2d1f8668945fa8b01"),
+	      "ui scale: U: the glow's two blur passes take half the logical size, nothing else in them changes");
+	check(UT_D(0x10044b43)[0] == 0xa1 && *(DWORD **)UT_D(0x10044b44) == &uis_f.light && bytes_are(UT_D(0x10044b48), "8945f48945f88b0d") &&
+	          *(void **)UT_D(0x10044b50) == (void *)UT_D(0x100fb3a0) && bytes_are(UT_D(0x10044b54), "0f1f008b013d"),
+	      "ui scale: E: the brightness pass reads its size from IRoN, the same registers and places after it");
+	{
+		static const float ss[5] = {1, 1.25f, 1.5f, 1.75f, 2};
+		static const DWORD want[5] = {512, 410, 342, 293, 256};
+		float keep = uis_session;
+		int ok = 1;
+		for (int i = 0; i < 5; i++)
+			uis_session = ss[i], uis_changed(), ok &= uis_f.light == want[i] << 16;
+		uis_session = keep, uis_changed();
+		check(ok, "ui scale: E: 512 / S, rounded up, at every size");
+	}
 	check(q && v && g && p, "ui scale: Q's and V's operands read IRoN's factors (same xmm register), G's edits and swaps, P's import slot");
 
 	/* refusals: another build; W's bytes changed (nothing written, the setting off) */
@@ -306,7 +474,7 @@ static void test_uis_d3d(void)
 	uis_want = 1, uis_need_d3d = 1, uis_d3d_state = 0;
 	cap_clear();
 	uis_d3d_loaded((HMODULE)ut_d3d);
-	int r3 = count_of("R OFF, T on, Q OFF") == 1 && UT_D(0x1001ff80)[0] == 0x55 && UT_D(0x1002c44e)[4] == 0x50;
+	int r3 = count_of("G on, U on") == 1 && count_of("R OFF, T on, Q OFF") == 1 && UT_D(0x1001ff80)[0] == 0x55 && UT_D(0x1002c44e)[4] == 0x50;
 	check(r3, "ui scale: a part whose bytes differ stays off alone (R both places, Q all eight), the others go in");
 
 	/* the patched image again for the handlers */
@@ -1085,6 +1253,7 @@ static void test_uis_options(void)
 static void test_uiscale(void)
 {
 	test_uis_engine();
+	test_uis_threads();
 	test_uis_rule();
 	test_uis_shader();
 	test_uis_d3d();

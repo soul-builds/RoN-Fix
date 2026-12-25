@@ -10,7 +10,7 @@
  * screen (letters per part as in the prototype):
  *   W window creation, A resolution apply (+ size guard on d3dgl's three logical-size writers), R render targets,
  *   T queued-text flush, Q buffer fills, L hairlines, V building pictures in d3dgl, P texel-centre lookups in
- *   ps_global.hlsl, G sharp text;
+ *   ps_global.hlsl, G sharp text, U the glow (Bloom) at its right size, E the brightness measured on the whole picture;
  *   in the exe: C nine layout reads logical, Z three world reads physical, B billboard factors, K city pictures,
  *   D sprite doobers, H window clip rects, M box-select margin, I click / drag thresholds, O drag-box shadow.
  * S takes quarter steps from 1.25 while the logical screen stays >= 1920 x 1080, else a whole number (else 1 = off): a
@@ -45,8 +45,9 @@ static struct {
 	float quad_x, quad_y; /* Q: 1.0 while on, else d3dgl's scale */
 	float sprite_s, sprite_half; /* V: S, 0.5/S */
 	float k1024;          /* G: 1024.0 */
+	DWORD light;          /* E: 0 and 512 / S as two shorts */
 	int drag_div;         /* I: round(S x 256) */
-} uis_f = {1, 1, 1, -30, 30, 1, 1, 1, 0.5f, 1024, 256};
+} uis_f = {1, 1, 1, -30, 30, 1, 1, 1, 0.5f, 1024, 0x02000000, 256};
 static unsigned char *uis_shadow_at[4]; /* O: the four lea reg,[reg+1] */
 static int uis_shadow_on = 1;
 
@@ -129,7 +130,9 @@ static void uis_fmt(char *out, float v)
 		wsprintfA(out, "%d.%02d", c / 100, c % 100);
 }
 
-/* ------------------------------------------------------------------ code block for stubs (RW while writing, RX after) */
+/* ------------------------------------------------------------------ code block for stubs
+ * Executable also while a stub is added: any thread may be in the CreateFileW stub at any moment (one start in 34 of a test copy
+ * died there, 2026-12-24, when the block was only readable and writable meanwhile). */
 #define UIS_BLK 0x10000
 static unsigned char *uis_blk;
 static int uis_used, uis_blk_bad;
@@ -137,8 +140,8 @@ static int uis_open(void)
 {
 	DWORD o;
 	if (!uis_blk)
-		uis_blk = VirtualAlloc(0, UIS_BLK, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-	return uis_blk && VirtualProtect(uis_blk, UIS_BLK, PAGE_READWRITE, &o);
+		uis_blk = VirtualAlloc(0, UIS_BLK, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+	return uis_blk && VirtualProtect(uis_blk, UIS_BLK, PAGE_EXECUTE_READWRITE, &o);
 }
 static void uis_close(void)
 {
@@ -259,12 +262,9 @@ static int uis_thunk(void)
 	return !uis_blk_bad;
 }
 
-/* hook at p: the first n bytes are `expect` (hex, at least n bytes) and are moved to the stub; rel_at = offset of an
- * E8/E9 rel32 among them (-1 none). 1 = hooked */
-static int uis_attach(struct uis_hook *h, unsigned char *p, const char *expect, int n, int rel_at)
+/* the stub of a hook at p, complete, its first n bytes moved into it; 0 = none */
+static unsigned char *uis_stub(struct uis_hook *h, unsigned char *p, int n, int rel_at)
 {
-	if (!bytes_are(p, expect) || n < 5 || n > 15)
-		return 0;
 	if (h->leave && !uis_thunk())
 		return 0;
 	if (!uis_open())
@@ -293,9 +293,14 @@ static int uis_attach(struct uis_hook *h, unsigned char *p, const char *expect, 
 	}
 	uis_rel(0xE9, p + n);
 	uis_close();
-	if (uis_blk_bad)
-		return 0;
-	return uis_jmp_at(p, stub, n);
+	return uis_blk_bad ? 0 : stub;
+}
+/* hook at p: the first n bytes are `expect` (hex, at least n bytes) and are moved to the stub; rel_at = offset of an
+ * E8/E9 rel32 among them (-1 none). 1 = hooked */
+static int uis_attach(struct uis_hook *h, unsigned char *p, const char *expect, int n, int rel_at)
+{
+	unsigned char *stub = bytes_are(p, expect) && n >= 5 && n <= 15 ? uis_stub(h, p, n, rel_at) : 0;
+	return stub && uis_jmp_at(p, stub, n);
 }
 
 /* ------------------------------------------------------------------ the scale changed: everything native code reads */
@@ -312,6 +317,8 @@ static void uis_changed(void)
 	uis_f.tol_lo = -30.0f / s, uis_f.tol_hi = 30.0f / s;
 	uis_f.sprite_s = s, uis_f.sprite_half = 0.5f / s;
 	uis_f.drag_div = (int)(s * 256.0f + 0.5f);
+	int l = (int)(512.0f / s);
+	uis_f.light = (DWORD)((float)l * s < 512.0f ? l + 1 : l) << 16; /* rounded up: the whole small picture is filled */
 	int want = s > 1 ? 0 : 1;
 	if (uis_shadow_at[0] && want != uis_shadow_on) {
 		unsigned char b = (unsigned char)want;
@@ -1567,9 +1574,14 @@ static int uis_cf_attach(void)
 	unsigned char *cf = uis_cf_on ? 0 : uis_cf_place();
 	if (uis_cf_on || !cf)
 		return uis_cf_on;
-	char hk[16]; /* 10 hex digits and the end: an 8-byte buffer here overran into cf (crash at start-up, 2026-12-04) */
-	lstrcpyA(hk, "8bff558bec");
-	uis_cf_on = uis_attach(&uis_h_cf, cf, hk, 5, -1);
+	/* Another thread may stand between the three instructions of the first five bytes, and would go on in the middle of a jump
+	 * written over them. Windows leaves room for exactly this: the jump goes into the five filler bytes in front of the function,
+	 * then a short jump to it takes the place of the first instruction (mov edi,edi, two bytes) alone. */
+	if (bytes_are(cf - 5, "cccccccccc") || bytes_are(cf - 5, "9090909090")) {
+		unsigned char *stub = uis_stub(&uis_h_cf, cf, 2, -1);
+		uis_cf_on = stub && uis_jmp_at(cf - 5, stub, 5) && write_code(cf, (const unsigned char *)"\xeb\xf9", 2);
+	} else
+		uis_cf_on = uis_attach(&uis_h_cf, cf, "8bff558bec", 5, -1);
 	return uis_cf_on;
 }
 /* at start-up (exe parts): 1 = the dropdowns are in */
@@ -1616,6 +1628,32 @@ static int uis_patch_q(void)
 		write_code(b, c, 8);
 	}
 	return 1;
+}
+
+/* U: the glow (the game's Bloom option, C_blur_two_pass_setup 0x10044DE0) is blurred in two passes over half the screen, and the picture
+ * is then put together from exactly that half. The passes asked for half the physical size, which the viewport function multiplies
+ * by S: with Bloom on, the glow came out S x S times too large, outlines of the cities' bright ground where no city was (found by a player at
+ * 1.25, 2026-12-24). Half the logical size instead; the same number at S = 1 */
+static int uis_patch_u(void)
+{
+	unsigned char *w = UIS_D3(0x10044e03), *h = UIS_D3(0x10044e12);
+	if (!bytes_are(w, "8b81f8020000992bc2d1f8668945f6") || !bytes_are(h, "8b81fc020000992bc2d1f8668945fa"))
+		return 0;
+	return uis_put32(w + 2, 0x360) && uis_put32(h + 2, 0x364);
+}
+
+/* E: the game measures how bright the picture is in a small one of 512 x 512 (D3D11ToneMapper::do_luminance 0x10044B30) and draws everything
+ * lighter or darker by it. The viewport function multiplied those 512 by S as well, so only the top left of the screen was measured (at 2: a
+ * quarter of it): with bright land there, everything was drawn darker than at the normal size (2026-12-25). 512 / S instead, for x and y:
+ * mov eax,[light]; mov [ebp-0Ch],eax; mov [ebp-8],eax; mov ecx,[d3d_sys]; a nop (eax is written again right after) */
+static int uis_patch_e(void)
+{
+	unsigned char *p = UIS_D3(0x10044b43), c[20] = {0xa1, 0, 0, 0, 0, 0x89, 0x45, 0xf4, 0x89, 0x45, 0xf8, 0x8b, 0x0d, 0, 0, 0, 0, 0x0f, 0x1f, 0x00};
+	if (!bytes_are(p, "c745f4000000028b0d") || *(void **)(p + 9) != (void *)UIS_D3(UIS_SYS) || !bytes_are(p + 13, "c745f8000000028b013d"))
+		return 0;
+	*(DWORD **)(c + 1) = &uis_f.light;
+	*(void **)(c + 13) = (void *)UIS_D3(UIS_SYS);
+	return write_code(p, c, 20);
 }
 
 /* V: the sprite copy chosen at the physical zoom; minify test and half-pixel offsets at 0.5 / S */
@@ -1725,6 +1763,7 @@ static void uis_d3d_parts(void)
 	int q = uis_patch_q();
 	int l = uis_attach(&uis_h_quad, UIS_D3(0x100327b0), "558bec6aff68", 5, -1);
 	int v = uis_patch_v();
+	int u = uis_patch_u(), e = uis_patch_e();
 	int p = 0;
 	void **iat = (void **)UIS_D3(0x100c4018), *cur = 0;
 	if (safe_read(iat, &cur, 4) && cur) {
@@ -1734,8 +1773,8 @@ static void uis_d3d_parts(void)
 	}
 	int gl = uis_patch_g() && uis_attach(&uis_h_font, UIS_D3(0x10026c10), "558bec6aff68", 5, -1);
 	int x = uis_x_install();
-	logline("UISCALE d3dgl.dll patched: W A on; size guard %d/3, R %s, T %s, Q %s, L %s, V %s, P %s, G %s", g, r ? "on" : "OFF",
-	        t ? "on" : "OFF", q ? "on" : "OFF", l ? "on" : "OFF", v ? "on" : "OFF", p ? "on" : "OFF", gl ? "on" : "OFF");
+	logline("UISCALE d3dgl.dll patched: W A on; size guard %d/3, R %s, T %s, Q %s, L %s, V %s, P %s, G %s, U %s, E %s", g, r ? "on" : "OFF",
+	        t ? "on" : "OFF", q ? "on" : "OFF", l ? "on" : "OFF", v ? "on" : "OFF", p ? "on" : "OFF", gl ? "on" : "OFF", u ? "on" : "OFF", e ? "on" : "OFF");
 	if (x)
 		logline("UISCALE X: the art pack's %d sheets are used at 2x", uis_x_n);
 	else

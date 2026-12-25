@@ -495,6 +495,7 @@ static void *THISCALL c_lobby_set_text(void *field, void *src)
 	return ((assign_fn)wstr_assign_orig)(field, src);
 }
 
+static int write_jmp(unsigned char *p, void *to, int total);
 /* Replace a whole exe function with ours: write "JMP fn" over its first 5 bytes, only if its
  * first bytes are exactly `expect` (the known build, nobody else's patch). No trampoline: the
  * replacement reimplements the function completely. */
@@ -504,14 +505,7 @@ static int patch_jmp(unsigned rva, const unsigned char *expect, unsigned n, void
 	for (unsigned i = 0; i < n; i++)
 		if (p[i] != expect[i])
 			return 0;
-	DWORD old;
-	if (!VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &old))
-		return 0;
-	p[0] = 0xE9;
-	*(int *)(p + 1) = (int)((unsigned char *)fn - (p + 5));
-	VirtualProtect(p, 5, old, &old);
-	FlushInstructionCache(GetCurrentProcess(), p, 5);
-	return 1;
+	return write_jmp(p, fn, 5);
 }
 
 /* fix D: recording crash of 2026-10-12 (reverse/crash-dssl.md). The GPU driver reset
@@ -3030,11 +3024,23 @@ static int bytes_are(const unsigned char *p, const char *hex)
 	}
 	return 1;
 }
+/* The first 8 bytes go in as one write: another thread that runs or reads this place sees the old bytes or the new ones, never a
+ * mix (kernelbase's CreateFileW, import slots and tables; one byte at a time until 2026-12-24). Of a longer patch the rest follows:
+ * behind a jump nobody gets there any more. (volatile: no memcpy without the C runtime) */
 static int write_code(unsigned char *p, const unsigned char *src, int n)
 {
 	DWORD old;
+	int k = n < 8 ? n : 8;
+	/* the aligned 8 bytes when p's own lie in them, so never over into a page that was not asked for; else 8 from p on */
+	unsigned char *q = ((DWORD)p & 7) + k <= 8 ? (unsigned char *)((DWORD)p & ~7u) : p;
+	LONGLONG was, now;
 	if (!VirtualProtect(p, n, PAGE_EXECUTE_READWRITE, &old)) return 0;
-	for (int i = 0; i < n; i++) ((volatile unsigned char *)p)[i] = src[i]; /* (volatile: no memcpy without the C runtime) */
+	do {
+		for (int i = 0; i < 8; i++) ((volatile unsigned char *)&was)[i] = ((volatile unsigned char *)q)[i];
+		now = was;
+		for (int i = 0; i < k; i++) ((volatile unsigned char *)&now)[p - q + i] = src[i];
+	} while (InterlockedCompareExchange64((volatile LONGLONG *)q, now, was) != was);
+	for (int i = k; i < n; i++) ((volatile unsigned char *)p)[i] = src[i];
 	VirtualProtect(p, n, old, &old);
 	FlushInstructionCache(GetCurrentProcess(), p, n);
 	return 1;
