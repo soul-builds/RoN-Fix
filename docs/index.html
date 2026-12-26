@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IRoN – the unofficial patch for Rise of Nations: Extended Edition</title>
-<meta name="description" content="Download IRoN, the free unofficial patch for Rise of Nations: Extended Edition on Steam: fewer crashes, matches that keep going, random that is really random, a map pool and bans for hosts, a bigger interface and a sharper picture.">
-<meta name="theme-color" content="#14181c">
+<meta name="description" content="Download IRoN, the free unofficial patch for Rise of Nations: Extended Edition on Steam: thirteen new maps, fewer crashes, matches that keep going, random that is really random, a map pool and bans for hosts, a bigger interface and a sharper picture.">
+<meta name="theme-color" content="#110907">
+<meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://soul-builds.github.io/RoN-Fix/">
 <meta property="og:title" content="IRoN – the unofficial patch for Rise of Nations: Extended Edition">
-<meta property="og:description" content="Fewer crashes, matches that keep going, tools for hosts and a sharper game. Free, and installs in about a minute.">
+<meta property="og:description" content="Thirteen new maps, fewer crashes, matches that keep going and tools for hosts. Free, and installs in about a minute.">
 <meta property="og:image" content="https://soul-builds.github.io/RoN-Fix/img/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
@@ -19,34 +20,49 @@
 <!--
   HOW TO UPDATE THIS PAGE FOR A RELEASE
     1. The news strip: replace its links with this release's news.     search: NEW IN THIS VERSION
-    2. Features: one <article class="ft"> each, all in one block.      search: FEATURES START
+    2. Features: one <article class="ft"> each.                        search: FEATURES START
        Copy one, change its id, heading, tags, text and picture. Move the "New in x.y" tag to this release's features.
+       class "half" = two side by side on a wide screen, "wide" = text beside the picture, "full" = the whole width.
        Small things without a picture are one <li> in that group's "Also" list.
-    3. The version the page describes: one line in the footer.         search: PAGE VERSION
-  The download button and its version and size come from GitHub by themselves.
+    3. Fixed bugs: one <li> each, newest first in its group.           search: BUGS START
+       Copy one: what the player saw, when, whose bug (own = IRoN's own), who needs IRoN, the version everyone got it in.
+       The numbers count themselves; page_check.py says when a number written in the page is out of date.
+    4. The version the page describes: one line in the footer.         search: PAGE VERSION
+    5. A new or changed section title: python -I tools\page_titles.py draws it in the letters of IRON.
+  The download button's version and size, and the test box, come from GitHub by themselves.
+  Pictures: python -I tools\page_images.py --list. -s is the phone's picture, -m the one for ordinary screens. No other player's name in any.
+  Before it goes out: python -I tools\page_check.py must end with ALL GOOD, then look at its pictures.
   Tags: k-you = only the reader needs IRoN, k-host = when the reader hosts, k-all = when every player has IRoN.
 -->
 
 <header class="hero" id="top">
   <picture>
-    <source media="(max-width: 700px)" srcset="img/hero-small.webp">
-    <img class="hero-pic" src="img/hero.webp" width="2400" height="1350" alt="" fetchpriority="high">
+    <source media="(max-width: 700px)" srcset="img/hero-s.webp">
+    <img class="hero-pic" src="img/hero-m.webp" srcset="img/hero-m.webp 1600w, img/hero.webp 2720w" sizes="max(100vw, 1220px)" width="2720" height="1700" alt="" fetchpriority="high">
   </picture>
-  <nav class="bar" aria-label="Page">
-    <a href="#features">Features</a><a href="#install">Install</a><a href="#undo">Going back</a><a href="#help">Help IRoN</a><a href="https://github.com/soul-builds/RoN-Fix">GitHub</a>
+  <nav class="bar wrap" aria-label="Page">
+    <a href="#features">Features</a><a href="#bugs">Bugs fixed</a><a href="#install">Install</a><a href="#undo">Going back</a><a href="#help">Help IRoN</a><a href="https://github.com/soul-builds/RoN-Fix">GitHub</a>
   </nav>
   <div class="hero-in wrap">
-    <h1><img src="img/iron-word.webp" width="900" height="274" alt="IRoN"><span>The unofficial patch for Rise of Nations: Extended Edition</span></h1>
-    <p class="lead">Fewer crashes. Matches that keep going when a player drops. Random nations that really are random. A map pool, presets and real bans for hosts, and an interface you can read on a 4K screen.</p>
-    <div class="get">
+    <h1><picture><source media="(max-width: 700px)" srcset="img/iron-word-s.webp"><img class="word" src="img/iron-word.webp" width="900" height="274" alt="IRoN"></picture><span>The unofficial patch for <b>Rise of Nations: Extended Edition</b></span></h1>
+    <p class="lead">Thirteen new maps, fewer crashes, matches that keep going when a player drops, and an interface you can read on a 4K screen.</p>
+    <div class="get pc">
       <a class="btn" id="dl" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M6.5 10l5.5 5.5 5.5-5.5M4 20h16"/></svg>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M6.5 10l5.5 5.5 5.5-5.5M4 20h16"/></svg>
         Download IRoN
       </a>
-      <p class="meta" id="dl-meta">IRoN-Setup.exe · the current version · for Windows</p>
+      <p class="meta" id="dl-meta">The current version · for Windows and the Steam version</p>
     </div>
-    <ul class="facts"><li>Free and open source</li><li>Updates itself</li><li>Play with anyone, with or without IRoN</li></ul>
+    <div class="get phone">
+      <button class="btn" type="button" data-share>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v12H3zM9 20h6M12 16v4"/></svg>
+        <span>Send the link to your PC</span>
+      </button>
+      <p class="meta">IRoN runs on a Windows PC with the Steam version of the game. <a href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">Download it here anyway</a></p>
+    </div>
+    <p class="meta" id="t-none" hidden>There is no test version right now: this is the newest.</p>
   </div>
+  <ul class="facts wrap"><li>Free and open source</li><li>Updates itself</li><li>Play with anyone, with or without IRoN</li></ul>
 </header>
 
 <main>
@@ -64,23 +80,24 @@
   <h2 id="new-h">New in 2.5 to 2.5.3</h2>
   <ul>
     <li><a href="#maps"><b>Thirteen new maps</b><span>Passes, lanes, lakes full of fish</span></a></li>
-    <li><a href="#crashes"><b>Teams of 2, 3 and 4</b><span>No refusal in a full room</span></a></li>
-    <li><a href="#crashes"><b>Fixed in 2.5.1</b><span>Red shapes in unexplored land</span></a></li>
+    <li><a href="#b-lobby"><b>Teams of 2, 3 and 4</b><span>No longer refused in a full room</span></a></li>
+    <li><a href="#b-picture"><b>Two picture faults fixed</b><span>Red shapes, and a view too dark</span></a></li>
+    <li><a href="#mark"><b>A helmet in the lobby</b><span>Behind every IRoN player's name</span></a></li>
   </ul>
 </section>
 
 <section class="wrap" id="compare">
-  <h2>What changes</h2>
+  <h2 class="cap"><span class="vh">What changes</span><svg style="--w:3.455" aria-hidden="true"><use href="#w-what"/></svg> <svg style="--w:5.330" aria-hidden="true"><use href="#w-changes"/></svg></h2>
   <table>
     <thead><tr><th scope="col">When</th><th scope="col">The game by itself</th><th scope="col">With IRoN</th></tr></thead>
     <tbody>
       <tr><th scope="row">A player drops</th><td>The match stands still until everyone picks the same option, with no limit while nobody picks one</td><td>If you haven't voted after 10 seconds, IRoN votes for you</td></tr>
-      <tr><th scope="row">A player's game goes silent</th><td>Everyone can stay frozen with it</td><td>Reported lost after 20 seconds, so the match can go on <i class="k k-all">everyone has IRoN</i></td></tr>
       <tr><th scope="row">Random nations in a 1v1</th><td>72 of the 552 pairings can come up</td><td>All 552, about equally often <i class="k k-all">everyone has IRoN</i></td></tr>
-      <tr><th scope="row">From a click to an order</th><td>400 ms, or 600 with 8 players</td><td>200 to 300 ms <i class="k k-host">you host</i> <i class="k k-all">everyone has IRoN</i></td></tr>
-      <tr><th scope="row">You boot a player</th><td>A ghost can stay behind in the slot</td><td>They are really gone, and you can ban them <i class="k k-host">you host</i></td></tr>
       <tr><th scope="row">You play at 4K</th><td>Menus and panels stay tiny</td><td>Up to twice as large, the battlefield still at full resolution</td></tr>
-      <tr><th scope="row">A long match fills the memory</th><td>2 GB is the limit</td><td>4 GB</td></tr>
+      <tr><th scope="row">From a click to an order</th><td>400 ms, or 600 with 8 players</td><td>200 to 300 ms <i class="k k-host">you host</i> <i class="k k-all">everyone has IRoN</i></td></tr>
+      <tr><th scope="row">A player's game goes silent</th><td>Everyone can stay frozen with it</td><td>Reported lost after 20 seconds, so the match can go on <i class="k k-all">everyone has IRoN</i></td></tr>
+      <tr><th scope="row">You boot a player</th><td>A ghost can stay behind in the slot</td><td>They are really gone, and you can ban them <i class="k k-host">you host</i></td></tr>
+      <tr><th scope="row">A long match fills the memory</th><td>2 GB is the limit</td><td>4 GB, the same change as the well-known 4GB patch</td></tr>
     </tbody>
   </table>
   <p class="key">No tag means only you need IRoN. <i class="k k-host">you host</i> means it works in rooms you host, <i class="k k-all">everyone has IRoN</i> that every player in the match needs it.</p>
@@ -88,373 +105,382 @@
 
 <!-- ============ FEATURES START ============ -->
 <div id="features">
-<nav class="jump wrap" aria-label="Features"><a href="#lobby">Lobby</a><a href="#matches">Matches</a><a href="#fair">Fair games</a><a href="#looks">Picture and sound</a><a href="#stable">Crashes and replays</a></nav>
+<nav class="jump wrap" aria-label="Features"><a href="#lobby">Lobby</a><a href="#matches">Matches</a><a href="#fair">Fair games</a><a href="#looks">Picture, sound, replays</a><a href="#bugs">Fixed bugs</a></nav>
 
 <!-- ==== Lobby ==== -->
-<section class="grp wrap" id="lobby">
-  <h2>A lobby worth hosting</h2>
+<section class="grp" id="lobby">
+  <div class="band"><picture><source media="(max-width: 700px)" srcset="img/camp-s.webp"><img src="img/camp-m.webp" srcset="img/camp-m.webp 1440w, img/camp.webp 2560w" sizes="100vw" width="2560" height="620" loading="lazy" alt=""></picture><div class="wrap"><h2 class="cap"><span class="vh">A lobby worth hosting</span><svg style="--w:0.792" aria-hidden="true"><use href="#w-a"/></svg> <svg style="--w:3.811" aria-hidden="true"><use href="#w-lobby"/></svg> <svg style="--w:4.305" aria-hidden="true"><use href="#w-worth"/></svg> <svg style="--w:5.112" aria-hidden="true"><use href="#w-hosting"/></svg></h2></div></div>
+  <div class="grid wrap">
 
-  <article class="ft flip" id="nukes">
-    <div class="tx">
-      <h3>No Armageddon, No Nukes</h3>
-      <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i></p>
-      <p><b>No Armageddon:</b> nukes explode as always, but they are not counted, so they never end the match for everybody.</p>
-      <p><b>No Nukes:</b> nobody can research or build Nuclear Missiles and ICBMs, computer players neither. V2 Rockets and Cruise Missiles stay.</p>
-      <p class="fine">Two check boxes at the bottom of the match settings, in rooms and in a Quick Battle. A room needs IRoN 2.4 or newer on every PC; until then the boxes stay grey.</p>
-    </div>
-    <figure><img src="img/nukes.webp" width="640" height="148" loading="lazy" alt="The check boxes at the bottom of the match settings, with No Nukes and No Armageddon ticked"></figure>
-  </article>
-
-  <article class="wide" id="maps">
-    <h3>Thirteen new maps</h3>
-    <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i><i class="nw">New in 2.5</i></p>
-    <p>A mountain range with one pass, three lanes between two teams, a lake full of fish on each side, a poor middle with the riches behind walls, or a ring of land around a volcano. They are at the end of the Map Style list, and you can tick them in the Map Pool.</p>
-    <p>In a room every player needs IRoN 2.5 or newer. If somebody doesn't have it, the match starts on one of the game's own maps that comes close. They work in a Quick Battle too.</p>
-    <figure><img src="img/maps.webp" width="1600" height="602" loading="lazy" alt="Thirteen small maps side by side: Great Divide, Hot Gates, Twin Lakes, Three Lanes, Four Duels, Land Rush, El Dorado, Mountain Fjords, Westeros, Middle-earth, Isthmus, Fjords and Ring of Fire"></figure>
-    <p class="fine">Drawn from maps the game made. Red: the players' starts, grey: mountains, dark green: woods. Every match makes a new one.</p>
-  </article>
-
-  <article class="ft" id="map-pool">
-    <div class="tx">
-      <h3>Map Pool</h3>
-      <p class="tags"><i class="k k-host">you host</i></p>
-      <p>Choose Map Pool in the Map Style list, tick your maps in the list right below it, and the match starts on one of them at random.</p>
-      <p>Players without IRoN play along and see Secret Random, as usual. It works in a Quick Battle too.</p>
-      <p class="fine">New World and Colonial Powers can't be in the pool: the game never picks them for a secret random map.</p>
-    </div>
-    <figure><img src="img/map-pool.webp" width="996" height="593" loading="lazy" alt="The game's match settings with Map Style set to Map Pool, and the list of maps open below it with seven of them ticked"></figure>
-  </article>
-
-  <article class="ft flip" id="presets">
-    <div class="tx">
-      <h3>Lobby presets</h3>
-      <p class="tags"><i class="k k-host">you host</i></p>
-      <p>Type a name, choose Save, and every option of the room is kept, your Map Pool included. Next time you pick the preset and they are all set.</p>
-      <p>The other players see the settings change as if you had clicked them one by one. They need no IRoN.</p>
-    </div>
-    <figure><img src="img/presets.webp" width="996" height="513" loading="lazy" alt="The end of the match settings with the Preset list open: three saved presets, and a row to save these settings as Friday 3v3"></figure>
-  </article>
-
-  <article class="ft" id="mark">
-    <div class="tx">
-      <h3>See who has IRoN, and how far away they are</h3>
-      <p class="tags"><i class="k k-you">on your screen only</i></p>
-      <p>A small helmet stands behind the name of every player who has it. At the right edge of the row is your Steam ping to them, as signal bars and in milliseconds.</p>
-      <p>Point at a name for the player's IRoN version, Steam level, and multiplayer games played and won, unless they hide those on Steam. Handy when a “beginner” joins.</p>
-    </div>
-    <div class="pair">
-      <figure><img src="img/lobby-mark.webp" width="656" height="156" loading="lazy" alt="A room with three players: a small helmet stands behind the names Kestrel and Juniper, 95 ms at the right edge of Juniper's row, and nothing behind Ostrava"><figcaption>In the game's own room window.</figcaption></figure>
-      <figure class="draw">
-        <div class="pl"><b>Kestrel</b><svg class="bo" role="img" aria-label="IRoN"><use href="#helmet"/></svg><span class="pi p1"><svg class="bars" aria-hidden="true"><use href="#bars3"/></svg>45 ms</span></div>
-        <div class="pl"><b>Juniper</b><svg class="bo" role="img" aria-label="IRoN"><use href="#helmet"/></svg><span class="pi p2"><svg class="bars" aria-hidden="true"><use href="#bars2"/></svg>130 ms</span></div>
-        <div class="pl"><b>Ostrava</b></div>
-        <div class="pl"><b>Marlow</b><svg class="bo" role="img" aria-label="IRoN"><use href="#helmet"/></svg><span class="pi p3"><svg class="bars" aria-hidden="true"><use href="#bars1"/></svg>245 ms</span></div>
-        <div class="tip"><b>Kestrel</b>Has IRoN 2.4<br>Steam ping: 45 ms<br>Steam level 23, 1204 multiplayer games, 611 won</div>
-        <figcaption>Drawing, made-up players. Green and three bars under 100 ms, amber and two under 200, red and one above.</figcaption>
+  <article class="ft full" id="maps" data-first>
+    <div class="hd"><h3>Thirteen new maps</h3><p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i><i class="nw">New in 2.5</i></p></div>
+    <div class="bd">
+      <div class="tx two">
+        <div><p>A mountain range with one pass, three lanes between two teams, a lake full of fish on each side, a poor middle with the riches behind walls, or a ring of land around a volcano. You find them at the end of the Map Style list and in the Map Pool.</p></div>
+        <div><p class="fine">In a room every player needs IRoN 2.5 or newer. If somebody doesn't have it, the match starts on one of the game's own maps that comes close. They work in a Quick Battle too.</p></div>
+      </div>
+      <figure>
+        <ul class="tiles" tabindex="0" aria-label="The thirteen maps"><li><span style="--n:0"></span>Great Divide</li><li><span style="--n:1"></span>Hot Gates</li><li><span style="--n:2"></span>Twin Lakes</li><li><span style="--n:3"></span>Three Lanes</li><li><span style="--n:4"></span>Four Duels</li><li><span style="--n:5"></span>Land Rush</li><li><span style="--n:6"></span>El Dorado</li><li><span style="--n:7"></span>Mountain Fjords</li><li><span style="--n:8"></span>Westeros</li><li><span style="--n:9"></span>Middle-earth</li><li><span style="--n:10"></span>Isthmus</li><li><span style="--n:11"></span>Fjords</li><li><span style="--n:12"></span>Ring of Fire</li></ul>
+        <figcaption>Drawn from maps the game made. Red: the players' starts, grey: mountains, dark green: woods. Every match makes a new one.</figcaption>
       </figure>
     </div>
   </article>
 
-  <article class="ft flip" id="ban">
-    <div class="tx">
-      <h3>A boot that boots, and a ban that holds</h3>
-      <p class="tags"><i class="k k-host">you host</i></p>
-      <p>Boot Player really removes the player for everyone, with no ghost left in the slot. They may join again.</p>
-      <p>Ban (IRoN), a row in the same list, keeps them out of every room you host until you unban them: in your room, in the list next to the presets, or in the IRoN app.</p>
+  <article class="ft half" id="map-pool">
+    <div class="hd"><h3>Map Pool</h3><p class="tags"><i class="k k-host">you host</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>Choose Map Pool in the Map Style list and tick your maps right below it. The match starts on one of them at random. Players without IRoN play along and see Secret Random, as usual.</p>
+        <p class="fine">It works in a Quick Battle too. New World and Colonial Powers can't be in the pool: the game never picks them for a secret random map.</p>
+      </div>
+      <figure class="game"><picture><source media="(max-width: 700px)" srcset="img/map-pool-s.webp"><img src="img/map-pool.webp" width="996" height="513" loading="lazy" alt="The game's match settings with Map Style set to Map Pool, and the list of maps open below it with seven of them ticked"></picture></figure>
     </div>
-    <figure class="draw dd">
-      <div class="pl"><b>Ostrava</b><svg class="ar" viewBox="0 0 10 6" aria-hidden="true"><path d="M0 0h10L5 6z"/></svg></div>
-      <ul><li>Open</li><li>Closed</li><li>Boot Player</li><li class="on">Ban (IRoN)</li></ul>
-      <figcaption>Drawing, made-up player. The row is there for every player in your room.</figcaption>
-    </figure>
   </article>
 
-  <div class="also">
-    <h3>Also in the lobby</h3>
+  <article class="ft half" id="presets">
+    <div class="hd"><h3>Lobby presets</h3><p class="tags"><i class="k k-host">you host</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>Type a name, choose Save, and every option of the room is kept, your Map Pool included. Next time you pick the preset and they are all set.</p>
+        <p class="fine">The other players see the settings change as if you had clicked them one by one. They need no IRoN.</p>
+      </div>
+      <figure class="game"><picture><source media="(max-width: 700px)" srcset="img/presets-s.webp"><img src="img/presets.webp" width="996" height="513" loading="lazy" alt="The end of the match settings with the Preset list open: three saved presets, and a row to save these settings as Friday 3v3"></picture></figure>
+    </div>
+  </article>
+
+  <article class="ft half" id="mark">
+    <div class="hd"><h3>See who has IRoN, and how far away they are</h3><p class="tags"><i class="k k-you">on your screen only</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>A small helmet stands behind the name of every player who has it. At the right edge of the row is your Steam ping to them.</p>
+        <p>Point at a name for the player's IRoN version, Steam level, and multiplayer games played and won, unless they hide those on Steam. Handy when a “beginner” joins.</p>
+      </div>
+      <figure class="game"><img src="img/lobby-mark.webp" width="656" height="156" loading="lazy" alt="A room with three players: a small helmet stands behind the names Kestrel and Juniper, 95 ms at the right edge of Juniper's row, and nothing behind Ostrava">
+        <figcaption>In the game's own room window, with made-up names. Green is under 100 ms, amber under 200, red above.</figcaption></figure>
+    </div>
+  </article>
+
+  <article class="ft half" id="ban">
+    <div class="hd"><h3>A boot that boots, and a ban that holds</h3><p class="tags"><i class="k k-host">you host</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>Boot Player really removes the player for everyone, with no ghost left in the slot. They may join again.</p>
+        <p>Ban (IRoN), a row in the same list, keeps them out of every room you host until you unban them: in your room, in the list next to the presets, or in the IRoN app.</p>
+      </div>
+      <figure class="draw dd">
+        <p>Ostrava</p>
+        <ul><li>Open</li><li>Closed</li><li>Boot Player</li><li class="on">Ban (IRoN)</li></ul>
+        <figcaption>Drawing, made-up player.</figcaption>
+      </figure>
+    </div>
+  </article>
+
+  <article class="ft wide" id="nukes">
+    <div class="hd"><h3>No Armageddon, No Nukes</h3><p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p><b>No Armageddon:</b> nukes explode as always, but they are not counted, so they never end the match for everybody.</p>
+        <p><b>No Nukes:</b> nobody can research or build Nuclear Missiles and ICBMs, computer players neither. V2 Rockets and Cruise Missiles stay.</p>
+        <p class="fine">A room needs IRoN 2.4 or newer on every PC; until then the boxes stay grey. In a Quick Battle they always work.</p>
+      </div>
+      <figure class="game"><picture><source media="(max-width: 700px)" srcset="img/nukes-s.webp"><img src="img/nukes.webp" width="470" height="148" loading="lazy" alt="The check boxes at the bottom of the match settings, with No Nukes and No Armageddon ticked"></picture></figure>
+    </div>
+  </article>
+
+  <div class="also" id="also-lobby" data-fold>
+    <div class="hd"><h3>Also in the lobby</h3></div>
     <ul>
-      <li id="who"><b>Who is in a room.</b> Rest the mouse on a room in the online list to see its players, computer players too. Names show when the host has IRoN 2.4 or newer. </li>
+      <li id="who"><b>Who is in a room.</b> Rest the mouse on a room in the online list to see its players, computer players too. Names show when the host has IRoN 2.4 or newer.</li>
       <li><b>Ready-click spam ends.</b> Twelve ready toggles in five seconds and the player is removed. <i class="k k-host">you host</i></li>
-      <li><b>Ghost rooms are cleared.</b> When creating a room fails but it stays listed with you as host, IRoN leaves it for you, so you can press Create again.</li>
-      <li><b>No more grey after a failed join.</b> A room you couldn't join no longer leaves you greyed out in the next one.</li>
       <li><b>Recent players.</b> Everyone you meet goes to Steam's recent players list, one click from their profile.</li>
     </ul>
+  </div>
   </div>
 </section>
 
 <!-- ==== Matches ==== -->
-<section class="grp wrap" id="matches">
-  <h2>Matches that keep going</h2>
+<section class="grp" id="matches">
+  <div class="band"><picture><source media="(max-width: 700px)" srcset="img/harbour-s.webp"><img src="img/harbour-m.webp" srcset="img/harbour-m.webp 1440w, img/harbour.webp 2560w" sizes="100vw" width="2560" height="620" loading="lazy" alt=""></picture><div class="wrap"><h2 class="cap"><span class="vh">Matches that keep going</span><svg style="--w:5.246" aria-hidden="true"><use href="#w-matches"/></svg> <svg style="--w:3.060" aria-hidden="true"><use href="#w-that"/></svg> <svg style="--w:2.716" aria-hidden="true"><use href="#w-keep"/></svg> <svg style="--w:3.773" aria-hidden="true"><use href="#w-going"/></svg></h2></div></div>
+  <div class="grid wrap">
 
-  <article class="ft" id="vote">
-    <div class="tx">
-      <h3>The drop vote no longer waits for ever</h3>
-      <p class="tags"><i class="k k-you">only you need it</i></p>
-      <p>When a player drops, the game stops until everyone left picks the same option. If you haven't after 10 seconds, IRoN votes for you: for the AI to take over, or for what the others all chose. It never outvotes anybody.</p>
-      <p>And you are told what is going on: who the game waits for, who keeps stalling it, and whose game went out of sync.</p>
+  <article class="ft wide" id="vote">
+    <div class="hd"><h3>The drop vote no longer waits for ever</h3><p class="tags"><i class="k k-you">only you need it</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>When a player drops, the game stops until everyone left picks the same option. If you haven't after 10 seconds, IRoN votes for you: for the AI to take over, or for what the others all chose. It never outvotes anybody.</p>
+      </div>
+      <figure class="draw msgs">
+        <p>IRoN: after 10 s, voted for you to let the AI take over; click another option to change it</p>
+        <p>IRoN: out of sync: Ostrava's game differs from the other 5</p>
+        <p>IRoN: blocked a message from Marlow that would have crashed the game</p>
+        <figcaption>Drawing with IRoN's own wording and made-up players. The lines appear in the match's message area, on your screen only.</figcaption>
+      </figure>
     </div>
-    <figure class="draw msgs">
-      <p>IRoN: after 10 s, voted for you to let the AI take over; click another option to change it</p>
-      <p>IRoN: out of sync: Ostrava's game differs from the other 5</p>
-      <p>IRoN: blocked a message from Marlow that would have crashed the game</p>
-      <figcaption>Drawing with IRoN's own wording and made-up players. The lines appear in the match's message area, on your screen only.</figcaption>
-    </figure>
   </article>
 
-  <article class="ft flip" id="delay">
-    <div class="tx">
-      <h3>Orders that follow your hand</h3>
-      <p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i></p>
-      <p>The game never makes a turn shorter than 400 ms, however fast everyone's connection is, and that is how long a click takes to become an order. IRoN goes down to half of that.</p>
+  <article class="ft half" id="delay">
+    <div class="hd"><h3>Orders that follow your hand</h3><p class="tags"><i class="k k-host">you host</i><i class="k k-all">everyone has IRoN</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>The game never makes a turn shorter than 400 ms, however fast everyone's connection is, and that is how long a click takes to become an order. IRoN goes down to half of that.</p></div>
+      <figure class="draw hb" role="img" aria-label="Bar chart of the shortest delay from a click to an order. The game: 400 milliseconds with 2 players, 600 with 8. With IRoN: 200 with 2 players, 300 with 8.">
+        <p>Shortest delay with 2 players</p>
+        <div style="--w:66.7%"><span>The game</span><b>400 ms</b></div>
+        <div class="on" style="--w:33.3%"><span>With IRoN</span><b>200 ms</b></div>
+        <p>With 8 players</p>
+        <div style="--w:100%"><span>The game</span><b>600 ms</b></div>
+        <div class="on" style="--w:50%"><span>With IRoN</span><b>300 ms</b></div>
+      </figure>
     </div>
-    <figure class="draw hb" role="img" aria-label="Bar chart of the shortest delay from a click to an order. The game: 400 milliseconds with 2 players, 600 with 8. With IRoN: 200 with 2 players, 300 with 8.">
-      <p>Shortest delay with 2 players</p>
-      <div style="--w:66.7%"><span>The game</span><b>400 ms</b></div>
-      <div class="on" style="--w:33.3%"><span>With IRoN</span><b>200 ms</b></div>
-      <p>With 8 players</p>
-      <div style="--w:100%"><span>The game</span><b>600 ms</b></div>
-      <div class="on" style="--w:50%"><span>With IRoN</span><b>300 ms</b></div>
-    </figure>
   </article>
 
-  <article class="ft" id="steam">
-    <div class="tx">
-      <h3>A second road over Steam</h3>
-      <p class="tags"><i class="k k-you">between IRoN players</i></p>
-      <p>The game sends everything through PlayFab. Between IRoN players it can travel over Steam's network when Steam's path answers well, with PlayFab as the fallback.</p>
-      <p>When a match runs over Steam, a player whose PlayFab connection drops stays in it as long as their game still reaches the others over Steam.</p>
+  <article class="ft half" id="steam">
+    <div class="hd"><h3>A second road over Steam</h3><p class="tags"><i class="k k-you">between IRoN players</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>The game sends everything through PlayFab. Between IRoN players it can travel over Steam's network when Steam's path answers well, with PlayFab as the fallback.</p>
+        <p>When every player has IRoN and the match runs over Steam, a player whose PlayFab connection drops stays in it as long as their game still reaches the others over Steam.</p>
+      </div>
+      <figure class="draw road">
+        <svg viewBox="0 0 520 200" role="img" aria-label="Drawing: two IRoN players joined by two roads, Steam above and PlayFab below as the fallback">
+          <path d="M112 82C190 18 330 18 408 82" fill="none" stroke="#f7cd6c" stroke-width="5"/>
+          <path d="M112 120c78 58 218 58 296 0" fill="none" stroke="#a3897a" stroke-width="4" stroke-dasharray="2 11" stroke-linecap="round"/>
+          <g fill="#110907" stroke="#a3897a" stroke-width="2"><rect x="22" y="62" width="92" height="66" rx="6"/><rect x="406" y="62" width="92" height="66" rx="6"/></g>
+          <path d="M54 129h28l6 13H48zM438 129h28l6 13h-40z" fill="#a3897a"/>
+          <g color="#dfe2e4"><use href="#helmet" x="50" y="75" width="36" height="39"/><use href="#helmet" x="434" y="75" width="36" height="39"/></g>
+          <g font-size="17" text-anchor="middle"><text x="260" y="24" fill="#f7cd6c" font-weight="700">Steam</text><text x="260" y="190" fill="#cdb8a8">PlayFab, the fallback</text></g>
+        </svg>
+      </figure>
     </div>
-    <figure class="draw road">
-      <svg viewBox="0 0 520 210" role="img" aria-label="Drawing: two IRoN players joined by two roads, Steam above and PlayFab below as the fallback">
-        <path d="M112 86C190 22 330 22 408 86" fill="none" stroke="#22c3d6" stroke-width="7"/>
-        <path d="M112 124c78 64 218 64 296 0" fill="none" stroke="#7d8790" stroke-width="5" stroke-dasharray="2 12" stroke-linecap="round"/>
-        <g fill="#2a323a" stroke="#7d8790" stroke-width="2"><rect x="22" y="66" width="92" height="66" rx="6"/><rect x="406" y="66" width="92" height="66" rx="6"/></g>
-        <path d="M54 133h28l6 13H48zM438 133h28l6 13h-40z" fill="#7d8790"/>
-        <g color="#dfe5e9"><use href="#iron" x="42" y="85" width="52" height="28"/><use href="#iron" x="426" y="85" width="52" height="28"/></g>
-        <g font-weight="700" font-size="17" text-anchor="middle"><text x="260" y="27" fill="#dfe5e9">Steam</text><text x="260" y="198" fill="#a7b1ba">PlayFab, the fallback</text></g>
-      </svg>
-    </figure>
   </article>
 
-  <div class="also">
-    <h3>Also in a match</h3>
+  <div class="also" id="also-match" data-fold>
+    <div class="hd"><h3>Also in a match</h3></div>
     <ul>
-      <li><b>Frozen players are let go.</b> A player whose data stops arriving is reported lost after 20 seconds, so the match can drop them and carry on. <i class="k k-all">everyone has IRoN</i></li>
-      <li><b>IRoN's helmet, here too.</b> Behind IRoN players' names in messages, chat, diplomacy and scores, on your screen only.</li>
-      <li><b>Who left, who is back.</b> When a wait ends, a line says whether the player is back or has left the game.</li>
+      <li><b>Who the game waits for.</b> A line names them while the match stands still, and says afterwards whether they are back or have left.</li>
+      <li><b>Whose game went out of sync,</b> and who keeps stalling the match: a line for each, on your screen only.</li>
+      <li><b>The helmet, here too.</b> Behind IRoN players' names in messages, chat, diplomacy and scores, on your screen only.</li>
     </ul>
+  </div>
   </div>
 </section>
 
 <!-- ==== Fair games ==== -->
-<section class="grp wrap" id="fair">
-  <h2>Random is random again</h2>
+<section class="grp" id="fair">
+  <div class="wrap"><div class="arc"><svg class="sun" viewBox="0 0 480 240" aria-hidden="true"><use href="#sun" width="480" height="480"/></svg><h2 class="cap"><span class="vh">Random is random again</span><svg style="--w:5.265" aria-hidden="true"><use href="#w-random"/></svg> <svg style="--w:0.909" aria-hidden="true"><use href="#w-is"/></svg> <svg style="--w:5.265" aria-hidden="true"><use href="#w-random"/></svg> <svg style="--w:3.692" aria-hidden="true"><use href="#w-again"/></svg></h2></div></div>
+  <div class="grid wrap">
   <p class="intro">For these, every player in the match needs the same IRoN. With anyone else in the lobby the match is simply the original game, so nobody goes out of sync. They also work when you play alone.</p>
 
-  <article class="ft" id="nations">
-    <div class="tx">
-      <h3>Any nation can meet any nation</h3>
-      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
-      <p>In a random against random 1v1, only 72 of the 552 possible pairings could ever come up: once the first player's nation was drawn, just three were left for the second.</p>
-      <p>With IRoN all 552 can happen, each about equally often.</p>
+  <article class="ft half" id="nations">
+    <div class="hd"><h3>Any nation can meet any nation</h3><p class="tags"><i class="k k-all">everyone has IRoN</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>In a random against random 1v1, only 72 of the 552 possible pairings could ever come up: once the first player's nation was drawn, just three were left for the second. With IRoN all 552 can happen, each about equally often.</p></div>
+      <figure class="draw grids">
+        <div><svg viewBox="0 0 240 240" role="img" aria-label="Grid of 24 by 24 nations with only 72 squares filled"><path fill="url(#p-off)" d="M0 0h240v240H0z"/><path d="M31 1h8v8h-8zM111 1h8v8h-8zM191 1h8v8h-8zM1 11h8v8h-8zM81 11h8v8h-8zM161 11h8v8h-8zM51 21h8v8h-8zM131 21h8v8h-8zM211 21h8v8h-8zM21 31h8v8h-8zM101 31h8v8h-8zM181 31h8v8h-8zM71 41h8v8h-8zM151 41h8v8h-8zM231 41h8v8h-8zM41 51h8v8h-8zM121 51h8v8h-8zM201 51h8v8h-8zM11 61h8v8h-8zM91 61h8v8h-8zM171 61h8v8h-8zM61 71h8v8h-8zM141 71h8v8h-8zM221 71h8v8h-8zM31 81h8v8h-8zM111 81h8v8h-8zM191 81h8v8h-8zM1 91h8v8h-8zM81 91h8v8h-8zM161 91h8v8h-8zM51 101h8v8h-8zM131 101h8v8h-8zM211 101h8v8h-8zM21 111h8v8h-8zM101 111h8v8h-8zM181 111h8v8h-8zM71 121h8v8h-8zM151 121h8v8h-8zM231 121h8v8h-8zM41 131h8v8h-8zM121 131h8v8h-8zM201 131h8v8h-8zM11 141h8v8h-8zM91 141h8v8h-8zM171 141h8v8h-8zM61 151h8v8h-8zM141 151h8v8h-8zM221 151h8v8h-8zM31 161h8v8h-8zM111 161h8v8h-8zM191 161h8v8h-8zM1 171h8v8h-8zM81 171h8v8h-8zM161 171h8v8h-8zM51 181h8v8h-8zM131 181h8v8h-8zM211 181h8v8h-8zM21 191h8v8h-8zM101 191h8v8h-8zM181 191h8v8h-8zM71 201h8v8h-8zM151 201h8v8h-8zM231 201h8v8h-8zM41 211h8v8h-8zM121 211h8v8h-8zM201 211h8v8h-8zM11 221h8v8h-8zM91 221h8v8h-8zM171 221h8v8h-8zM61 231h8v8h-8zM141 231h8v8h-8zM221 231h8v8h-8z" fill="#dfe2e4"/></svg><p><b>72</b> The game</p></div>
+        <div><svg viewBox="0 0 240 240" role="img" aria-label="The same grid with all 552 squares filled"><path fill="url(#p-on)" d="M0 0h240v240H0z"/><path fill="#1e110c" d="M0 0h10v10h-10zM10 10h10v10h-10zM20 20h10v10h-10zM30 30h10v10h-10zM40 40h10v10h-10zM50 50h10v10h-10zM60 60h10v10h-10zM70 70h10v10h-10zM80 80h10v10h-10zM90 90h10v10h-10zM100 100h10v10h-10zM110 110h10v10h-10zM120 120h10v10h-10zM130 130h10v10h-10zM140 140h10v10h-10zM150 150h10v10h-10zM160 160h10v10h-10zM170 170h10v10h-10zM180 180h10v10h-10zM190 190h10v10h-10zM200 200h10v10h-10zM210 210h10v10h-10zM220 220h10v10h-10zM230 230h10v10h-10z"/></svg><p><b>552</b> With IRoN</p></div>
+        <figcaption>Each square is one pairing of the 24 nations: the first player's down, the second's across. The empty diagonal is a nation against itself.</figcaption>
+      </figure>
     </div>
-    <figure class="draw grids">
-      <div><svg viewBox="0 0 240 240" role="img" aria-label="Grid of 24 by 24 nations with only 72 squares filled"><path fill="url(#p-off)" d="M0 0h240v240H0z"/><path d="M31 1h8v8h-8zM111 1h8v8h-8zM191 1h8v8h-8zM1 11h8v8h-8zM81 11h8v8h-8zM161 11h8v8h-8zM51 21h8v8h-8zM131 21h8v8h-8zM211 21h8v8h-8zM21 31h8v8h-8zM101 31h8v8h-8zM181 31h8v8h-8zM71 41h8v8h-8zM151 41h8v8h-8zM231 41h8v8h-8zM41 51h8v8h-8zM121 51h8v8h-8zM201 51h8v8h-8zM11 61h8v8h-8zM91 61h8v8h-8zM171 61h8v8h-8zM61 71h8v8h-8zM141 71h8v8h-8zM221 71h8v8h-8zM31 81h8v8h-8zM111 81h8v8h-8zM191 81h8v8h-8zM1 91h8v8h-8zM81 91h8v8h-8zM161 91h8v8h-8zM51 101h8v8h-8zM131 101h8v8h-8zM211 101h8v8h-8zM21 111h8v8h-8zM101 111h8v8h-8zM181 111h8v8h-8zM71 121h8v8h-8zM151 121h8v8h-8zM231 121h8v8h-8zM41 131h8v8h-8zM121 131h8v8h-8zM201 131h8v8h-8zM11 141h8v8h-8zM91 141h8v8h-8zM171 141h8v8h-8zM61 151h8v8h-8zM141 151h8v8h-8zM221 151h8v8h-8zM31 161h8v8h-8zM111 161h8v8h-8zM191 161h8v8h-8zM1 171h8v8h-8zM81 171h8v8h-8zM161 171h8v8h-8zM51 181h8v8h-8zM131 181h8v8h-8zM211 181h8v8h-8zM21 191h8v8h-8zM101 191h8v8h-8zM181 191h8v8h-8zM71 201h8v8h-8zM151 201h8v8h-8zM231 201h8v8h-8zM41 211h8v8h-8zM121 211h8v8h-8zM201 211h8v8h-8zM11 221h8v8h-8zM91 221h8v8h-8zM171 221h8v8h-8zM61 231h8v8h-8zM141 231h8v8h-8zM221 231h8v8h-8z" fill="#dfe5e9"/></svg><p><b>72</b> The game</p></div>
-      <div><svg viewBox="0 0 240 240" role="img" aria-label="The same grid with all 552 squares filled"><path fill="url(#p-on)" d="M0 0h240v240H0z"/><path fill="#1a2026" d="M0 0h10v10h-10zM10 10h10v10h-10zM20 20h10v10h-10zM30 30h10v10h-10zM40 40h10v10h-10zM50 50h10v10h-10zM60 60h10v10h-10zM70 70h10v10h-10zM80 80h10v10h-10zM90 90h10v10h-10zM100 100h10v10h-10zM110 110h10v10h-10zM120 120h10v10h-10zM130 130h10v10h-10zM140 140h10v10h-10zM150 150h10v10h-10zM160 160h10v10h-10zM170 170h10v10h-10zM180 180h10v10h-10zM190 190h10v10h-10zM200 200h10v10h-10zM210 210h10v10h-10zM220 220h10v10h-10zM230 230h10v10h-10z"/></svg><p><b>552</b> With IRoN</p></div>
-      <figcaption>Each square is one pairing of the 24 nations: the first player's down, the second's across. The empty diagonal is a nation against itself.</figcaption>
-    </figure>
   </article>
 
-  <article class="ft flip" id="starts">
-    <div class="tx">
-      <h3>New neighbours in every match</h3>
-      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
-      <p>Who starts next to whom was the same in almost every game: the same colours were always neighbours. Now the order around the map is drawn anew in every match. Teams still start together.</p>
+  <article class="ft half" id="starts">
+    <div class="hd"><h3>New neighbours in every match</h3><p class="tags"><i class="k k-all">everyone has IRoN</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>Who starts next to whom was the same in almost every game: the same colours were always neighbours. Now the order around the map is drawn anew in every match. Teams still start together.</p></div>
+      <figure class="draw rings" role="img" aria-label="Drawing: three matches with the game, with the same order of colours around the map every time, and three with IRoN, each in a new order">
+        <div data-r="76103254 32547610 54761032"><p>The game</p></div>
+        <div data-r="02346517 07463125 04276135"><p>With IRoN</p></div>
+        <figcaption>Drawing: eight players around the map, three matches each. The game's order only turns; IRoN's three are from real test games.</figcaption>
+      </figure>
     </div>
-    <figure class="draw rings" role="img" aria-label="Drawing: three matches with the game, with the same order of colours around the map every time, and three with IRoN, each in a new order">
-      <div data-r="76103254 32547610 54761032"><p>The game</p></div>
-      <div data-r="02346517 07463125 04276135"><p>With IRoN</p></div>
-      <figcaption>Drawing: eight players around the map, three matches each. The game's order only turns; IRoN's three are from real test games.</figcaption>
-    </figure>
   </article>
 
-  <article class="ft" id="damage">
-    <div class="tx">
-      <h3>Bonus damage that counts</h3>
-      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
-      <p>The Extended Edition loses many of the bonuses in the game's own balance data. IRoN applies them again, so archers and light infantry stop a war elephant the way they were meant to.</p>
-    </div>
-    <figure class="draw hb" role="img" aria-label="Damage to a War Elephant. Archers: 100 percent in the game, 170 percent with IRoN. Javelineers: 100 percent in the game, 150 percent with IRoN.">
+  <article class="ft half" id="damage">
+    <div class="hd"><h3>Bonus damage that counts</h3><p class="tags"><i class="k k-all">everyone has IRoN</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>The Extended Edition loses many of the bonuses in the game's own balance data. IRoN applies them again, so archers and light infantry stop a war elephant the way they were meant to.</p></div>
+      <figure class="draw hb" role="img" aria-label="Damage to a War Elephant. Archers: 100 percent in the game, 170 percent with IRoN. Javelineers: 100 percent in the game, 150 percent with IRoN.">
         <p>Archers against a War Elephant</p>
         <div style="--w:58.8%"><span>The game</span><b>100%</b></div>
         <div class="on" style="--w:100%"><span>With IRoN</span><b>170%</b></div>
         <p>Javelineers against a War Elephant</p>
         <div style="--w:58.8%"><span>The game</span><b>100%</b></div>
         <div class="on" style="--w:88.2%"><span>With IRoN</span><b>150%</b></div>
-      <figcaption>Damage against the unit's normal damage, read from the running game's own table.</figcaption>
-    </figure>
-  </article>
-
-  <article class="ft flip" id="merchant">
-    <div class="tx">
-      <h3>One Merchant per resource</h3>
-      <p class="tags"><i class="k k-all">everyone has IRoN</i></p>
-      <p>Two Merchants could work the same rare resource, and two Fishing Boats the same fishing spot. Now the second one is turned away, even when both arrive together from opposite sides.</p>
+        <figcaption>Against the unit's normal damage, read from the running game's own table.</figcaption>
+      </figure>
     </div>
-    <figure class="draw two">
-      <div><svg viewBox="0 0 200 110" role="img" aria-label="The game: two Merchants work the same resource"><use href="#gem" x="80" y="35" width="40" height="40"/><g fill="#dfe5e9"><use href="#hut" x="14" y="36" width="46" height="40"/><use href="#hut" x="140" y="36" width="46" height="40"/></g><path d="M62 56h16M138 56h-16" stroke="#dfe5e9" stroke-width="3"/></svg><p>The game</p></div>
-      <div><svg viewBox="0 0 200 110" role="img" aria-label="With IRoN: one Merchant works it, the second is turned away"><use href="#gem" x="80" y="35" width="40" height="40"/><g fill="#22c3d6"><use href="#hut" x="14" y="36" width="46" height="40"/></g><g fill="#56616b"><use href="#hut" x="140" y="36" width="46" height="40"/></g><path d="M62 56h16" stroke="#22c3d6" stroke-width="3"/><path d="M122 49l12 14m0-14l-12 14" stroke="#e9edf0" stroke-width="3" stroke-linecap="round"/></svg><p>With IRoN</p></div>
-      <figcaption>Drawing: two Merchants on opposite sides of one rare resource.</figcaption>
-    </figure>
   </article>
 
-  <div class="also">
-    <h3>Old rule bugs, fixed too <i class="k k-all">everyone has IRoN</i></h3>
-    <ul>
-      <li>Supply wagons</li>
-      <li>Chinese assimilation</li>
-      <li>Persian capitals with World Government</li>
-      <li>Nomad attrition</li>
-      <li>The borders at the start of a game, and the notice when a capital moves</li>
-      <li>An ally who wins back your captured capital gives it back to you</li>
-    </ul>
+  <article class="ft half" id="merchant">
+    <div class="hd"><h3>One Merchant per resource</h3><p class="tags"><i class="k k-all">everyone has IRoN</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>Two Merchants could work the same rare resource, and two Fishing Boats the same fishing spot. Now the second one is turned away, even when both arrive together from opposite sides.</p></div>
+      <figure class="draw two">
+        <div><svg viewBox="4 24 192 52" role="img" aria-label="The game: two Merchants work the same resource"><use href="#gem" x="80" y="30" width="40" height="40"/><g fill="#dfe2e4"><use href="#hut" x="14" y="31" width="46" height="40"/><use href="#hut" x="140" y="31" width="46" height="40"/></g><path d="M62 51h16M138 51h-16" stroke="#dfe2e4" stroke-width="3"/></svg><p>The game</p></div>
+        <div><svg viewBox="4 24 192 52" role="img" aria-label="With IRoN: one Merchant works it, the second is turned away"><use href="#gem" x="80" y="30" width="40" height="40"/><g fill="#f7cd6c"><use href="#hut" x="14" y="31" width="46" height="40"/></g><g fill="#6b5548"><use href="#hut" x="140" y="31" width="46" height="40"/></g><path d="M62 51h16" stroke="#f7cd6c" stroke-width="3"/><path d="M122 44l12 14m0-14l-12 14" stroke="#f59152" stroke-width="3"/></svg><p>With IRoN</p></div>
+        <figcaption>Drawing: two Merchants on opposite sides of one rare resource.</figcaption>
+      </figure>
+    </div>
+  </article>
+
+  <p class="more-rules">Seven older rule bugs are gone too, from supply wagons to captured capitals: <a href="#b-rules">all fixed rules</a>.</p>
   </div>
 </section>
 
-<!-- ==== Picture and sound ==== -->
-<section class="grp wrap" id="looks">
-  <h2>Made for today's screens</h2>
+<!-- ==== Picture, sound, replays ==== -->
+<section class="grp" id="looks">
+  <div class="band"><picture><source media="(max-width: 700px)" srcset="img/night-s.webp"><img src="img/night-m.webp" srcset="img/night-m.webp 1440w, img/night.webp 2560w" sizes="100vw" width="2560" height="620" loading="lazy" alt=""></picture><div class="wrap"><h2 class="cap"><span class="vh">Made for today's screens</span><svg style="--w:3.300" aria-hidden="true"><use href="#w-made"/></svg> <svg style="--w:2.246" aria-hidden="true"><use href="#w-for"/></svg> <svg style="--w:4.717" aria-hidden="true"><use href="#w-todays"/></svg> <svg style="--w:4.766" aria-hidden="true"><use href="#w-screens"/></svg></h2></div></div>
+  <div class="grid wrap">
 
-  <article class="wide" id="interface">
-    <h3>An interface you can read at 4K</h3>
-    <p class="tags"><i class="k k-you">only you need it</i></p>
-    <p>Menus, panels and text up to twice as large on a 4K screen, or 1.25 times at 1440p, while the battlefield keeps the full resolution. The mouse pointer gets a size of its own.</p>
-    <div class="duo">
-      <figure><span class="lb">The game's size</span><img src="img/ui-game.webp" width="1260" height="700" loading="lazy" alt="The corner of a match with the game's own interface: small buttons and a small map"></figure>
-      <figure><span class="lb on">With IRoN, 1.5×</span><img src="img/ui-iron.webp" width="1260" height="700" loading="lazy" alt="The same corner at the same moment with IRoN: the buttons, the map and the city panel are half as large again, and the land is unchanged"></figure>
+  <article class="ft wide" id="interface" data-first>
+    <div class="hd"><h3>An interface you can read at 4K</h3><p class="tags"><i class="k k-you">only you need it</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>Menus, panels and text up to twice as large on a 4K screen, or 1.25 times at 1440p, while the battlefield keeps the full resolution. The mouse pointer gets a size of its own.</p>
+        <p class="fine">The picture: the same paused moment on a 3200 × 2000 laptop screen, cut to its corner, with IRoN at 1.5 times. Drag the line to compare.</p>
+      </div>
+      <figure class="ba ui">
+        <picture><source media="(max-width: 700px)" srcset="img/ui-iron-s.webp" width="780" height="520"><img src="img/ui-iron-m.webp" srcset="img/ui-iron-m.webp 900w, img/ui-iron.webp 1260w" sizes="(max-width: 1000px) 92vw, 54vw" width="1260" height="700" loading="lazy" alt="The corner of a match with IRoN: the buttons, the map and the city panel are half as large again as the game's, and the land is unchanged"></picture>
+        <picture><source media="(max-width: 700px)" srcset="img/ui-game-s.webp" width="780" height="520"><img class="top" src="img/ui-game-m.webp" srcset="img/ui-game-m.webp 900w, img/ui-game.webp 1260w" sizes="(max-width: 1000px) 92vw, 54vw" width="1260" height="700" loading="lazy" alt="The same corner at the same moment with the game's own interface: small buttons and a small map"></picture>
+        <span class="lb l">The game</span><span class="lb r">With IRoN</span>
+        <input type="range" min="0" max="100" value="50" aria-label="Compare the game's interface size with IRoN's">
+      </figure>
     </div>
-    <p class="fine">The same paused moment on a 3200 × 2000 laptop screen, cut to its corner.</p>
   </article>
 
-  <article class="wide" id="sharper">
-    <h3>A sharper picture</h3>
-    <p class="tags"><i class="k k-you">only you need it</i></p>
-    <p>Buildings, units and the land drawn sharper, or sharper with smoother edges. It is off until you turn it on in Options &gt; Graphics, and only changes your own screen. Drag the line to compare.</p>
-    <figure class="ba">
-      <picture><source media="(max-width: 700px)" srcset="img/sharp-iron-s.webp" width="800" height="450"><img src="img/sharp-iron.webp" width="1280" height="720" loading="lazy" alt="A French town in the game with IRoN's sharper picture: crisp roofs, trees and grass"></picture>
-      <picture><source media="(max-width: 700px)" srcset="img/sharp-game-s.webp" width="800" height="450"><img class="top" src="img/sharp-game.webp" width="1280" height="720" loading="lazy" alt="The same moment with the game's own, softer picture"></picture>
-      <span class="lb l">The game</span><span class="lb r">With IRoN</span>
-      <input type="range" min="0" max="100" value="50" aria-label="Compare the game's picture with IRoN's">
-    </figure>
-  </article>
-
-  <article class="ft" id="options">
-    <div class="tx">
-      <h3>In the game's own options</h3>
-      <p class="tags"><i class="k k-you">only you need it</i></p>
-      <p>Interface size, cursor size and the sharper picture sit in Options &gt; Graphics, next to the game's own settings. No files to edit.</p>
+  <article class="ft wide" id="sharper">
+    <div class="hd"><h3>A sharper picture</h3><p class="tags"><i class="k k-you">only you need it</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>Buildings, units and the land drawn sharper, or sharper with smoother edges. It is off until you turn it on in Options &gt; Graphics, and only changes your own screen.</p></div>
+      <figure class="ba">
+        <picture><source media="(max-width: 700px)" srcset="img/sharp-iron-s.webp" width="800" height="450"><img src="img/sharp-iron.webp" width="1280" height="720" loading="lazy" alt="A French town in the game with IRoN's sharper picture: crisp roofs, trees and grass"></picture>
+        <picture><source media="(max-width: 700px)" srcset="img/sharp-game-s.webp" width="800" height="450"><img class="top" src="img/sharp-game.webp" width="1280" height="720" loading="lazy" alt="The same moment with the game's own, softer picture"></picture>
+        <span class="lb l">The game</span><span class="lb r">With IRoN</span>
+        <input type="range" min="0" max="100" value="50" aria-label="Compare the game's picture with IRoN's">
+      </figure>
     </div>
-    <figure><img src="img/options.webp" width="1313" height="876" loading="lazy" alt="The game's graphics options with IRoN's lists for the interface size, the cursor size and the sharper picture"></figure>
   </article>
 
-  <article class="ft flip" id="art">
-    <div class="tx">
-      <h3>Sharper interface art</h3>
-      <p class="tags"><i class="k k-you">only you need it</i></p>
-      <p>An optional download of about 350 MB: the interface and the mouse pointers redrawn at twice their size, so the bigger interface stays crisp. Tick its box in the IRoN app.</p>
+  <article class="ft half" id="options">
+    <div class="hd"><h3>In the game's own options</h3><p class="tags"><i class="k k-you">only you need it</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>Interface size, cursor size and the sharper picture sit in Options &gt; Graphics, next to the game's own settings. No files to edit.</p></div>
+      <figure class="game"><picture><source media="(max-width: 700px)" srcset="img/options-s.webp"><img src="img/options.webp" width="820" height="198" loading="lazy" alt="Part of the game's graphics options, with IRoN's three lists: Graphics: sharper + SMAA, Interface: 1.5x and Cursor: normal"></picture></figure>
     </div>
-    <figure class="stack">
-      <div><span class="lb">The game's art, enlarged</span><img src="img/art-doubled.webp" width="752" height="152" loading="lazy" alt="Three of the game's interface icons enlarged: blocky scales, an axe in a log and oil barrels"></div>
-      <div><span class="lb on">IRoN's art, the same size</span><img src="img/art-sharp.webp" width="752" height="152" loading="lazy" alt="The same three icons with smooth edges"></div>
-    </figure>
   </article>
 
-  <article class="ft" id="taunts">
-    <div class="tx">
-      <h3>Rise of Babel, built in</h3>
-      <p class="tags"><i class="k k-you">heard by IRoN players</i></p>
-      <p>The community's taunt pack by the FSF clan: type a number from 101 to 999 in the chat. It downloads by itself once, so every IRoN player hears the same taunts.</p>
+  <article class="ft half" id="art">
+    <div class="hd"><h3>Sharper interface art</h3><p class="tags"><i class="k k-you">only you need it</i></p></div>
+    <div class="bd">
+      <div class="tx"><p>An optional download of about 350 MB: the interface and the mouse pointers redrawn at twice their size, so the bigger interface stays crisp. Tick its box in the IRoN app.</p></div>
+      <figure class="stack">
+        <div><img src="img/art-doubled.webp" width="752" height="152" loading="lazy" alt="Three of the game's interface icons enlarged: blocky scales, an axe in a log and oil barrels"><p>The game's art, enlarged</p></div>
+        <div><img src="img/art-sharp.webp" width="752" height="152" loading="lazy" alt="The same three icons with smooth edges"><p>IRoN's art, the same size</p></div>
+      </figure>
     </div>
-    <figure class="draw say">
-      <div class="pl"><svg class="im" role="img" aria-label="IRON"><use href="#iron"/></svg><b>Juniper:</b> <b>214</b></div>
-      <svg viewBox="0 0 400 70" aria-hidden="true"><path d="M6 35h8M22 26v18M36 14v42M50 22v26M64 30v10M78 18v34M92 6v58M106 16v38M120 26v18M134 12v46M148 24v22M162 31v8M176 20v30M190 8v54M204 18v34M218 28v14M232 14v42M246 22v26M260 30v10M274 16v38M288 24v22M302 10v50M316 20v30M330 28v14M344 18v34M358 26v18M372 31v8M386 35h8" stroke="#22c3d6" stroke-width="5" stroke-linecap="round"/></svg>
-      <figcaption>Drawing with a made-up player: a number in the chat plays its taunt.</figcaption>
-    </figure>
   </article>
 
-  <div class="also">
-    <h3>Also</h3>
+  <article class="ft wide" id="replay-bar">
+    <div class="hd"><h3>Go forward and back in a replay</h3><p class="tags"><i class="k k-you">only you need it</i></p></div>
+    <div class="bd">
+      <div class="tx">
+        <p>The playback panel has a time bar. Click or drag it to the moment you want to see. Two buttons, or Ctrl+Left and Ctrl+Right, go 30 seconds back or forward.</p>
+        <p class="fine">It is a fast-forward, not a jump as in a video: the game plays everything up to that moment as fast as your PC can, and to go back it loads the recording again first. Expect some seconds, and half a minute or more for a long way in a big match. In battles of Conquer the World you can only go forward.</p>
+        <p class="fine" id="replays">A recording plays back with the rules and the command delay of its own match. One IRoN knows nothing about plays as the original game.</p>
+      </div>
+      <figure class="game"><img src="img/replay-bar.webp" width="938" height="322" loading="lazy" alt="The game's playback panel with two more buttons and a time bar below them, showing the time played and the length of the match"></figure>
+    </div>
+  </article>
+
+  <div class="also" id="also-looks" data-fold>
+    <div class="hd"><h3>Taunts, sound and icon</h3></div>
     <ul>
+      <li id="taunts"><b>Rise of Babel, built in.</b> The community's taunt pack by the FSF clan: type a number from 101 to 999 in the chat. It downloads by itself once, so every IRoN player hears the same taunts.</li>
       <li><b>Sound at 48 kHz.</b> The game mixes its sound at 22 kHz. IRoN mixes at 48, for the music tracks recorded higher.</li>
-      <li><b>Its own icon.</b> Your game's Steam shortcut shows IRoN, so you can tell what you run.</li>
+      <li><b>Its own icon.</b> The game's Steam shortcut shows IRoN's three soldiers, so you can tell what you run.</li>
     </ul>
   </div>
-</section>
-
-<!-- ==== Crashes and replays ==== -->
-<section class="grp wrap" id="stable">
-  <h2>Crashes and freezes, fixed</h2>
-
-  <article class="ft" id="crashes">
-    <div class="tx">
-      <h3>What no longer brings the game down</h3>
-      <p class="tags"><i class="k k-you">only you need it</i></p>
-      <ul class="ticks">
-        <li>The freeze at start-up, before the game's window appears</li>
-        <li>An out of sync within seconds between two IRoN players: our own mistake, fixed in 2.4 </li>
-        <li>The game closing when another IRoN player leaves the match, or when you do: also our own mistake, fixed in 2.4 </li>
-        <li>The crash at the start after a change of monitor or resolution </li>
-        <li>"Teams of 2", "3" and "4" refusing to start as if players were missing. Only the host needs IRoN for this <i class="nw">New in 2.5</i></li>
-        <li>Red shapes in unexplored land and a picture drawn too dark, both with a larger interface size: our own mistakes in 2.0 to 2.5 <i class="nw">New in 2.5.1</i></li>
-        <li>A rare crash in the first second after starting the game <i class="nw">New in 2.5.1</i></li>
-        <li>The crash when you quit</li>
-        <li>A path check outside the map that crashed every player at the same moment</li>
-        <li>An order about a building that was only half there</li>
-        <li>The lobby crash on a player who is still joining</li>
-        <li>Broken messages that would crash every game in the match: refused, and the sender named</li>
-      </ul>
-    </div>
-    <figure class="draw hb" role="img" aria-label="Bar chart: the game can use 2 gigabytes of memory, with IRoN 4 gigabytes">
-      <p>Memory the game can use</p>
-      <div style="--w:50%"><span>The game</span><b>2 GB</b></div>
-      <div class="on" style="--w:100%"><span>With IRoN</span><b>4 GB</b></div>
-      <figcaption>The same change as the well-known 4GB patch, which Steam updates remove.</figcaption>
-    </figure>
-  </article>
-
-  <article class="ft" id="replay-bar">
-    <div class="tx">
-      <h3>Go forward and back in a replay</h3>
-      <p class="tags"><i class="k k-you">only you need it</i></p>
-      <p>The playback panel has a time bar. Click or drag it to the moment you want to see. Two buttons, or Ctrl+Left and Ctrl+Right, go 30 seconds back or forward.</p>
-      <p>It is a fast-forward, not a jump as in a video: a recording holds only the players' orders, so the game plays everything up to that moment, as fast as your PC can. To go back, it loads the recording again first.</p>
-      <p class="fine">Expect some seconds, and half a minute or more for a long way in a big match. In battles of Conquer the World you can only go forward.</p>
-    </div>
-    <figure><img src="img/replay-bar.webp" width="938" height="322" loading="lazy" alt="The game's playback panel with two more buttons and a time bar below them, showing the time played and the length of the match"></figure>
-  </article>
-
-  <article class="ft flip" id="replays">
-    <div class="tx">
-      <h3>Replays that play back right</h3>
-      <p class="tags"><i class="k k-you">only you need it</i></p>
-      <p>IRoN remembers the rules and the command delay each match was played with, and plays its recording back the same way. Recordings it knows nothing about play as the original game.</p>
-      <p class="fine">Earlier IRoN versions got this wrong, often with other nations than in the match. 2.3 puts it right.</p>
-    </div>
-    <figure class="draw rep">
-      <div><p>The match</p><span class="on">IRoN's rules</span><span class="on">200 ms</span></div>
-      <div><p>Its replay</p><span class="on">IRoN's rules</span><span class="on">200 ms</span></div>
-      <hr>
-      <div><p>The match</p><span>the original game</span><span>400 ms</span></div>
-      <div><p>Its replay</p><span>the original game</span><span>400 ms</span></div>
-      <figcaption>Drawing: a replay gets the rules and the command delay of its own match.</figcaption>
-    </figure>
-  </article>
+  </div>
 </section>
 </div>
 <!-- ============ FEATURES END ============ -->
 
+<!-- ============ BUGS START ============ -->
+<section class="grp" id="bugs">
+  <div class="band"><picture><source media="(max-width: 700px)" srcset="img/wall-s.webp"><img src="img/wall-m.webp" srcset="img/wall-m.webp 1440w, img/wall.webp 2560w" sizes="100vw" width="2560" height="620" loading="lazy" alt=""></picture><div class="wrap"><h2 class="cap"><span class="vh">Bugs and crashes fixed</span><svg style="--w:2.964" aria-hidden="true"><use href="#w-bugs"/></svg> <svg style="--w:2.569" aria-hidden="true"><use href="#w-and"/></svg> <svg style="--w:4.975" aria-hidden="true"><use href="#w-crashes"/></svg> <svg style="--w:3.324" aria-hidden="true"><use href="#w-fixed"/></svg></h2></div></div>
+  <div class="wrap" id="stable">
+    <p class="intro"><b data-n="all">36</b> fixes, every one from our release notes: <b data-n="game">22</b> for bugs in the original game, and <b data-n="own">14</b> for mistakes of our own.</p>
+    <div class="board" id="crashes">
+      <div class="side"><div class="rail" role="group" aria-label="Kinds of bugs"><button type="button" data-f="crash" aria-pressed="true">Crashes<span>12</span></button><button type="button" data-f="freeze" aria-pressed="false">Freezes<span>3</span></button><button type="button" data-f="sync" aria-pressed="false">Out of sync<span>3</span></button><button type="button" data-f="lobby" aria-pressed="false">Lobby<span>7</span></button><button type="button" data-f="rules" aria-pressed="false">Rules<span>7</span></button><button type="button" data-f="picture" aria-pressed="false">Picture<span>2</span></button><button type="button" data-f="replay" aria-pressed="false">Recordings<span>2</span></button><button type="button" data-f="all" aria-pressed="false">All of them<span>36</span></button></div>
+        <label class="only"><input type="checkbox" id="own"> Only our own mistakes</label></div>
+      <div class="list">
+        <p class="cols" aria-hidden="true"><span>What you saw</span><span>Whose bug</span><span>Who needs IRoN</span><span>Fixed in</span></p>
+        <section class="bg" id="b-crash" data-g="crash" data-first><div class="hd"><h3>Crashes</h3><span class="c">12</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>A rare crash in the first second</b> <span>Start-up</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.5</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5.1</p></li>
+          <li data-own="0"><p class="what"><b>A crash after a failed login</b> <span>Online service, when the answer came too late</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="0"><p class="what"><b>A crash at the start after changing the monitor or its resolution</b> <span>Start-up</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="1"><p class="what"><b>The game closed when another IRoN player left</b> <span>Match, on a resignation or a quit</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.3</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="0"><p class="what"><b>A broken message from one game crashed all the others</b> <span>Match. IRoN refuses it and names the sender</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="0"><p class="what"><b>Every player's game crashed at the same moment</b> <span>Match, a path that led off the map</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>A crash when someone was still joining</b> <span>Lobby, before the player's name had arrived</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>A crash on an order about a building that was only half there</b> <span>Match, giving orders to a group</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>1.0</p></li>
+          <li data-own="1"><p class="what"><b>A “Bad Image” error at every start</b> <span>PCs with Smart App Control on</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>up to 0.14</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.15</p></li>
+          <li data-own="1"><p class="what"><b>The game didn't start with our old Better graphics option</b> <span>With Steam's overlay on</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 0.9 to 0.12</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.13</p></li>
+          <li data-own="0"><p class="what"><b>A crash when you quit the game</b> <span>On the way out</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+          <li data-own="0"><p class="what"><b>Several more crashes in matches and lobbies</b> <span>Match and lobby; the notes don't name them one by one</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+        </ul></section>
+        <section class="bg" id="b-freeze" data-g="freeze"><div class="hd"><h3>Freezes</h3><span class="c">3</span></div>
+        <ul class="rows">
+          <li data-own="0"><p class="what"><b>The drop vote waited for ever</b> <span>Match, after a player dropped and nobody picked an option</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="0"><p class="what"><b>The game froze before its window appeared</b> <span>Start-up</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+          <li data-own="0"><p class="what"><b>The match stood still with a player whose game had gone silent</b> <span>Match</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+        </ul></section>
+        <section class="bg" id="b-sync" data-g="sync"><div class="hd"><h3>Out of sync</h3><span class="c">3</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>Out of sync within seconds, between IRoN players</b> <span>From the second match after starting the game</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.3</i></span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="1"><p class="what"><b>Map Pool started on two different maps</b> <span>Rooms with Map Pool</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.3</i></span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="1"><p class="what"><b>Out of sync with players who don't have IRoN</b> <span>Match, a unit's path just off the edge of the map</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in all earlier versions</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+        </ul></section>
+        <section class="bg" id="b-lobby" data-g="lobby"><div class="hd"><h3>Lobby</h3><span class="c">7</span></div>
+        <ul class="rows">
+          <li data-own="0"><p class="what"><b>“Teams of 2”, “3” and “4” refused to start in a full room</b> <span>Claimed that players were missing</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5</p></li>
+          <li data-own="1"><p class="what"><b>Thrown out of a room right after joining</b> <span>When the room took over three seconds to open</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 0.13 to 2.3</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="0"><p class="what"><b>Grey in the next room after a failed join</b> <span>Online rooms</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="0"><p class="what"><b>A booted player stayed behind as a ghost</b> <span>In the slot, for everyone</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="1"><p class="what"><b>Boot and ban had no effect</b> <span>Rooms you host</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0</i></span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="1"><p class="what"><b>Players with IRoN were shown as playing without it</b> <span>Just after they joined</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 1.0</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Your own room stayed listed after Create failed</b> <span>And you couldn't host again</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>0.13</p></li>
+        </ul></section>
+        <section class="bg" id="b-rules" data-g="rules"><div class="hd"><h3>Rules</h3><span class="c">7</span></div>
+        <ul class="rows">
+          <li data-own="0"><p class="what"><b>Random nations: only 72 of 552 pairings came up</b> <span>1v1, both on random</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>The same neighbours in almost every match</b> <span>Start positions, on every map</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Bonus damage from the game's own data was lost</b> <span>Archers against war elephants, for example</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Two Merchants worked the same rare resource</b> <span>Also when both arrived together</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Two Fishing Boats worked the same spot</b> <span>Also when both arrived together</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>An ally who won back your capital kept it</b> <span>Now it is yours again</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Six smaller rule bugs</b> <span>Supply wagons, Chinese assimilation, Persian capitals with World Government, nomad attrition, the notice when a capital moves, the borders at the start</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+        </ul></section>
+        <section class="bg" id="b-picture" data-g="picture"><div class="hd"><h3>Picture</h3><span class="c">2</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>Red shapes in unexplored land</b> <span>Larger interface with Bloom on</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.5</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5.1</p></li>
+          <li data-own="1"><p class="what"><b>The picture was drawn too dark</b> <span>Larger interface, bright land at the top left</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.5</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5.1</p></li>
+        </ul></section>
+        <section class="bg" id="b-replay" data-g="replay"><div class="hd"><h3>Recordings</h3><span class="c">2</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>Recordings went wrong partway, often with other nations</b> <span>Matches with players without IRoN</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.2</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.3</p></li>
+          <li data-own="1"><p class="what"><b>Recordings drifted away from the match</b> <span>Matches where everybody had IRoN</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>before 2.3</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.3</p></li>
+        </ul></section>
+        <p class="fine">The version is the first one everybody got; some fixes were in a test version before. Versions before 1.0 were called RoN-Fix.</p>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ============ BUGS END ============ -->
+
 <section class="steel" id="install">
   <div class="wrap">
-    <h2>Install in about a minute</h2>
+    <h2 class="cap"><span class="vh">Install in about a minute</span><svg style="--w:4.582" aria-hidden="true"><use href="#w-install"/></svg> <svg style="--w:1.264" aria-hidden="true"><use href="#w-in"/></svg> <svg style="--w:4.012" aria-hidden="true"><use href="#w-about"/></svg> <svg style="--w:0.792" aria-hidden="true"><use href="#w-a"/></svg> <svg style="--w:4.504" aria-hidden="true"><use href="#w-minute"/></svg></h2>
     <div class="inst">
       <ol>
         <li><b>Close the game</b>, then open the downloaded <b>IRoN-Setup.exe</b>. If your browser asks whether to keep the file, choose <b>Keep</b>.</li>
@@ -462,9 +488,10 @@
         <li>Press <b>Install</b>.</li>
         <li><b>Start the game from Steam</b> as usual. New versions download by themselves while you play.</li>
       </ol>
-      <figure><img src="img/setup.webp" width="560" height="410" loading="lazy" alt="The IRoN app: the game folder, boxes for updates, logs and the sharper interface art, and the buttons Reinstall, Restore original game and Unban"><figcaption>The IRoN app, in your Start menu once installed.</figcaption></figure>
+      <figure><img src="img/app.webp" width="560" height="220" loading="lazy" alt="Part of the IRoN app: boxes for updates, logs and the sharper interface art, and the buttons Reinstall, Restore original game and Unban"><figcaption>The IRoN app, in your Start menu once installed.</figcaption></figure>
     </div>
-    <p class="again"><a class="btn small" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">Download IRoN</a></p>
+    <p class="again pc"><a class="btn small" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">Download IRoN</a></p>
+    <p class="again phone"><button class="btn small" type="button" data-share><span>Send the link to your PC</span></button></p>
 
     <h3 class="sub">Know this first</h3>
     <div class="cards">
@@ -473,7 +500,8 @@
       <div id="undo"><h4>Going back is one click</h4><p>Open IRoN from the Start menu and press <b>Restore original game</b>. For a single start, hold <b>Shift</b> while the game starts. Steam's “Verify integrity of game files” works too.</p></div>
     </div>
 
-    <h3 class="sub">Why you can trust it</h3>
+    <div class="trust" id="trust" data-fold>
+    <div class="hd"><h3 class="sub">Why you can trust it</h3></div>
     <ul class="plain">
       <li><b>Your game stays as it is.</b> IRoN sits next to the game and keeps the one file it stands in for. The only change to the game itself is the 4 GB memory flag.</li>
       <li><b>It steps aside.</b> Every fix checks the exact game version first. On one it doesn't know, IRoN switches itself off.</li>
@@ -481,17 +509,18 @@
       <li><b>The source is open</b>, under the MIT licence. GitHub builds every release, and anyone can rebuild it byte for byte.</li>
       <li><b>Logs only if you say yes.</b> The setup asks once whether to send IRoN's own logs, and names become codes before anything is stored. <a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a></li>
     </ul>
+    </div>
   </div>
 </section>
 
 <section class="help" id="help">
   <div class="wrap">
-    <h2>Help IRoN get signed</h2>
+    <div class="arc"><svg class="sun" viewBox="0 0 480 240" aria-hidden="true"><use href="#sun" width="480" height="480"/></svg><h2 class="cap"><span class="vh">Help IRoN get signed</span><svg style="--w:2.789" aria-hidden="true"><use href="#w-help"/></svg> <svg style="--w:2.897" aria-hidden="true"><use href="#w-iron"/></svg> <svg style="--w:2.131" aria-hidden="true"><use href="#w-get"/></svg> <svg style="--w:4.129" aria-hidden="true"><use href="#w-signed"/></svg></h2></div>
     <p class="intro">IRoN is free and asks for one thing. Free code signing goes to open-source projects that people visibly use and talk about. Two minutes from you make that case, and a signed IRoN means fewer Windows warnings for new players.</p>
     <div class="cards">
-      <div><h3>Star it on GitHub</h3><p>Sign in and press Star at the top. Each star shows that real players use it.</p><a class="op" href="https://github.com/soul-builds/RoN-Fix">Star IRoN</a></div>
-      <div><h3>Review it on Reddit</h3><p>A few honest lines on r/riseofnations: what it fixed for you, and what still bugs you.</p><a class="op" href="https://www.reddit.com/r/riseofnations/">Open r/riseofnations</a></div>
-      <div><h3>Review it on Steam</h3><p>Say how it plays in the game's discussions, or point someone here who asks about crashes or a frozen drop vote.</p><a class="op" href="https://steamcommunity.com/app/287450/discussions/">Open the discussions</a></div>
+      <div><h3><a href="https://github.com/soul-builds/RoN-Fix">Star it on GitHub</a></h3><p>Sign in and press Star at the top. Each star shows that real players use it.</p></div>
+      <div><h3><a href="https://www.reddit.com/r/riseofnations/">Review it on Reddit</a></h3><p>A few honest lines on r/riseofnations: what it fixed for you, and what still bugs you.</p></div>
+      <div><h3><a href="https://steamcommunity.com/app/287450/discussions/">Review it on Steam</a></h3><p>Say how it plays in the game's discussions, or point someone here who asks about crashes or a frozen drop vote.</p></div>
     </div>
   </div>
 </section>
@@ -500,22 +529,56 @@
 <footer class="wrap">
   <p class="links"><a href="https://github.com/soul-builds/RoN-Fix/releases/latest">What's new</a><a href="https://github.com/soul-builds/RoN-Fix/releases">All versions</a><a href="https://github.com/soul-builds/RoN-Fix">Source code</a><a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a></p>
   <!-- PAGE VERSION --><p>This page describes IRoN 2.5.3 (25 December 2026).</p>
-  <p>IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers. Rise of Nations and its pictures belong to their owners. The screenshots were taken in the game with IRoN; drawings say that they are drawings.</p>
+  <p>IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers. Rise of Nations and its pictures belong to their owners. The screenshots were taken in the game with IRoN; drawings say that they are drawings. The soldiers, the old buildings and the skies come from public-domain pictures; the tents, the ships and the city are drawn for IRoN.</p>
 </footer>
 
-<!-- shapes the drawings use: IRoN's mark and ping bars as they are in the game, and the nation grid's squares -->
+<div class="fixbar" id="fixbar"><a href="#install">How to install</a><button type="button" data-share><span>Send to your PC</span></button></div>
+<p class="vh" id="said" role="status"></p>
+
+<!-- shapes the drawings and the section titles use -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <pattern id="p-off" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#2d363f"/></pattern>
-    <pattern id="p-on" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#22c3d6"/></pattern>
-  </defs>
-  <symbol id="iron" viewBox="0 0 352 100"><path fill="currentColor" fill-rule="evenodd" d="M202 0L211 0L211 7L207 8L205 13L205 86L206 91L211 93L211 100L203 100L198 98L189 94L184 89L175 76L172 65L170 56L171 37L174 28L178 20L184 11L188 7L194 3ZM217 0L228 0L236 4L241 8L247 14L251 20L256 32L258 41L258 54L257 65L255 72L251 80L247 86L239 94L230 98L225 100L217 100L217 93L220 92L222 90L224 85L224 14L222 10L220 8L217 7ZM3 1L43 1L47 3L46 7L43 9L41 9L39 11L39 89L41 91L46 92L47 97L44 99L3 99L0 97L1 92L6 91L7 89L7 11L6 9L2 8L0 6L0 2ZM68 1L104 1L104 88L106 91L111 92L112 93L113 96L110 99L68 99L64 97L65 92L70 91L72 89L72 11L70 9L66 8L64 6L65 2ZM109 1L125 1L134 3L141 7L148 16L149 22L149 30L146 39L139 46L127 50L142 56L147 61L149 66L149 85L151 86L155 81L157 81L159 84L160 86L157 92L152 98L147 100L129 100L122 96L119 89L117 82L117 62L115 58L109 56L109 48L114 47L117 42L117 16L115 11L109 9ZM277 1L314 1L314 2L352 67L352 99L332 99L283 13L280 10L274 8L273 3ZM336 1L360 1L362 2L363 4L362 8L355 12L352 18L352 56L344 43L344 18L342 12L335 8L334 6L334 2ZM284 26L291 39L291 81L294 89L302 94L302 98L299 99L277 99L274 98L273 97L273 93L281 88L284 80Z"/></symbol>
-  <symbol id="hut" viewBox="0 0 46 40"><path d="M23 2l21 15h-5v21H27V26h-8v12H7V17H2z"/></symbol>
-  <symbol id="gem" viewBox="0 0 40 40"><path fill="#e0b84c" d="M10 6h20l8 11-18 20L2 17z"/><path fill="#b98f2a" d="M20 37L2 17h11zM30 6l8 11H27z"/><path fill="#f6dc8d" d="M10 6h20l-3 11H13z"/></symbol>
-  <symbol id="bars1" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 87h23v13H35zM70 87h23v13H70z"/></symbol>
-  <symbol id="bars2" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 29h23v71H35zM70 87h23v13H70z"/></symbol>
-  <symbol id="helmet" viewBox="0 0 933 1000"><path fill="currentColor" d="M771 332L706 251L625 194L535 167L441 171L353 206L275 269L216 355L178 458L165 570L178 682L19 727L0 592L10 455L48 325L113 209L200 114L304 45L420 7L540 2L658 29L767 88L860 175L933 285ZM260 570L269 492L296 420L339 358L395 310L460 280L530 270L600 280L665 310L721 358L763 420L790 492L800 570L810 785L715 735L710 580L510 555L610 670L620 1000L460 885L295 950Z"/></symbol>
-  <symbol id="bars3" viewBox="0 0 93 100"><path fill="currentColor" d="M0 58h23v42H0zM35 29h23v71H35zM70 0h23v100H70z"/></symbol>
+<defs>
+<pattern id="p-off" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#38241a"/></pattern>
+<pattern id="p-on" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#f7cd6c"/></pattern>
+</defs>
+<linearGradient id="sun-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2bd"/><stop offset=".26" stop-color="#f9d679"/><stop offset=".5" stop-color="#f09a4b"/></linearGradient>
+<radialGradient id="sun-h"><stop offset=".45" stop-color="#d9702c" stop-opacity=".50"/><stop offset="1" stop-color="#d9702c" stop-opacity="0"/></radialGradient>
+<symbol id="sun" viewBox="0 0 480 480"><circle cx="240" cy="240" r="205" fill="url(#sun-h)"/><g fill="none" stroke="#f7cd6c"><circle cx="240" cy="240" r="128" opacity=".22"/><circle cx="240" cy="240" r="110" opacity=".42"/></g><circle cx="240" cy="240" r="92" fill="url(#sun-g)"/></symbol>
+<symbol id="hut" viewBox="0 0 46 40"><path d="M23 2l21 15h-5v21H27V26h-8v12H7V17H2z"/></symbol>
+<symbol id="gem" viewBox="0 0 40 40"><path fill="#e0b84c" d="M10 6h20l8 11-18 20L2 17z"/><path fill="#b98f2a" d="M20 37L2 17h11zM30 6l8 11H27z"/><path fill="#f6dc8d" d="M10 6h20l-3 11H13z"/></symbol>
+<symbol id="helmet" viewBox="0 0 933 1000"><path fill="currentColor" d="M771 332L706 251L625 194L535 167L441 171L353 206L275 269L216 355L178 458L165 570L178 682L19 727L0 592L10 455L48 325L113 209L200 114L304 45L420 7L540 2L658 29L767 88L860 175L933 285ZM260 570L269 492L296 420L339 358L395 310L460 280L530 270L600 280L665 310L721 358L763 420L790 492L800 570L810 785L715 735L710 580L510 555L610 670L620 1000L460 885L295 950Z"/></symbol>
+<!-- TITLES START: made by tools\page_titles.py -->
+<defs><path id="l-65" d="M428 -726L670 -104Q690 -56 716 -38Q742 -20 781 -14L781 0L440 0L440 -14Q510 -18 510 -58Q510 -64 508 -76Q505 -87 502 -100Q498 -113 497 -116L437 -269L222 -269L171 -122Q161 -96 161 -74Q161 -41 181 -30Q200 -18 227 -14L227 0L11 0L11 -14Q45 -18 74 -46Q103 -74 131 -149L335 -726ZM239 -317L418 -317L325 -559Z"/><path id="l-66" d="M448 0L15 0L15 -14Q72 -14 88 -40Q104 -65 104 -107L104 -612Q104 -650 90 -678Q75 -705 21 -705L15 -705L15 -719L390 -719Q465 -719 514 -702Q539 -692 566 -674Q594 -656 616 -623Q639 -591 639 -546Q639 -489 606 -453Q573 -418 533 -404Q493 -389 455 -382L455 -380Q486 -377 524 -368Q562 -359 598 -340Q634 -320 660 -283Q685 -246 685 -189Q685 -129 654 -87Q624 -44 573 -20Q543 -6 516 -3Q488 0 448 0ZM314 -679L264 -679L264 -390L314 -390Q369 -390 421 -417Q473 -443 473 -538Q473 -608 429 -648Q414 -663 389 -671Q364 -679 314 -679ZM319 -350L264 -350L264 -120Q264 -68 290 -54Q316 -40 356 -40Q382 -40 406 -43Q429 -47 454 -60Q479 -74 496 -106Q513 -137 513 -191Q513 -250 487 -286Q462 -321 418 -335Q375 -350 319 -350Z"/><path id="l-67" d="M689 -472L672 -472Q664 -524 642 -565Q620 -605 588 -632Q557 -659 517 -672Q478 -686 434 -686Q376 -686 331 -661Q286 -636 262 -599Q233 -552 222 -495Q210 -438 210 -374Q210 -257 251 -186Q292 -116 350 -89Q408 -61 464 -61Q600 -61 699 -194L699 -128Q667 -90 629 -60Q591 -31 535 -12Q479 8 404 8Q315 8 245 -22Q176 -52 130 -103Q84 -154 60 -219Q37 -285 37 -354Q37 -413 52 -465Q67 -516 93 -556Q119 -596 155 -630Q216 -685 282 -706Q348 -726 424 -726Q499 -726 588 -701Q619 -694 634 -694Q661 -694 675 -729L689 -729Z"/><path id="l-68" d="M10 -719L403 -719Q499 -719 575 -689Q652 -660 703 -608Q754 -555 780 -489Q806 -422 806 -348Q806 -276 782 -213Q758 -151 709 -103Q660 -54 587 -27Q514 0 422 0L10 0L10 -14Q66 -14 83 -39Q99 -64 99 -107L99 -610Q99 -650 84 -677Q70 -705 15 -705L10 -705ZM259 -671L259 -144Q259 -106 268 -83Q276 -61 299 -50Q323 -40 370 -40Q413 -40 446 -46Q480 -51 510 -68Q554 -93 582 -138Q611 -182 624 -235Q637 -288 637 -345Q637 -404 621 -462Q606 -520 570 -569Q535 -618 475 -649Q415 -679 328 -679Q298 -679 259 -671Z"/><path id="l-69" d="M532 -719L538 -558L524 -558Q514 -598 502 -625Q490 -651 468 -665Q446 -679 408 -679L263 -679L263 -377L379 -377Q430 -377 454 -400Q478 -423 482 -468L496 -468L496 -257L482 -257Q474 -305 446 -321Q418 -337 379 -337L263 -337L263 -130Q263 -40 356 -40L400 -40Q444 -40 472 -52Q500 -63 519 -92Q537 -121 552 -173L566 -173L555 0L13 0L13 -14Q70 -14 86 -40Q103 -65 103 -107L103 -611Q103 -650 88 -678Q73 -705 18 -705L13 -705L13 -719Z"/><path id="l-70" d="M525 -719L536 -592L522 -592Q511 -623 501 -640Q491 -657 468 -668Q444 -679 402 -679L261 -679L261 -385L384 -385Q422 -385 454 -405Q486 -425 489 -476L504 -476L504 -268L489 -268Q486 -300 464 -323Q442 -345 396 -345L261 -345L261 -107Q261 -66 280 -40Q299 -14 349 -14L354 -14L354 0L13 0L13 -14Q68 -14 85 -39Q101 -64 101 -107L101 -613Q101 -651 87 -678Q72 -705 18 -705L13 -705L13 -719Z"/><path id="l-71" d="M698 -520L684 -520Q656 -595 590 -641Q523 -688 435 -688Q367 -688 321 -659Q276 -629 251 -581Q226 -532 216 -476Q206 -419 206 -356Q206 -200 268 -116Q331 -32 436 -32Q512 -32 531 -54Q550 -77 550 -121L550 -204Q550 -229 546 -248Q542 -267 526 -283Q509 -299 476 -301L476 -316L776 -316L776 -301Q710 -292 710 -220L710 -45Q595 8 449 8Q391 8 343 0Q295 -8 258 -23Q221 -37 196 -54Q170 -71 148 -92Q117 -121 93 -159Q69 -197 53 -248Q38 -298 38 -359Q38 -440 67 -508Q96 -575 149 -625Q203 -674 271 -700Q340 -726 416 -726Q459 -726 490 -720Q522 -714 595 -695Q619 -687 646 -687Q675 -687 684 -725L698 -725Z"/><path id="l-72" d="M262 -397L602 -397L602 -611Q602 -650 587 -677Q573 -705 518 -705L513 -705L513 -719L851 -719L851 -705Q794 -705 778 -679Q762 -653 762 -611L762 -107Q762 -83 766 -64Q771 -45 789 -29Q808 -14 846 -14L851 -14L851 0L513 0L513 -14Q570 -14 586 -39Q602 -65 602 -107L602 -349L262 -349L262 -107Q262 -83 266 -64Q271 -44 289 -29Q308 -14 346 -14L351 -14L351 0L13 0L13 -14Q70 -14 86 -39Q102 -65 102 -107L102 -611Q102 -650 87 -678Q72 -705 18 -705L13 -705L13 -719L351 -719L351 -705Q295 -705 279 -679Q262 -654 262 -611Z"/><path id="l-73" d="M13 -706L13 -719L351 -719L351 -705Q295 -705 278 -679Q262 -654 262 -612L262 -107Q262 -83 266 -64Q271 -45 290 -29Q308 -14 347 -14L351 -14L351 0L13 0L13 -14Q69 -14 85 -39Q102 -65 102 -107L102 -612Q102 -662 80 -684Q59 -706 13 -706Z"/><path id="l-75" d="M425 -719L728 -719L728 -705Q670 -701 616 -666Q561 -632 518 -587L388 -453L685 -92Q747 -17 800 -14L800 0L466 0L466 -14Q484 -16 496 -22Q508 -27 508 -41Q508 -55 488 -79L265 -353L262 -353L262 -107Q262 -56 283 -35Q304 -14 351 -14L351 0L13 0L13 -14Q70 -14 86 -39Q102 -65 102 -107L102 -612Q102 -661 83 -683Q64 -706 13 -706L13 -719L351 -719L351 -705Q295 -705 278 -679Q262 -654 262 -612L262 -377L475 -601Q507 -638 507 -662Q507 -705 425 -705Z"/><path id="l-76" d="M561 0L13 0L13 -14Q69 -14 86 -39Q102 -64 102 -107L102 -612Q102 -659 82 -682Q61 -705 13 -705L13 -719L353 -719L353 -705Q297 -705 279 -680Q262 -655 262 -612L262 -131Q262 -86 279 -63Q296 -40 346 -40L396 -40Q447 -40 492 -66Q536 -92 572 -186L586 -186Z"/><path id="l-77" d="M930 -719L930 -705Q902 -703 884 -698Q865 -693 853 -674Q841 -656 844 -620L884 -137Q888 -86 898 -62Q908 -38 923 -30Q938 -21 970 -14L970 0L640 0L640 -14Q682 -15 705 -36Q729 -57 724 -119L689 -577L687 -577L452 0L435 0L193 -558L191 -558L159 -157Q154 -98 167 -66Q181 -35 202 -25Q224 -16 253 -14L253 0L9 0L9 -14Q55 -17 79 -51Q103 -85 111 -165L159 -620Q114 -693 35 -705L35 -719L295 -719L503 -246L696 -719Z"/><path id="l-78" d="M274 -719L713 -256L713 -585Q713 -650 687 -673Q660 -697 606 -705L606 -719L854 -719L854 -705Q813 -700 793 -683Q773 -665 767 -641Q761 -617 761 -585L761 8L743 8L217 -546L217 -141Q217 -90 239 -54Q260 -19 319 -14L319 0L62 0L62 -14Q170 -23 169 -120L169 -596Q166 -598 161 -603Q157 -607 147 -617Q136 -627 128 -635Q63 -698 13 -705L13 -719Z"/><path id="l-79" d="M36 -362Q36 -435 61 -502Q86 -569 135 -619Q184 -670 254 -698Q323 -726 411 -726Q500 -726 569 -697Q639 -669 688 -618Q736 -567 761 -501Q786 -434 786 -359Q786 -284 762 -218Q738 -152 691 -101Q644 -51 573 -21Q502 8 412 8Q315 8 243 -25Q171 -58 126 -112Q80 -166 58 -232Q36 -297 36 -362ZM207 -371Q207 -298 218 -227Q229 -156 275 -94Q321 -32 413 -32Q542 -32 579 -136Q615 -241 615 -349Q615 -433 600 -507Q586 -581 541 -633Q495 -686 413 -686Q320 -686 275 -626Q229 -566 218 -499Q207 -432 207 -371Z"/><path id="l-80" d="M257 -326L257 -107Q257 -67 270 -47Q283 -26 304 -20Q325 -14 352 -14L352 0L8 0L8 -14Q42 -14 70 -28Q97 -43 97 -95L97 -611Q97 -662 75 -684Q54 -705 8 -705L8 -719L389 -719Q468 -719 519 -689Q569 -659 590 -615Q611 -570 611 -523Q611 -467 588 -430Q565 -392 534 -370Q499 -345 456 -332Q413 -320 341 -320Q309 -320 257 -326ZM257 -675L257 -365Q281 -360 304 -360Q358 -360 391 -386Q425 -412 438 -451Q451 -489 451 -528Q451 -568 436 -602Q422 -636 388 -658Q355 -679 302 -679Q282 -679 257 -675Z"/><path id="l-82" d="M287 -337L264 -337L264 -107Q264 -66 276 -46Q288 -25 306 -20Q324 -14 353 -13L353 0L15 0L15 -14Q72 -14 88 -39Q104 -65 104 -107L104 -611Q104 -662 83 -684Q62 -705 15 -705L15 -719L388 -719Q462 -719 518 -696Q573 -673 603 -631Q632 -589 632 -535Q632 -491 613 -457Q595 -423 563 -401Q532 -379 493 -367Q544 -335 591 -255L677 -109Q699 -71 717 -50Q736 -30 750 -23Q764 -16 781 -14L781 0L549 0Q515 -61 497 -97Q440 -210 413 -254Q387 -298 359 -317Q330 -337 287 -337ZM303 -679L264 -679L264 -377L297 -377Q381 -377 423 -417Q466 -458 466 -533Q466 -580 448 -612Q429 -645 393 -662Q356 -679 303 -679Z"/><path id="l-83" d="M437 -541L418 -541Q399 -608 356 -647Q314 -686 253 -686Q223 -686 199 -674Q174 -662 160 -640Q145 -618 145 -589Q145 -572 151 -556Q156 -540 178 -517Q199 -493 243 -465Q292 -434 303 -426Q365 -387 404 -354Q443 -321 463 -282Q484 -244 484 -195Q484 -150 466 -113Q449 -76 417 -49Q385 -22 341 -7Q297 8 245 8Q192 8 122 -12Q114 -14 102 -17Q90 -19 81 -19Q58 -19 48 5L31 5L35 -198L54 -198Q63 -141 94 -102Q124 -64 163 -46Q201 -29 239 -29Q293 -29 328 -59Q364 -90 364 -133Q364 -162 349 -184Q334 -206 304 -227Q274 -248 192 -301Q149 -329 118 -356Q88 -382 70 -406Q53 -430 46 -454Q39 -479 39 -506Q39 -559 66 -610Q93 -661 143 -694Q193 -726 257 -726Q287 -726 314 -720Q321 -719 334 -716Q346 -713 354 -711Q376 -707 386 -707Q403 -707 410 -712Q416 -718 422 -728L437 -728Z"/><path id="l-84" d="M93 -719L595 -719Q630 -719 653 -728L667 -728L671 -559L657 -559Q647 -633 621 -654Q595 -674 558 -674L424 -674L424 -107Q424 -78 430 -59Q437 -39 456 -26Q476 -14 513 -14L513 0L175 0L175 -14Q231 -14 247 -39Q264 -65 264 -107L264 -674L130 -674Q96 -674 74 -652Q53 -631 32 -559L17 -559L21 -728L35 -728Q58 -719 93 -719Z"/><path id="l-85" d="M592 0L592 -136L590 -136Q511 8 356 8Q278 8 215 -29Q153 -65 123 -122Q92 -181 92 -309L92 -612Q92 -658 74 -681Q55 -705 3 -705L3 -719L341 -719L341 -705Q285 -705 269 -680Q252 -654 252 -612L252 -291Q252 -220 269 -179Q281 -149 304 -128Q326 -106 355 -95Q385 -84 417 -84Q451 -84 482 -96Q512 -108 537 -130Q562 -153 574 -181Q592 -223 592 -312L592 -612Q592 -663 571 -684Q551 -706 503 -706L503 -719L841 -719L841 -705Q786 -705 769 -680Q752 -655 752 -612L752 -107Q752 -59 771 -36Q790 -13 841 -13L841 0Z"/><path id="l-87" d="M1077 -719L1077 -705Q1036 -699 1008 -670Q979 -640 957 -575L758 7L743 7L544 -588L542 -588L334 7L318 7L109 -620Q97 -656 79 -675Q61 -693 43 -698Q26 -704 6 -705L6 -719L337 -719L337 -705Q309 -703 290 -690Q271 -676 271 -650Q271 -633 279 -609L385 -289L387 -289L516 -656Q506 -676 495 -686Q484 -696 469 -700Q453 -703 428 -705L428 -719L752 -719L752 -705Q724 -705 707 -698Q690 -691 690 -664Q690 -654 692 -644Q694 -634 698 -619Q703 -605 703 -604L808 -289L810 -289L910 -585Q922 -620 922 -643Q922 -682 900 -693Q878 -704 846 -705L846 -719Z"/><path id="l-88" d="M785 -719L785 -705Q748 -697 728 -690Q707 -684 679 -663Q650 -642 620 -601L482 -418L675 -128Q695 -97 717 -74Q739 -50 766 -34Q793 -17 823 -14L823 0L426 0L426 -14Q514 -14 514 -63Q514 -73 509 -84Q505 -94 493 -111L378 -282L248 -111Q228 -81 228 -61Q228 -34 247 -25Q266 -17 292 -14L292 0L9 0L9 -14Q51 -16 85 -33Q120 -49 141 -68Q162 -87 202 -129L208 -138L350 -323L162 -607Q142 -639 119 -661Q97 -683 79 -692Q61 -701 47 -703Q33 -705 22 -705L22 -719L395 -719L395 -705Q332 -705 332 -662Q332 -652 337 -640Q341 -628 355 -607L454 -460L550 -586Q550 -587 553 -590Q583 -631 583 -657Q583 -684 565 -693Q547 -701 519 -705L519 -719Z"/><path id="l-89" d="M810 -719L810 -705Q757 -702 715 -674Q673 -646 630 -584L497 -386L497 -107Q497 -59 516 -37Q536 -14 586 -14L586 0L248 0L248 -14Q304 -14 320 -39Q337 -64 337 -107L337 -347L123 -631Q88 -678 66 -691Q44 -705 11 -705L11 -719L365 -719L365 -705Q337 -704 321 -698Q305 -692 305 -672Q305 -654 333 -615L467 -425L574 -584Q602 -626 602 -660Q602 -677 588 -691Q574 -704 540 -705L540 -719Z"/><path id="l-8217" d="M25 -438L25 -455Q62 -477 82 -506Q102 -535 106 -563Q71 -568 52 -592Q33 -615 33 -642Q33 -676 58 -701Q82 -726 119 -726Q162 -726 185 -695Q208 -665 208 -627Q208 -592 189 -553Q171 -515 130 -483Q89 -452 25 -438Z"/></defs>
+<symbol id="w-a" viewBox="0 -740 792 760"><use href="#l-65" x="0"/></symbol>
+<symbol id="w-about" viewBox="0 -740 4012 760"><use href="#l-65" x="0"/><use href="#l-66" x="826"/><use href="#l-79" x="1579"/><use href="#l-85" x="2436"/><use href="#l-84" x="3324"/></symbol>
+<symbol id="w-again" viewBox="0 -740 3692 760"><use href="#l-65" x="0"/><use href="#l-71" x="776"/><use href="#l-65" x="1602"/><use href="#l-73" x="2428"/><use href="#l-78" x="2827"/></symbol>
+<symbol id="w-and" viewBox="0 -740 2569 760"><use href="#l-65" x="0"/><use href="#l-78" x="826"/><use href="#l-68" x="1725"/></symbol>
+<symbol id="w-bugs" viewBox="0 -740 2964 760"><use href="#l-66" x="0"/><use href="#l-85" x="740"/><use href="#l-71" x="1628"/><use href="#l-83" x="2454"/></symbol>
+<symbol id="w-changes" viewBox="0 -740 5330 760"><use href="#l-67" x="0"/><use href="#l-72" x="753"/><use href="#l-65" x="1652"/><use href="#l-78" x="2478"/><use href="#l-71" x="3377"/><use href="#l-69" x="4203"/><use href="#l-83" x="4820"/></symbol>
+<symbol id="w-crashes" viewBox="0 -740 4975 760"><use href="#l-67" x="0"/><use href="#l-82" x="753"/><use href="#l-65" x="1579"/><use href="#l-83" x="2405"/><use href="#l-72" x="2949"/><use href="#l-69" x="3848"/><use href="#l-83" x="4465"/></symbol>
+<symbol id="w-fixed" viewBox="0 -740 3324 760"><use href="#l-70" x="0"/><use href="#l-73" x="597"/><use href="#l-88" x="996"/><use href="#l-69" x="1863"/><use href="#l-68" x="2480"/></symbol>
+<symbol id="w-for" viewBox="0 -740 2246 760"><use href="#l-70" x="0"/><use href="#l-79" x="597"/><use href="#l-82" x="1454"/></symbol>
+<symbol id="w-get" viewBox="0 -740 2131 760"><use href="#l-71" x="0"/><use href="#l-69" x="826"/><use href="#l-84" x="1443"/></symbol>
+<symbol id="w-going" viewBox="0 -740 3773 760"><use href="#l-71" x="0"/><use href="#l-79" x="826"/><use href="#l-73" x="1683"/><use href="#l-78" x="2082"/><use href="#l-71" x="2981"/></symbol>
+<symbol id="w-help" viewBox="0 -740 2789 760"><use href="#l-72" x="0"/><use href="#l-69" x="899"/><use href="#l-76" x="1516"/><use href="#l-80" x="2154"/></symbol>
+<symbol id="w-hosting" viewBox="0 -740 5112 760"><use href="#l-72" x="0"/><use href="#l-79" x="899"/><use href="#l-83" x="1756"/><use href="#l-84" x="2300"/><use href="#l-73" x="3022"/><use href="#l-78" x="3421"/><use href="#l-71" x="4320"/></symbol>
+<symbol id="w-in" viewBox="0 -740 1264 760"><use href="#l-73" x="0"/><use href="#l-78" x="399"/></symbol>
+<symbol id="w-install" viewBox="0 -740 4582 760"><use href="#l-73" x="0"/><use href="#l-78" x="399"/><use href="#l-83" x="1298"/><use href="#l-84" x="1842"/><use href="#l-65" x="2514"/><use href="#l-76" x="3340"/><use href="#l-76" x="3978"/></symbol>
+<symbol id="w-iron" viewBox="0 -740 2897 760"><use href="#l-73" x="0"/><use href="#l-82" x="399"/><use href="#l-79" x="1175"/><use href="#l-78" x="2032"/></symbol>
+<symbol id="w-is" viewBox="0 -740 909 760"><use href="#l-73" x="0"/><use href="#l-83" x="399"/></symbol>
+<symbol id="w-keep" viewBox="0 -740 2716 760"><use href="#l-75" x="0"/><use href="#l-69" x="847"/><use href="#l-69" x="1464"/><use href="#l-80" x="2081"/></symbol>
+<symbol id="w-lobby" viewBox="0 -740 3811 760"><use href="#l-76" x="0"/><use href="#l-79" x="625"/><use href="#l-66" x="1482"/><use href="#l-66" x="2235"/><use href="#l-89" x="2988"/></symbol>
+<symbol id="w-made" viewBox="0 -740 3300 760"><use href="#l-77" x="0"/><use href="#l-65" x="1013"/><use href="#l-68" x="1839"/><use href="#l-69" x="2717"/></symbol>
+<symbol id="w-matches" viewBox="0 -740 5246 760"><use href="#l-77" x="0"/><use href="#l-65" x="1013"/><use href="#l-84" x="1764"/><use href="#l-67" x="2467"/><use href="#l-72" x="3220"/><use href="#l-69" x="4119"/><use href="#l-83" x="4736"/></symbol>
+<symbol id="w-minute" viewBox="0 -740 4504 760"><use href="#l-77" x="0"/><use href="#l-73" x="1013"/><use href="#l-78" x="1412"/><use href="#l-85" x="2311"/><use href="#l-84" x="3199"/><use href="#l-69" x="3921"/></symbol>
+<symbol id="w-random" viewBox="0 -740 5265 760"><use href="#l-82" x="0"/><use href="#l-65" x="826"/><use href="#l-78" x="1652"/><use href="#l-68" x="2551"/><use href="#l-79" x="3429"/><use href="#l-77" x="4286"/></symbol>
+<symbol id="w-screens" viewBox="0 -740 4766 760"><use href="#l-83" x="0"/><use href="#l-67" x="544"/><use href="#l-82" x="1297"/><use href="#l-69" x="2123"/><use href="#l-69" x="2740"/><use href="#l-78" x="3357"/><use href="#l-83" x="4256"/></symbol>
+<symbol id="w-signed" viewBox="0 -740 4129 760"><use href="#l-83" x="0"/><use href="#l-73" x="544"/><use href="#l-71" x="943"/><use href="#l-78" x="1769"/><use href="#l-69" x="2668"/><use href="#l-68" x="3285"/></symbol>
+<symbol id="w-that" viewBox="0 -740 3060 760"><use href="#l-84" x="0"/><use href="#l-72" x="722"/><use href="#l-65" x="1621"/><use href="#l-84" x="2372"/></symbol>
+<symbol id="w-todays" viewBox="0 -740 4717 760"><use href="#l-84" x="0"/><use href="#l-79" x="703"/><use href="#l-68" x="1560"/><use href="#l-65" x="2382"/><use href="#l-89" x="3076"/><use href="#l-8217" x="3933"/><use href="#l-83" x="4207"/></symbol>
+<symbol id="w-what" viewBox="0 -740 3455 760"><use href="#l-87" x="0"/><use href="#l-72" x="1117"/><use href="#l-65" x="2016"/><use href="#l-84" x="2767"/></symbol>
+<symbol id="w-worth" viewBox="0 -740 4305 760"><use href="#l-87" x="0"/><use href="#l-79" x="1079"/><use href="#l-82" x="1936"/><use href="#l-84" x="2718"/><use href="#l-72" x="3440"/></symbol>
+<!-- TITLES END -->
 </svg>
 <script src="page.js"></script>
 </body>
