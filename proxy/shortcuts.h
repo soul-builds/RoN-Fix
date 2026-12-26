@@ -36,10 +36,10 @@ static void sc_notify(const WCHAR *file)
 		f(0x00002000 /* SHCNE_UPDATEITEM */, 0x0005 /* SHCNF_PATHW */, file, NULL);
 }
 /* Which icon RoN-Fix.exe carries, kept as [shortcuts] Icon in ronfix.ini: 1 = the bolted letters (up to 2.5.1), 2 = the
- * soldiers in the sunset (from 2.5.2). Windows keeps showing the old picture of a file it has seen, so once per new icon the
+ * soldiers in the sunset (2.5.2, with only a helmet in a desktop shortcut's size), 3 = the soldiers there too (from 2.5.3). Windows keeps showing the old picture of a file it has seen, so once per new icon the
  * shell is told to forget its icons (what installers do); no shortcut is changed by that. */
-#define SC_APPICON 2
-#define SC_APPICON_TEXT L"2"
+#define SC_APPICON 3
+#define SC_APPICON_TEXT L"3"
 static void sc_new_icon(void)
 {
 	HMODULE sh = LoadLibraryW(L"shell32.dll");

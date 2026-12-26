@@ -719,9 +719,9 @@ static void test_shortcuts(void)
 	CreateDirectoryW(f, NULL);
 	wjoin(f, MAX_PATH, gdir, SC_APP, 0);
 	write_file(f, "app", 3);
-	WritePrivateProfileStringW(L"shortcuts", L"Icon", L"1", ini);
+	WritePrivateProfileStringW(L"shortcuts", L"Icon", L"2", ini); /* as 2.5.2 leaves it */
 	int once = shortcuts_once(), again = shortcuts_once();
-	check(once == 0 && again == -1 && sc_val_is(ini, L"shortcuts", L"Icon", L"2"),
+	check(once == 0 && again == -1 && sc_val_is(ini, L"shortcuts", L"Icon", L"3"),
 	      "shortcuts: after an update with a new icon Windows is told once to draw it, no shortcut is changed");
 	DeleteFileW(f), DeleteFileW(ini);
 	wjoin(f, MAX_PATH, gdir, L"ronfix", 0);
