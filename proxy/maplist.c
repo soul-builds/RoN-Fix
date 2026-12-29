@@ -81,7 +81,7 @@ static const char *const ml_names[ML_LAST + 1] = {
 	"Colonial Powers", "East Indies", "East Meets West", "Atlantic Sea Power", "Nile Delta", "British Isles"};
 static WCHAR ml_text[ML_NEWLAST + 1][40], ml_one_text[NM_COUNT][90];
 static WCHAR ml_sum_text[120];
-/* what players read since 2.6 (user, 2026-12-26); up to 2.5 it was "Map Pool", the name the code and the log lines keep */
+/* what players read since 2.5.5 (user, 2026-12-26); up to 2.5.4 it was "Map Pool", the name the code and the log lines keep */
 static const WCHAR ml_row_text[] = L"#ICON87Random from Set", ml_done_text[] = L"Done";
 static unsigned char ml_gs[0x14];
 typedef unsigned char *(THISCALL *ml_find_vfn)(void *, void *, int, int);

@@ -30,7 +30,7 @@
 #define UPDATER_VERSION 7 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once
                             * 5 (IRoN 2.2): the Rise of Babel taunts, fetched once
                             * 6: the Community Balance Patch's files taken off the PC, at every start (cbp_clean.h)
-                            * 7 (IRoN 2.6): ronfix_check, for the main menu's update button and the Start menu app; ronfix_look, the
+                            * 7 (IRoN 2.5.5): ronfix_check, for the main menu's update button and the Start menu app; ronfix_look, the
                             *    same without fetching or changing anything, for players who switched automatic updates off;
                             *    the game's crashes from Windows' own list (crashlist.c); a log goes out with every name to hide (up_ids) */
 #define REFUSED_RETRY_DAYS 7

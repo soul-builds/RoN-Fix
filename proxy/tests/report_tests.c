@@ -115,6 +115,39 @@ static __attribute__((noinline)) void test_report_scan(void)
 	check(none && !rp_open(&l, &c) && l.error == ERROR_FILE_NOT_FOUND && !l.text, "report: a log without a run, and no log");
 }
 
+/* the line more behind the line behind */
+static void rp_put_in(char *t, const char *behind, const char *more)
+{
+	int at = rp_find(t, (DWORD)lstrlenA(t), behind), n = lstrlenA(more);
+	if (at < 0)
+		return;
+	at += lstrlenA(behind);
+	for (int k = lstrlenA(t); k >= at; k--)
+		t[k + n] = t[k];
+	copy(t + at, more, (DWORD)n);
+}
+/* where in the report its part name begins, and where it ends; 0 = it is not there */
+static int rt_part(const char *name, int *end)
+{
+	char h[60];
+	int k = wsprintfA(h, "\nfile %s ", name), at = rp_find(up_buf, up_len, h), n = 0;
+	if (at < 0)
+		return 0;
+	const char *d = up_buf + at + k;
+	while (*d >= '0' && *d <= '9')
+		d++;
+	for (d++; *d >= '0' && *d <= '9'; d++)
+		n = n * 10 + (*d - '0');
+	at = (int)(d + 1 - up_buf);
+	*end = at + n;
+	return at;
+}
+static int rt_part_has(const char *name, const char *w)
+{
+	int e = 0, at = rt_part(name, &e);
+	return at && rp_find(up_buf + at, (DWORD)(e - at), w) >= 0;
+}
+
 static __attribute__((noinline)) void test_report_send(void)
 {
 	static struct rp_log l;
@@ -137,6 +170,7 @@ static __attribute__((noinline)) void test_report_send(void)
 	rt_put(L"ronfix-ids.txt", "PlayerOne\r\nplayertwo x\r\n1A2B3C4D5E6F7081\r\nNobody Here\r\nPlayerOne\r\n");
 	lstrcpyA(t, rt_net);
 	wsprintfA(t + lstrlenA(t), "00:41:00.000 [12] read %sronfix.ini\r\n", gd8);
+	rp_put_in(t, "19:58:01.000 [11] NET something at the start\r\n", "19:58:02.000 [11] PROBE ping location ready (age 3 s): abc=12+3,def=40+4\r\n");
 	rt_put(L"ronfix-net.log", t);
 	zero(&c, sizeof c);
 	struct cl_crash a = { rt_utc(2026, 12, 24, 20, 31), 0, 0xc0000005u, 0x1234, 4711, "riseofnations.exe" };
@@ -147,8 +181,10 @@ static __attribute__((noinline)) void test_report_send(void)
 	struct rp_ask q = { RP_LAG, "menu", &l.m[2], L"playerone made it lag\r\nsince minute 5 \x00e4", "windows: 11\nmemory: 16 GB\n", &c, 30, "" };
 	int made = rp_new_key(q.key) && lstrlenA(q.key) == 32 && rp_build(&l, &q, &missing);
 	check(made && !missing && l.m[2].what == RP_ONLINE && rt_built_has("when 2026-12-24 23:50:00 online\n") && rt_built_has("kind lag\nfrom menu\n") &&
-	          rt_built_has("core v37, pid 4712") && rt_built_has("REPORT mark 1") && !rt_built_has("pid 4711\r") && !rt_built_has("(a recording") && !rt_built_has("last line"),
+	          rt_built_has("core v37, pid 4712") && rt_built_has("REPORT mark 1") && !rt_part_has("ronfix-net.log", "pid 4711\r") && !rt_built_has("(a recording") && !rt_built_has("last line"),
 	      "report: the run it is about, up to the end of the match");
+	check(rt_part_has("before.log", "pid 4711\r") && rt_part_has("before.log", "SOUND shutdown") && !rt_part_has("before.log", "pid 4712"), "report: the run before it goes along, as that one crashed");
+	check(rt_built_has("PROBE ping location ready........") && !rt_built_has("abc=12") && !rt_built_has("def="), "report: where this PC is never goes along");
 	check(rt_built_has("id PlayerOne\n") && !rt_built_has("Nobody Here") && !rt_built_has("id playertwo") && !rt_built_has("id 1A2B"), "report: of the names met only those that occur in it");
 	check(rt_built_has("[match]\nWaitLines=1\n[update]\nLast=1\n") && !rt_built_has("somewhere") && !rt_built_has("comment") && !rt_built_has("Folder"),
 	      "report: the settings, without comments, addresses and folders");
@@ -174,6 +210,7 @@ static __attribute__((noinline)) void test_report_send(void)
 	check(contains(rt_dump, "made it lag") && contains(rt_dump, "WaitLines=1") && contains(rt_dump, "session set-up") &&
 	          !contains(rt_dump, "PlayerOne") && !contains(rt_dump, "playerone") && contains(rt_dump, "P-"),
 	      "report: the server has it, and no name in it, however the player wrote it");
+	check(contains(rt_dump, "before.log") && contains(rt_dump, "pid 4711"), "report: the server took the part about the run before");
 	enum rp_sent s4 = rp_post(up_buf, up_len, &number);
 	check(s4 == RP_SENT && number == first, "report: the same one sent again keeps its number");
 
@@ -197,6 +234,7 @@ static __attribute__((noinline)) void test_report_send(void)
 	int at = rp_find(up_buf, up_len, "file ronfix-net.log 0 "), len = 0;
 	for (const char *d = up_buf + at + 22; at >= 0 && *d >= '0' && *d <= '9'; d++)
 		len = len * 10 + (*d - '0');
+	check(!rt_built_has("file before.log") && !rt_built_has("file files.txt") && !rt_built_has("file game.txt"), "report: no part for what there is not");
 	check(made && !missing && l.ms == 1 && len > 1000000 && len <= 1048576 && rt_built_has("read <game>\\ronfix.ini") && rt_built_has("line 5 of") && rt_built_has(" bytes left out ...]") &&
 	          !rt_built_has("line 3000 of") && rt_built_has("player left: PlayerOne") && !rt_built_has("file said.txt"),
 	      "report: a run longer than 1 MB: its first lines and the newest part");
@@ -254,6 +292,105 @@ static __attribute__((noinline)) void test_report_send(void)
 	copy(ini, ini_was, sizeof ini);
 }
 
+/* does t have w, whatever the capitals? */
+static int rt_has_i(const char *t, const char *w)
+{
+	for (; *t; t++) {
+		int k = 0;
+		while (w[k] && lower_a(t[k]) == lower_a(w[k]))
+			k++;
+		if (!w[k])
+			return 1;
+	}
+	return 0;
+}
+static __attribute__((noinline)) void test_report_facts(void)
+{
+	static char t[8000];
+	static WCHAR p[MAX_PATH], mods[2000];
+	static const char *const rules[] = { "balance.xml", "unitrules.xml", "buildingrules.xml", "craftrules.xml", "resourcerules.xml", "rules.xml" };
+	struct rf_text o = { t, sizeof t, 0 };
+	char v[100];
+	int ok = 1;
+
+	rf_pc(&o, gdir);
+	check(rp_begins(t, sizeof t, "windows: 1") && contains(t, "\nprocessor: ") && contains(t, " threads\nmemory: ") && contains(t, "\nfree on the game's disk: ") && contains(t, "\npower: ") && contains(t, "\nnetwork: "),
+	      "report: the facts about this PC");
+	static const char *const who[] = { "USERNAME", "COMPUTERNAME", "USERDOMAIN" };
+	for (int k = 0; k < 3; k++)
+		if (GetEnvironmentVariableA(who[k], v, 100) > 3 && rt_has_i(t, v))
+			ok = 0;
+	check(ok && !contains(t, "\\") && !contains(t, ":\\"), "report: no name of the PC or its user in them, and no folder");
+	for (char *c = t; *c; c++) /* one line of the test's output for each fact: a look at a runner's */
+		if (c == t || c[-1] == '\n') {
+			char line[260];
+			int n = 0;
+			while (c[n] && c[n] != '\n' && n < 200)
+				line[n] = c[n], n++;
+			line[n] = 0;
+			say("(info) "), say(line), say("\r\n");
+		}
+
+	/* a folder with next to nothing */
+	o.n = 0, t[0] = 0;
+	rf_files(&o, gdir);
+	check(contains(t, "riseofnations.exe: not there\n") && contains(t, "Data\\rules.xml: not there\n") && contains(t, "not all could be read") && !contains(t, "mods:") && !contains(t, "add-on"),
+	      "report: files that are not there");
+	/* ... and one with some of all */
+	static const WCHAR *const dirs[] = { L"Data", L"ronfix", L"ronfix\\hires", L"mods" };
+	for (int k = 0; k < 4; k++)
+		CreateDirectoryW((wjoin(p, MAX_PATH, gdir, dirs[k], 0), p), NULL);
+	for (int k = 0; k < 6; k++) {
+		WCHAR n[40];
+		widen(rules[k], n, 40);
+		wjoin(p, MAX_PATH, gdir, L"Data\\", n);
+		write_file(p, "abc", 3);
+	}
+	rt_put(L"riseofnations.exe", "abc"), rt_put(L"dxgi.dll", "abc"), rt_put(L"ronfix\\version.txt", "30 2.6\r\n"), rt_put(L"ronfix\\land.irl", "abc"), rt_put(L"ronfix\\presets.ini", "abc"),
+	    rt_put(L"ronfix\\My Friend Bob.exe", "abc"), rt_put(L"ronfix\\Bob.exe", "abc"), rt_put(L"ronfix\\RoN-Fix.exe", "abc"), rt_put(L"ronfix\\hires\\a.dds", "abc"), rt_put(L"ronfix\\hires\\b.dds", "abc");
+	lstrcpyW(mods, L"\xfeffID  MOD NAME            PRIORITY  ENABLED  LOCAL  TIMESTAMP  TIMESTAMP2  AUTHOR             WORKSHOPID\r\n"
+	               L"0   \"A Patch Yes\"       1         No       No     0          0           76561198000000042  1111111111\r\n"
+	               L"1   \"Bobs own maps\"     2         Yes      No     1700000000 1700000001  76561198000000043  2222222222\r\n"
+	               L"2   \"Bobs \"very\" secret mod\"   3         Yes      Yes    5 5\r\n"
+	               L"3   \"Bobs map pack with a title so long that every column behind it moves by yards 12345\" 4 Yes No 0 0 76561198000000044 3333333333\r\n"
+	               L"4   \"Bobs mod without a number\" 5         Yes      No     0          0           76561198000000045\r\n"
+	               L"5   \"Bobs number is his own\" 6            Yes      No     0          0           1  76561198000000046\r\n"
+	               L"6   broken\r\n\r\n");
+	wjoin(p, MAX_PATH, gdir, L"mods\\mod-status.txt", 0);
+	write_file(p, (const char *)mods, (DWORD)lstrlenW(mods) * 2);
+	o.n = 0, t[0] = 0;
+	rf_files(&o, gdir);
+	check(contains(t, "riseofnations.exe: 3 bytes, ba7816bf8f, 20") && contains(t, "ronfix\\version.txt: 30 2.6") && contains(t, "ronfix\\land.irl: 3 bytes, ba7816bf") && contains(t, "ronfix\\RoN-Fix.exe: 3 bytes, ba7816bf") && contains(t, "ronfix\\hires: 2 files, 0 KB\n"),
+	      "report: the files with sizes and checksums, the packs too");
+	check(contains(t, "a match is calculated: CHANGED (") && contains(t, "dxgi.dll: 3 bytes, ba7816bf8f, 20") && contains(t, ", not the game's: an add-on\n"), "report: changed rules files and another add-on are noted");
+	check(!contains(t, "Bob") && !contains(t, "presets") && !contains(t, "Patch"), "report: a file IRoN does not know is not named, nor a mod");
+	check(contains(t, "mods: 6 in the game's list, 5 on: 2222222222 (not from the Workshop) 3333333333 (not from the Workshop) (not from the Workshop)\nmods: 1 lines of the list could not be read\n") && !contains(t, "76561") && !contains(t, "00004") && !contains(t, "1111111111"), "report: how many mods are on, and which ones of the Workshop");
+	wjoin(p, MAX_PATH, gdir, L"mods\\mod-status.txt", 0);
+	write_file(p, "ID MOD NAME ENABLED", 19);
+	o.n = 0, t[0] = 0;
+	rf_files(&o, gdir);
+	check(contains(t, "list of them cannot be read"), "report: a list of mods in another form");
+	struct rf_text small = { t, 60, 0 };
+	t[59] = 0, t[60] = 'x', t[61] = 0;
+	rf_files(&small, gdir);
+	check(small.n < 60 && lstrlenA(t) == small.n && t[60] == 'x', "report: no more than there is room for, in whole lines");
+	static const WCHAR *const rm[] = { L"riseofnations.exe", L"dxgi.dll", L"ronfix\\version.txt", L"ronfix\\land.irl", L"ronfix\\presets.ini", L"ronfix\\My Friend Bob.exe", L"ronfix\\Bob.exe", L"ronfix\\RoN-Fix.exe", L"ronfix\\hires\\a.dds", L"ronfix\\hires\\b.dds",
+		                               L"mods\\mod-status.txt", L"Data\\balance.xml", L"Data\\unitrules.xml", L"Data\\buildingrules.xml", L"Data\\craftrules.xml", L"Data\\resourcerules.xml", L"Data\\rules.xml" };
+	for (unsigned k = 0; k < sizeof rm / sizeof *rm; k++)
+		DeleteFileW((wjoin(p, MAX_PATH, gdir, rm[k], 0), p));
+	for (int k = 3; k >= 0; k--) /* only the ones that are empty now */
+		RemoveDirectoryW((wjoin(p, MAX_PATH, gdir, dirs[k], 0), p));
+
+	/* the game's options: only the ones on the list, only numbers */
+	rt_put(L"rise2.ini", "[RISE OF NATIONS]\r\nFullscreen=3\r\nVSync=C:\\Users\\bob\r\nWindowed Width=3840\r\nForce Profile Menu=1\r\nScenarioDirectory=.\\scenario\r\nAnti-Aliasing=-1\r\nWindowed Height=-\r\nSound Enabled=\r\n");
+	wjoin(p, MAX_PATH, gdir, L"rise2.ini", 0);
+	o.n = 0, t[0] = 0;
+	rf_game(&o, p);
+	DeleteFileW(p);
+	check(!lstrcmpA(t, "Fullscreen=3\nWindowed Width=3840\nAnti-Aliasing=-1\n"), "report: the game's options, numbers only");
+	check(rf_net_kind(6)[0] == 'c' && rf_net_kind(71)[0] == 'W' && rf_net_kind(243)[0] == 'm' && rf_net_kind(131)[0] == 's' && sizeof(struct rf_ifrow) >= 860, "report: cable, Wi-Fi or something else");
+}
+
 static __attribute__((noinline)) void test_report_crashed(void)
 {
 	static struct ronfix_crash c;
@@ -283,6 +420,7 @@ static void test_report(void)
 	}
 	test_report_scan();
 	test_report_send();
+	test_report_facts();
 	test_report_crashed();
 	write_file(p, log, was);
 }

@@ -100,14 +100,14 @@
  *        Also: forward and back in recorded games (replayseek.c; [replay] Seek=1): a time bar, two buttons, two keys.
  *        And a login error that comes too late is dropped instead of crashing the game (loginfix.c; [lobby] LoginFix=1).
  *   v35 (IRoN 2.4, release 27): NOT in 2.4 (RC_SHIPPED): a connection that breaks for some seconds and comes back no longer freezes the match for ever
- *        (reconnect.c; [match] Reconnect=1): the turns anybody missed are sent again. In 2.6 that alone (reconnect.c, rc_all).
+ *        (reconnect.c; [match] Reconnect=1): the turns anybody missed are sent again. In 2.5.4 that alone (reconnect.c, rc_all).
  *        IRoN's mark is a small bolt head behind the name (no more IRON in front of it), the ping stands at the row's right
  *        edge in green, amber or red (lobbyrow.c, fontmark.c). The seed IRoN writes for the Map Pool or a map of its own is
  *        sent to the players at once (maplist.c: before, only with the host's next click, and the match could begin on two
  *        maps); a guest's IRoN says so soon after joining (lobbytag.c, lt_early); a ready byte left over from the match
  *        before is no countdown any more (cd_running).
  *        The mouse on a room in the online list shows who is in it, computer players too (roomlist.c; [lobby] RoomPlayers=1).
- *   v36 (IRoN 2.6): the game's own recovery from an out of sync works in rooms with a gap in the slots: every PC takes the match
+ *   v36 (IRoN 2.5.5): the game's own recovery from an out of sync works in rooms with a gap in the slots: every PC takes the match
  *        from the same player (oosfix.c; before, each took itself). A dropped player's last packages go out as he sent them
  *        ([match] DropPackages=1). A short loss of the connection is repaired (reconnect.c; [match] Reconnect=1), and fix A's report
  *        waits while somebody else is silent (reporthold.c; [netfix] HoldReport=1).
@@ -124,8 +124,9 @@
  *        NoWayCrash=1), and, in but off, a gather order no longer takes a rally point on one PC only ([match] GatherPoint=0).
  *        A version that crashes the game right after three starts in a row stays out of the next one, so that a repaired one can come (safestart.c;
  *        [startup] SafeStart=1).
- *        In, but off: a dropped player leaves at the same turn on every PC (dropturn.c; [match] DropTurn=0; gameplay fixes 7 with it),
- *        and problem reports (reportmenu.c, report_on.h; [report] Enabled=0).
+ *        Problem reports from the main menu and the app (reportmenu.c, report_on.h; [report] Enabled=1); for them the log also has each match's
+ *        settings, a line a minute on how the game runs, and where it stops or crashes (runwatch.c; [telemetry] Run=1).
+ *        In, but off: a dropped player leaves at the same turn on every PC (dropturn.c; [match] DropTurn=0; gameplay fixes 7 with it).
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -578,7 +579,7 @@ static void THISCALL c_finish_recording(void *game, int arg)
  *     the result is what the unpatched game computes on this PC at the same addresses, so this PC takes the branch
  *     the unpatched PCs take wherever the game itself is consistent between PCs (the path walker only compares
  *     region ids: bytes in front of the array that are no real region id give every PC the same branch);
- *   - off the map where one of those reads would fault (the unpatched game crashes there): 0 = no region. Until 2.6 this
+ *   - off the map where one of those reads would fault (the unpatched game crashes there): 0 = no region. Before 2.5.4 this
  *     was the edge cell, which is wrong twice (2026-12-25, reverse/off-map.md): the edge usually IS the goal's region, so
  *     the search went on into PathFinder::astar_path 0x683770, which reads the same record itself and crashed after all;
  *     and the PCs that do not crash read leftovers there that are no goal's region either. 0 is what the game writes for
@@ -783,7 +784,7 @@ static int fi_apply(void)
  * map cell; but there the game usually reads heap bytes next to the array and goes on (the same flaw as fix E's, see
  * there). Core v31: outside the array, in a match with the original rules, the game's own two reads (the word at the
  * first point, then the byte at the second, cells + 2 * index with 32-bit wrap), each checked with VirtualQuery first,
- * and the game's answer from them; a read that would fault (the game crashes there) counts as 0 (until 2.6: as the
+ * and the game's answer from them; a read that would fault (the game crashes there) counts as 0 (before 2.5.4: as the
  * nearest map cell; see fix E). Under IRoN's rules the nearest map cell for each index outside the array, as before.
  * Integer only, deterministic. */
 #define RVA_TILE_TRANSITION 0x209920
@@ -875,6 +876,8 @@ static int fk_apply(void)
 }
 
 static int om_net_init(void); /* offmap.c */
+static void rw_init(const char *inipath); /* runwatch.c */
+static void rw_tick(DWORD now);
 static void apply_exe_patches(int selftest)
 {
 	static int done; /* once per process: a second pass would copy already-patched bytes */
@@ -1369,6 +1372,7 @@ static void steam_tick(void *self);
 static int sc_wants_lobby(void); /* steamcarry.c: the switch to Steam is decided in the lobby tick */
 static int THISCALL w_check_pulse(void *self)
 {
+	rw_tick(GetTickCount());
 	snd_tick();
 	telemetry_tick(self);
 	if (lobby_log || lf_enabled || td_capable || gs_ready || gs_rules_ready || sc_wants_lobby()) /* the lobby fixes and the negotiations reuse these scans */
@@ -1567,7 +1571,7 @@ static void steamnet_poll(void)
 		if (age >= 0) {
 			((str_fn)(*(void ***)probe_utils)[5])(probe_utils, loc, buf, sizeof buf);
 			buf[300] = 0;
-			logline("PROBE ping location ready (age %d s): %s", (int)age, buf);
+			logline("PROBE ping location ready (age %d s, %d characters; it is never written down: it says where this PC is)", (int)age, lstrlenA(buf));
 		} else logline("PROBE ping location not available yet");
 		probe_until = 0;
 	}
@@ -2869,6 +2873,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		}
 		if (gamefix_version > 0)
 			logline("gameplay code fixes (pack %d): CBP %s", gamefix_version, cbpfix_report);
+		rw_init(ini);
 		if (GetPrivateProfileIntA("exefix", "Enabled", 1, ini))
 			apply_exe_patches(GetPrivateProfileIntA("exefix", "SelfTest", 0, ini));
 		else
@@ -3353,6 +3358,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #include "steaminfo.c" /* each player's Steam level and game counts in the lobby, this PC only (anti-smurf) */
 #include "offmap.c"    /* ways that start off the map: no crash (fix L), and under IRoN's rules none at all (O1-O3) */
 #include "gameswitch.c" /* the gameplay pack per match: loaded at session set-up when every player has it */
+#include "runwatch.c"  /* [telemetry] Run: the match's settings, how the game runs, where it stops or crashes, for problem reports */
 #include "smallfixes.c" /* three faults of the game with orders: lost groups, a rally point gone on one PC, a unit without a way */
 #include "lobbyrow.c"  /* the lobby's rows: the IRoN tag behind the names, the ping at the right edge, the rest in the help box, this PC only */
 #include "roomlist.c"  /* the mouse on a room of the online list shows who is in it */

@@ -528,7 +528,8 @@ static const WCHAR logs_short[] =
 	L"IRoN can send its own log files to its developer, to find and fix lag, disconnects and crashes.";
 static const WCHAR logs_details[] =
 	L"What is sent, at each game start: the new parts of IRoN's own logs (lobby joins and leaves, ready clicks, "
-	L"match timing such as ping and lag per player, loading times, problems IRoN caught, when and where the game crashed, update results), "
+	L"match settings, match timing such as ping and lag per player, loading times, how smoothly the game runs and how much memory it has left, "
+	L"problems IRoN caught, when and where the game hung or crashed, update results), "
 	L"IRoN's version and a random install code.\n\n"
 	L"Not sent: your files, saved games, chat, passwords, or anything outside IRoN's logs.\n\n"
 	L"Player names of three letters or more and Steam/PlayFab IDs (yours and other players') are replaced with codes before anything is "
@@ -949,7 +950,7 @@ static void bans_line(void)
 /* ------------------------------------------------------------------ "Check for updates"
  * The installed updater does it (ronfix-update.dll, ronfix_check: the same check the game makes at its start), on a thread of its own. */
 struct checked { DWORD size; int before, now, feed; char name[32]; }; /* update.c, struct ronfix_checked */
-#define WM_CHECKED (WM_APP + 1) /* wParam: ronfix_check's result, -1 = no updater, -2 = one from before 2.6 */
+#define WM_CHECKED (WM_APP + 1) /* wParam: ronfix_check's result, -1 = no updater, -2 = one from before 2.5.5 */
 static struct checked check_got;
 static int checking;
 static WCHAR check_dir[MAX_PATH];

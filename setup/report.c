@@ -1,4 +1,4 @@
-/* ------------------------------------------------------------------ "Report a problem" (IRoN 2.6)
+/* ------------------------------------------------------------------ "Report a problem" (IRoN 2.5.5)
  * The window in which a player tells what went wrong. It opens
  *   - from this app's main window ("Report a problem..."),
  *   - from the game's main menu, and from its question after a crash: the game (proxy/reportmenu.c) writes ronfix\report.txt ("menu", "mark" or
@@ -17,11 +17,12 @@ static HANDLE ulog = INVALID_HANDLE_VALUE;
 #include "../proxy/upload.h"
 #include "../proxy/crashlist.c"
 #include "../proxy/report.h"
+#include "../proxy/reportfacts.h"
 #include "../proxy/report_on.h"
 
 static struct rp_log rep_log;
 static struct cl_list rep_crashes;
-static char rep_pc[1600];
+static char rep_pc[4000], rep_files[8000], rep_game[1000];
 
 /* the report is about the game in dir */
 static void rep_dir(const WCHAR *dir)
@@ -30,57 +31,16 @@ static void rep_dir(const WCHAR *dir)
 	wjoin(ini, MAX_PATH, gdir, L"ronfix.ini", 0);
 }
 
-/* one text value from the registry (HKLM), as UTF-8 */
-static int rep_reg(const WCHAR *key, const WCHAR *name, char *o, int cap)
+/* what a player would be asked first: the PC, the files, the game's options (reportfacts.h) */
+static void rep_facts(void)
 {
-	WCHAR v[200];
-	DWORD n = sizeof v - sizeof(WCHAR);
-	o[0] = 0;
-	if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, NULL, v, &n) != ERROR_SUCCESS)
-		return 0;
-	v[199] = 0;
-	return WideCharToMultiByte(CP_UTF8, 0, v, -1, o, cap, NULL, NULL) > 1;
-}
-/* Windows, the graphics cards and their drivers, memory, screen: what a player would be asked first. No name of the PC or its user, no serial
- * numbers, no list of programs. */
-static void rep_pc_facts(void)
-{
-	OSVERSIONINFOW v = { sizeof v };
-	LONG(WINAPI *get)(OSVERSIONINFOW *) = (LONG(WINAPI *)(OSVERSIONINFOW *))(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
-	char edition[80], shown[40], name[200], ver[80], day[40];
-	int n = 0;
-	const int cap = sizeof rep_pc;
-	if (get)
-		get(&v);
-	rep_reg(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"EditionID", edition, sizeof edition);
-	rep_reg(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"DisplayVersion", shown, sizeof shown);
-	n += _snprintf(rep_pc + n, cap - n, "windows: %lu %s %s, build %lu\n", v.dwMajorVersion == 10 && v.dwBuildNumber >= 22000 ? 11 : v.dwMajorVersion, edition, shown, v.dwBuildNumber);
-	WCHAR lit[4][128]; /* the cards a screen is connected to */
-	int lits = 0;
-	DISPLAY_DEVICEW dd = { sizeof dd };
-	for (DWORD k = 0; k < 16 && lits < 4 && EnumDisplayDevicesW(NULL, k, &dd, 0); k++)
-		if (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
-			lstrcpynW(lit[lits++], dd.DeviceString, 128);
-	for (int k = 0; k < 16 && n < cap - 420; k++) {
-		WCHAR key[120], w[200];
-		_snwprintf(key, 120, L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\%04d", k);
-		if (!rep_reg(key, L"DriverDesc", name, sizeof name))
-			continue;
-		rep_reg(key, L"DriverVersion", ver, sizeof ver);
-		rep_reg(key, L"DriverDate", day, sizeof day);
-		MultiByteToWideChar(CP_UTF8, 0, name, -1, w, 200);
-		int on = 0;
-		for (int i = 0; i < lits; i++)
-			on |= !lstrcmpW(lit[i], w);
-		n += _snprintf(rep_pc + n, cap - n, "graphics: %s, driver %s of %s%s\n", name, ver, day, on ? ", has a screen" : "");
-	}
-	MEMORYSTATUSEX m = { sizeof m };
-	if (GlobalMemoryStatusEx(&m))
-		n += _snprintf(rep_pc + n, cap - n, "memory: %lu MB, %lu MB free now\n", (DWORD)(m.ullTotalPhys >> 20), (DWORD)(m.ullAvailPhys >> 20));
-	DEVMODEW d = { .dmSize = sizeof d };
-	if (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &d))
-		n += _snprintf(rep_pc + n, cap - n, "screen: %lu x %lu, %lu Hz, %d in all\n", d.dmPelsWidth, d.dmPelsHeight, d.dmDisplayFrequency, GetSystemMetrics(SM_CMONITORS));
-	rep_pc[cap - 1] = 0;
+	struct rf_text pc = { rep_pc, sizeof rep_pc, 0 }, files = { rep_files, sizeof rep_files, 0 }, game = { rep_game, sizeof rep_game, 0 };
+	WCHAR p[MAX_PATH];
+	rep_pc[0] = rep_files[0] = rep_game[0] = 0;
+	rf_pc(&pc, gdir);
+	rf_files(&files, gdir);
+	if (rf_game_file(p))
+		rf_game(&game, p);
 }
 #ifdef SETUP_TEST
 #pragma clang diagnostic pop
@@ -194,7 +154,7 @@ static int rep_make(int *missing)
 {
 	static WCHAR said[RP_SAID + 1];
 	int kind = (int)SendMessageW(h_rp_kind, CB_GETCURSEL, 0, 0), when = (int)SendMessageW(h_rp_when, CB_GETCURSEL, 0, 0);
-	struct rp_ask a = { kind < 0 ? RP_OTHER : (enum rp_kind)kind, rep_from, when >= 0 && when < rep_log.ms ? &rep_log.m[rp_row(&rep_log, when)] : 0, said, rep_pc, &rep_crashes, rep_release, "" };
+	struct rp_ask a = { kind < 0 ? RP_OTHER : (enum rp_kind)kind, rep_from, when >= 0 && when < rep_log.ms ? &rep_log.m[rp_row(&rep_log, when)] : 0, said, rep_pc, &rep_crashes, rep_release, "", rep_files, rep_game };
 	GetWindowTextW(h_rp_said, said, RP_SAID + 1);
 	if (!rp_new_key(a.key))
 		return 0;
@@ -203,6 +163,15 @@ static int rep_make(int *missing)
 	return rp_build(&rep_log, &a, missing);
 }
 
+/* in the middle of o, and on the screen with all of it: the window is taller than the one behind it, and its buttons are at the bottom */
+static void rep_place(HWND d, const RECT *o, int cw, int ch)
+{
+	MONITORINFO mi = { sizeof mi };
+	int x = (o->left + o->right - cw) / 2, y = (o->top + o->bottom - ch) / 2;
+	if (GetMonitorInfoW(MonitorFromRect(o, MONITOR_DEFAULTTONEAREST), &mi))
+		x = max(mi.rcWork.left, min(x, mi.rcWork.right - cw)), y = max(mi.rcWork.top, min(y, mi.rcWork.bottom - ch));
+	SetWindowPos(d, NULL, x, y, cw, ch, SWP_NOZORDER);
+}
 /* the exact text */
 static INT_PTR CALLBACK rep_text_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -214,7 +183,7 @@ static INT_PTR CALLBACK rep_text_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
 		AdjustWindowRectEx(&r, (DWORD)GetWindowLongW(d, GWL_STYLE), FALSE, (DWORD)GetWindowLongW(d, GWL_EXSTYLE));
 		GetWindowRect(GetParent(d), &o);
 		int cw = r.right - r.left, ch = r.bottom - r.top;
-		SetWindowPos(d, NULL, max(0, (o.left + o.right - cw) / 2), max(0, (o.top + o.bottom - ch) / 2), cw, ch, SWP_NOZORDER);
+		rep_place(d, &o, cw, ch);
 		ctl(d, L"STATIC", L"This is what your PC sends when you press Send. The lines that begin with \"id\" are names and IDs that occur in the logs: IRoN's "
 		                  L"server replaces them with codes everywhere, stores only the codes, and forgets the list.",
 		    0, 16, 12, 728, 36, 0, font);
@@ -328,13 +297,13 @@ static void rep_init(HWND d)
 	static const WCHAR *const kinds[RP_KINDS] = { L"Lag: the game stutters, or waits for players", L"Crash: the game closed by itself", L"Freeze: the game stopped answering",
 		                                          L"Out of sync: the game said so, or players saw different things", L"Something else" };
 	SYSTEMTIME now;
-	RECT r = { 0, 0, S(560), S(500) }, o;
+	RECT r = { 0, 0, S(560), S(594) }, o;
 	SetWindowTextW(d, REPORT_TITLE);
 	AdjustWindowRectEx(&r, (DWORD)GetWindowLongW(d, GWL_STYLE), FALSE, (DWORD)GetWindowLongW(d, GWL_EXSTYLE));
 	if (!GetParent(d) || !GetWindowRect(GetParent(d), &o))
 		SystemParametersInfoW(SPI_GETWORKAREA, 0, &o, 0);
 	int cw = r.right - r.left, ch = r.bottom - r.top;
-	SetWindowPos(d, NULL, max(0, (o.left + o.right - cw) / 2), max(0, (o.top + o.bottom - ch) / 2), cw, ch, SWP_NOZORDER);
+	rep_place(d, &o, cw, ch);
 	HICON ic = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
 	SendMessageW(d, WM_SETICON, ICON_BIG, (LPARAM)ic);
 	SendMessageW(d, WM_SETICON, ICON_SMALL, (LPARAM)ic);
@@ -352,23 +321,24 @@ static void rep_init(HWND d)
 	h_rp_said = ctl(d, L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_BORDER | WS_TABSTOP, 20, 156, 520, 92, ID_RP_SAID, font);
 	SendMessageW(h_rp_said, EM_SETLIMITTEXT, RP_SAID, 0);
 	ctl(d, L"STATIC", L"This goes with it:\r\n"
-	                  L"\x2022 IRoN's own logs of that start of the game: lobbies, loading, ping and waits per player\r\n"
-	                  L"\x2022 IRoN's version and settings, and the game's crashes and hangs that Windows noted\r\n"
-	                  L"\x2022 your Windows version, graphics card and driver, memory and screen size\r\n"
+	                  L"\x2022 IRoN's own logs of that start of the game, and of the one before if it crashed: lobbies, the settings of your matches, loading, ping and waits per player, how smoothly the game ran, where it hung or crashed\r\n"
+	                  L"\x2022 IRoN's version and settings; names, sizes and checksums of its files and of the game's program and rules files; how many mods are on\r\n"
+	                  L"\x2022 the game's crashes and hangs that Windows noted, and the game's own display options\r\n"
+	                  L"\x2022 your Windows version, processor, memory, graphics cards and drivers, screens, free disk space, mains or battery, cable or Wi-Fi\r\n"
 	                  L"Player names of three letters or more and IDs become codes before anything is stored. Not sent: chat, pictures, recordings, your files, your Windows user name.",
-	    0, 20, 260, 520, 96, 0, font);
-	h_rp_show = ctl(d, L"BUTTON", L"Show me the exact text...", BS_PUSHBUTTON | WS_TABSTOP, 20, 362, 190, 26, ID_RP_SHOW, font);
-	h_rp_note = ctl(d, L"STATIC", L"", 0, 20, 400, 520, 18, ID_RP_NOTE, font);
-	h_rp_send = ctl(d, L"BUTTON", L"Send", BS_DEFPUSHBUTTON | WS_TABSTOP, 330, 424, 100, 32, ID_RP_SEND, font);
-	ctl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 440, 424, 100, 32, IDCANCEL, font);
-	h_rp_wait = ctl(d, L"STATIC", L"", 0, 20, 470, 400, 18, 0, font);
-	h_rp_kept = ctl(d, L"BUTTON", L"Send it now", BS_PUSHBUTTON | WS_TABSTOP, 430, 466, 110, 26, ID_RP_KEPT, font);
+	    0, 20, 260, 520, 190, 0, font);
+	h_rp_show = ctl(d, L"BUTTON", L"Show me the exact text...", BS_PUSHBUTTON | WS_TABSTOP, 20, 456, 190, 26, ID_RP_SHOW, font);
+	h_rp_note = ctl(d, L"STATIC", L"", 0, 20, 494, 520, 18, ID_RP_NOTE, font);
+	h_rp_send = ctl(d, L"BUTTON", L"Send", BS_DEFPUSHBUTTON | WS_TABSTOP, 330, 518, 100, 32, ID_RP_SEND, font);
+	ctl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 440, 518, 100, 32, IDCANCEL, font);
+	h_rp_wait = ctl(d, L"STATIC", L"", 0, 20, 564, 400, 18, 0, font);
+	h_rp_kept = ctl(d, L"BUTTON", L"Send it now", BS_PUSHBUTTON | WS_TABSTOP, 430, 560, 110, 26, ID_RP_KEPT, font);
 
 	/* what this PC knows */
 	HCURSOR was = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
 	ULONGLONG t = cl_now();
 	cl_query(t - CL_DAYS * 86400ull * CL_SECOND, t, 0, &rep_crashes);
-	rep_pc_facts();
+	rep_facts();
 	rp_drop(rep_log.text);
 	int ok = rp_open(&rep_log, &rep_crashes);
 	GetLocalTime(&now);

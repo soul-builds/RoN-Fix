@@ -13,7 +13,7 @@
  *    its slot without our key, 6 s), or has not said that he has it within IR_SILENT_MS. He may come back with IRoN.
  *    Removed = the game's own Boot for his slot: his game leaves by itself and tells him. Taking him out of PlayFab's lobby alone
  *    leaves him in the room on every screen (seen 2026-12-24); that comes 1.5 s later and only if he is still there (lobbyfix.c).
- *    Any IRoN is let in; only those from 2.6 on see such rooms in their list.
+ *    Any IRoN is let in; only those from 2.5.5 on see such rooms in their list.
  * 3. The host's check box "IRoN Players Only", a seventh row under the game's (maplist.c makes the window's copy; the click
  *    comes through nukes.c's hook). The other players see it, ticked and greyed, while the room is one.
  * 4. In the list the room's name gets "[IRoN only]" in front, on IRoN's screens only: the pointer to the name in the

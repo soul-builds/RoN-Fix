@@ -1,7 +1,7 @@
 // node --test logserver/test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { parseUpload, parseReport, scrub, MAX_BODY, MAX_REPORT, REPORTS_PER_DAY, REPORTS_ALL_DAY } from '../src/index.js';
+import worker, { parseUpload, parseReport, scrub, noPlaces, unpack, MAX_BODY, MAX_REPORT, REPORTS_PER_DAY, REPORTS_ALL_DAY } from '../src/index.js';
 import { fakeD1 } from './fake-d1.mjs';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -164,6 +164,7 @@ function rep(files, { ids = [], install = INSTALL, key = KEY(1), kind = 'lag', f
   return s;
 }
 const send = (e, b) => worker.fetch(new Request('https://x/v1/report', { method: 'POST', body: b }), e);
+const stored = (e) => Promise.all(e.DB.parts.map((p) => unpack(p.packed))); // the texts as they were before they were packed
 const get = (e, path, token = 'test-token') => worker.fetch(new Request('https://x' + path, { headers: { authorization: 'Bearer ' + token } }), e);
 
 test('report: stored with a number, every name a code, readable with the token only; the uploads stay untouched', async () => {
@@ -197,10 +198,10 @@ test('report: nothing in it leads to the same player\'s uploaded logs, nor to hi
   await post(e, body([['ronfix-net.log', log]], ['Soul']));
   await send(e, rep([['ronfix-net.log', log]], { ids: ['Soul'] }));
   await send(e, rep([['ronfix-net.log', log]], { ids: ['Soul'], key: KEY(2) }));
-  const all = [e.DB.rows[0].body, ...e.DB.parts.map((p) => p.body)].map((t) => t.match(/P-[0-9a-f]{10}/g));
+  const all = [e.DB.rows[0].body, ...(await stored(e))].map((t) => t.match(/P-[0-9a-f]{10}/g));
   assert.deepEqual(all.map((c) => c.length), [2, 2, 2]);
   assert.equal(new Set(all.flat()).size, 6);
-  assert.ok(!JSON.stringify([e.DB.reports, e.DB.parts]).includes(INSTALL));
+  assert.ok(!JSON.stringify([e.DB.reports, e.DB.parts, await stored(e)]).includes(INSTALL));
   assert.equal(e.DB.reports[0].install, e.DB.reports[1].install, 'but that two reports come from the same PC can be seen');
 });
 
@@ -258,7 +259,7 @@ test('report: one is deleted by its number, with everything in it; no other, not
   const r = await del(2);
   assert.deepEqual([r.status, await r.text()], [200, 'deleted 2\n']);
   assert.deepEqual(e.DB.reports.map((x) => x.id), [1, 3]);
-  assert.deepEqual(e.DB.parts.map((p) => p.body), ['text 1', 'pc 1', 'text 3', 'pc 3']);
+  assert.deepEqual(await stored(e), ['text 1', 'pc 1', 'text 3', 'pc 3']);
   assert.equal((await get(e, '/v1/report?id=2')).status, 404);
   assert.equal((await del(2)).status, 404);
   assert.equal(await (await send(e, rep([['said.txt', 'later']], { key: KEY(4) }))).text(), 'ok 4\n');
@@ -282,5 +283,40 @@ test('scheduled: old reports go with their parts, new ones stay', async () => {
   e.DB.reports[0].received = '2020-01-01 00:00:00';
   await worker.scheduled({}, e);
   assert.deepEqual(e.DB.reports.map((r) => r.id), [2]);
-  assert.deepEqual(e.DB.parts.map((p) => p.body), ['new']);
+  assert.deepEqual(await stored(e), ['new']);
+});
+
+test('report: the parts of later versions are taken too, cleaned like the others; a part nobody planned is not', async () => {
+  const e = env();
+  const more = ['files.txt', 'game.txt', 'before.log', 'match.txt', 'look.txt', 'extra.txt'];
+  const t = 'Soul and 76561198000000042 and 1A2B3C4D5E6F7081 and name=Zed';
+  const r = await send(e, rep([['said.txt', 'x'], ...more.map((n) => [n, t])], { ids: ['Soul'], kind: 'look', from: 'match' }));
+  assert.equal(await r.text(), 'ok 1\n');
+  const got = await (await get(e, '/v1/report?id=1')).json();
+  assert.deepEqual([got.kind, got.origin, got.parts.length], ['look', 'match', 7]);
+  assert.deepEqual(got.parts.slice(1).map((p) => p.file), more);
+  for (const p of got.parts.slice(1)) assert.match(p.body, /^P-[0-9a-f]{10} and P-[0-9a-f]{10} and P-[0-9a-f]{10} and name=P-[0-9a-f]{10}$/, p.file);
+  for (const n of ['ronfix-sound.log', 'recording.rcx', 'more.txt', 'constructor', '__proto__']) assert.equal((await send(e, rep([[n, 'x']], { key: KEY(9) }))).status, 400, n);
+});
+
+test('no place and no IP address is stored, in uploads and reports; versions stay', async () => {
+  const log = '20:34:10.000 [1] PROBE ping location ready (age 3 s): abc=12+3,def=40+4/39+5\r\n20:34:11.000 [1] to 203.0.113.77:3074, 10.0.0.1. Core 32.0.101.8331, 1.2.3.4.5, at 1.234\r\n';
+  const clean = noPlaces(log);
+  assert.equal(clean, '20:34:10.000 [1] PROBE ping location ready (age 3 s): (left out)\r\n20:34:11.000 [1] to (IP left out):3074, (IP left out). Core 32.0.101.8331, 1.2.3.4.5, at 1.234\r\n');
+  const e = env();
+  await post(e, body([['ronfix-net.log', log]]));
+  assert.equal(e.DB.rows[0].body, clean);
+  await send(e, rep([['ronfix-net.log', log], ['before.log', log], ['said.txt', 'my IP is 203.0.113.77'], ['pc.txt', 'driver 9.18.13.25']]));
+  assert.deepEqual(await stored(e), [clean, clean, 'my IP is (IP left out)', 'driver 9.18.13.25']);
+});
+
+test('report: stored packed, so that a long log takes little room, and read back to the last letter', async () => {
+  const e = env();
+  let log = '';
+  for (let i = 0; log.length < 1000000; i++) log += `20:34:${String(i % 60).padStart(2, '0')}.${i % 1000} [1] NET frames ${i * 150}-${i * 150 + 149} (18 turns): delay ${500 + (i * 7919) % 97} ms, Söul ✓\r\n`;
+  assert.equal((await send(e, rep([['ronfix-net.log', log]]))).status, 200);
+  assert.ok(e.DB.parts[0].packed.length < log.length / 4, String(e.DB.parts[0].packed.length));
+  assert.equal(e.DB.parts[0].bytes, log.length);
+  assert.ok(!/NET frames/.test(e.DB.parts[0].packed));
+  assert.equal((await (await get(e, '/v1/report?id=1')).json()).parts[0].body, log);
 });

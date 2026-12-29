@@ -7,6 +7,7 @@
 //     digits: PlayFab writes them without leading zeros, and most in real logs have 14 or 15),
 //   - values of name=... properties,
 //   - the names in the lines "LOAD sync point" and "WAIT START": a core that does not know the game's build lists no names (one PC, 2026-12-05).
+// And two things that no player should have in a log at all are left out: where a PC is (the line of a test switch, [probe] SteamNet) and IP addresses.
 // A code is "P-" + 10 hex digits of HMAC-SHA256(ID_KEY, value): the same player gets the same code in every
 // upload, so problems can be followed per player, but the value cannot be recovered without ID_KEY, a secret
 // that exists only in this Worker. The uploader's IP address is not stored. Rows older than KEEP_DAYS go.
@@ -17,7 +18,7 @@
 //        (after a rule was widened) -> {"seen", "changed", "last"}; call again with after=last until seen is 0.
 //        It can only replace more, never bring anything back, so the read token is enough for it.
 //        A body of "id <name>" lines (as in an upload) replaces those names too; the list itself is not stored.
-//   POST /v1/report   a player's problem report, sent by one click (IRoN 2.6 on; format: proxy/report.h), at most MAX_REPORT bytes
+//   POST /v1/report   a player's problem report, sent by one click (IRoN 2.5.5 on; format: proxy/report.h), at most MAX_REPORT bytes
 //        -> "ok <number>". The names in it are replaced in the same way before it is stored, but by codes of this one report's own, and the
 //        install code by one that only reports have: a player who names his number to us must not show us with it which uploaded logs are his.
 //   GET  /v1/report?id=<number>      same token -> the report and its parts as JSON
@@ -157,6 +158,12 @@ export async function scrub(textIn, ids, secret) {
   return textIn.replace(re, (m) => codes.get(m) ?? m);
 }
 
+// Where a PC is, and IP addresses. IRoN writes neither in a normal log: the first only with a test switch, the second nowhere (2026-12-29: none in 21 MB).
+// Not for pc.txt and files.txt, where four numbers with dots are a driver's or a file's version.
+const PLACE = /\b(PROBE ping location ready[^:\r\n]*:)[^\r\n]*/g;
+const IPV4 = /(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.]*\d)/g;
+export const noPlaces = (t) => t.replace(PLACE, '$1 (left out)').replace(IPV4, '(IP left out)');
+
 // ---------------------------------------------------------------- endpoints
 async function upload(req, env) {
   const len = parseInt(req.headers.get('content-length') || '0', 10);
@@ -169,7 +176,7 @@ async function upload(req, env) {
   if (recent && recent.n >= PER_DAY) throw new Refused(429, 'too many uploads today');
   const rows = [];
   for (const f of up.files) {
-    const clean = await scrub(f.text, up.ids, env.ID_KEY);
+    const clean = noPlaces(await scrub(f.text, up.ids, env.ID_KEY));
     for (let i = 0; i < clean.length; i += MAX_ROW) {
       const part = clean.slice(i, i + MAX_ROW);
       rows.push(env.DB.prepare('INSERT INTO uploads (install, release, file, offset, bytes, body) VALUES (?, ?, ?, ?, ?, ?)')
@@ -195,7 +202,7 @@ async function rescrub(req, env, url) {
   const updates = [];
   let last = after;
   for (const row of r.results) {
-    const clean = await scrub(row.body, ids, env.ID_KEY);
+    const clean = noPlaces(await scrub(row.body, ids, env.ID_KEY));
     if (clean !== row.body) updates.push(env.DB.prepare('UPDATE uploads SET body = ?, bytes = ? WHERE id = ?').bind(clean, clean.length, row.id));
     last = row.id;
   }
@@ -217,11 +224,16 @@ const REPORT_HEAD = {
   install: /^[0-9a-f]{32}$/,
   release: /^\d{1,6}$/,
   key: /^[0-9a-f]{32}$/,
-  kind: /^(?:lag|crash|freeze|sync|other)$/,
-  from: /^(?:menu|app|crash|restore)$/,
+  kind: /^(?:lag|crash|freeze|sync|look|other)$/, // look: something is drawn wrong; no window offers it yet
+  from: /^(?:menu|app|crash|restore|match|update)$/, // the last two: not used yet
   when: /^(?:unknown|(?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2} (?:menu|online|solo|playback|mark|crash))$/,
 };
-const REPORT_FILES = new Set(['said.txt', 'pc.txt', 'crash.txt', 'settings.txt', 'ronfix-net.log', 'ronfix-update.log']);
+const REPORT_FILES = new Set([
+  'said.txt', 'pc.txt', 'crash.txt', 'settings.txt', 'ronfix-net.log', 'ronfix-update.log', // 2.5.5 as first built
+  'files.txt', 'game.txt', 'before.log', // IRoN's and the game's program files, the game's own options, the start before when that one crashed
+  'match.txt', 'look.txt', 'extra.txt', // spare, so that a later IRoN can add a part without a new server: any text, cleaned like the others
+]);
+const VERSIONS_IN = new Set(['pc.txt', 'files.txt']);
 
 // Unlike an upload's, everything in a report must be as agreed, or it is refused: a player sends it by hand, so nobody would send it again.
 export function parseReport(bytes) {
@@ -279,6 +291,19 @@ export async function scrubSaid(textIn, ids, secret) {
   return out.replace(re, (m) => codes.get(m));
 }
 
+// Stored packed (gzip, then base64 so that it is text): a log of 1 MB takes 100 to 150 KB, and the database can hold only so much
+async function pack(t) {
+  const z = new Uint8Array(await new Response(new Blob([t]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  let b = '';
+  for (let i = 0; i < z.length; i += 8192) b += String.fromCharCode(...z.subarray(i, i + 8192));
+  return btoa(b);
+}
+export async function unpack(t) {
+  const b = atob(t), z = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) z[i] = b.charCodeAt(i);
+  return new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+
 async function report(req, env) {
   if (parseInt(req.headers.get('content-length') || '0', 10) > MAX_REPORT) throw new Refused(413, 'too large');
   const bytes = new Uint8Array(await req.arrayBuffer());
@@ -295,12 +320,12 @@ async function report(req, env) {
   const rows = [env.DB.prepare('INSERT INTO reports (install, release, key, kind, origin, happened) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(install, r.release, r.key, r.kind, r.from, r.when)];
   for (const f of r.files) {
-    const clean = await (f.name === 'said.txt' ? scrubSaid : scrub)(f.text, r.ids, secret);
-    for (let i = 0; i < clean.length; i += MAX_ROW) {
-      const part = clean.slice(i, i + MAX_ROW);
-      rows.push(env.DB.prepare('INSERT INTO report_parts (report, file, offset, bytes, body) SELECT id, ?, ?, ?, ? FROM reports WHERE key = ?')
-        .bind(f.name, f.offset, part.length, part, r.key));
-    }
+    let clean = await (f.name === 'said.txt' ? scrubSaid : scrub)(f.text, r.ids, secret);
+    if (!VERSIONS_IN.has(f.name)) clean = noPlaces(clean);
+    const packed = await pack(clean);
+    if (packed.length > MAX_ROW) throw new Refused(413, 'too large'); // cannot be: 2 MB at most came in, and text gets smaller
+    rows.push(env.DB.prepare('INSERT INTO report_parts (report, file, offset, bytes, packed) SELECT id, ?, ?, ?, ? FROM reports WHERE key = ?')
+      .bind(f.name, f.offset, clean.length, packed, r.key));
   }
   try {
     await env.DB.batch(rows); // all of it or nothing
@@ -319,8 +344,8 @@ async function readReport(req, env, url) {
   const id = parseInt(url.searchParams.get('id') || '0', 10) || 0;
   const head = await env.DB.prepare('SELECT id, received, install, release, kind, origin, happened FROM reports WHERE id = ?').bind(id).first();
   if (!head) throw new Refused(404, 'no such report');
-  const parts = await env.DB.prepare('SELECT file, offset, bytes, body FROM report_parts WHERE report = ? ORDER BY id').bind(id).all();
-  return json({ ...head, parts: parts.results });
+  const parts = await env.DB.prepare('SELECT file, offset, bytes, packed FROM report_parts WHERE report = ? ORDER BY id').bind(id).all();
+  return json({ ...head, parts: await Promise.all(parts.results.map(async ({ packed, ...p }) => ({ ...p, body: await unpack(packed) }))) });
 }
 
 async function deleteReport(req, env, url) {

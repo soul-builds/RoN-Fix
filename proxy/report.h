@@ -1,4 +1,4 @@
-/* ------------------------------------------------------------------ a player's problem report (IRoN 2.6)
+/* ------------------------------------------------------------------ a player's problem report (IRoN 2.5.5)
  * The user (2026-12-25): "Can we also add some way for players to report issues? Something that automatically collects lag/crash/freeze/bug
  * data? Allows players to immediately report it?"
  *
@@ -8,11 +8,15 @@
  *
  * Nothing goes out but by the player's click on Send, also when the log upload is off. What goes (PRIVACY.md, "Problem reports"):
  *   said.txt        the player's own words
- *   pc.txt          Windows, graphics card and driver, memory, screen (the app writes it)
+ *   pc.txt          Windows, processor, graphics cards and drivers, memory, screens, disk, power, cable or Wi-Fi (reportfacts.h, as the next two)
+ *   files.txt       IRoN's files and the game's program and rules files: names, sizes, checksums; how many mods are on
+ *   game.txt        the game's own display options: numbers only
  *   crash.txt       the game's crashes and hangs of the last two weeks from Windows' own list (crashlist.c)
  *   settings.txt    ronfix.ini without comments, addresses and folders
  *   ronfix-net.log  of the one run of the game it is about: its first lines, and up to 1 MB up to the end of the match
  *   ronfix-update.log  from the start of that run on, 128 KB at most
+ *   before.log      ronfix-net.log of the run before it, 128 KB at most, only when Windows has a crash or hang of that one
+ * The server knows a few more names (logserver/src/index.js, REPORT_FILES), so that a later IRoN can add a part without a new server.
  * Every text loses the game folder and the Windows profile folder here. Names and ids are replaced with codes by the server before anything is
  * stored, with codes that only this report has; the report lists for that only those of the names in ronfix-ids.txt that occur in it.
  *
@@ -355,6 +359,7 @@ struct rp_ask {
 	const struct cl_list *crashes;
 	int release;
 	char key[33];
+	const char *files, *game; /* 0 = none */
 };
 #define RP_NO_LOG 1   /* ronfix-net.log could not be read */
 #define RP_NO_NAMES 2 /* nor the list of names, so no log goes along: its names could not be replaced */
@@ -373,6 +378,14 @@ static int rp_file(const char *name, DWORD off, const char *t, DWORD n)
 	if (!c)
 		return 0;
 	n = scrub_paths(t, n, c, cap, pat, rep, 2);
+	for (DWORD at = 0; at < n;) { /* where this PC is: a test switch ([probe] SteamNet) writes it into the log, it never goes along */
+		static const char place[] = "PROBE ping location ready";
+		int k = rp_find(c + at, n - at, place);
+		if (k < 0)
+			break;
+		for (at += (DWORD)k + sizeof place - 1; at < n && c[at] != '\r' && c[at] != '\n'; at++)
+			c[at] = '.';
+	}
 	DWORD k = (DWORD)wsprintfA(h, "file %s %lu %lu\n", name, off, n);
 	int ok = rp_sec_n + k + n + 1 <= UP_MAX - UP_IDS_MAX - 1024;
 	if (ok) {
@@ -503,11 +516,15 @@ static int rp_build(const struct rp_log *l, const struct rp_ask *a, int *missing
 	int n = WideCharToMultiByte(CP_UTF8, 0, a->said, -1, said, RP_SAID * 4 + 8, NULL, NULL);
 	if (n > 1)
 		rp_file("said.txt", 0, said, (DWORD)n - 1);
-	if (a->pc)
-		rp_file("pc.txt", 0, a->pc, (DWORD)lstrlenA(a->pc));
+	const struct { const char *name, *text; } own[] = { { "pc.txt", a->pc }, { "files.txt", a->files }, { "game.txt", a->game } };
+	for (int k = 0; k < 3; k++)
+		if (own[k].text && own[k].text[0])
+			rp_file(own[k].name, 0, own[k].text, (DWORD)lstrlenA(own[k].text));
 	if (a->crashes && a->crashes->all) {
-		char c[CL_LINES * 170];
+		char c[CL_LINES * 170 + 80];
 		DWORD k = 0;
+		if (a->crashes->all > CL_LINES)
+			k = (DWORD)wsprintfA(c, "%d in the last two weeks, the last %d:\n", a->crashes->all, CL_LINES);
 		for (int i = 0; i < a->crashes->all && i < CL_LINES; i++) {
 			cl_line(&a->crashes->c[i], c + k);
 			k += (DWORD)lstrlenA(c + k);
@@ -524,6 +541,11 @@ static int rp_build(const struct rp_log *l, const struct rp_ask *a, int *missing
 		const struct rp_run *r = &l->run[a->when->run];
 		if (!rp_part("ronfix-net.log", l->base, l->text, r->at, a->when->stop, RP_LOG_MAX))
 			*missing |= RP_NO_LOG;
+		int gone = 0; /* did the run before it crash? Then what it did last goes along */
+		for (int k = 0; k < l->ms; k++)
+			gone |= l->m[k].what == RP_GONE && l->m[k].run == a->when->run - 1;
+		if (gone)
+			rp_part("before.log", l->base, l->text, r[-1].at, r[-1].end, RP_UPD_MAX);
 		DWORD un = 0, size = 0, from = 0;
 		char mark[40];
 		char *u = wjoin(w, MAX_PATH, gdir, L"ronfix-update.log", 0) ? rp_read(w, 1u << 20, &un, &size) : 0;

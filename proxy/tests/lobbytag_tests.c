@@ -202,6 +202,8 @@ static void test_lobbytag(void)
 	int r22 = !lstrcmpA(rn, "2.0");
 	lt_relname(27, rn, sizeof rn);
 	r22 = r22 && !lstrcmpA(rn, "2.4");
+	lt_relname(39, rn, sizeof rn);
+	r22 = r22 && !lstrcmpA(rn, "2.5.4");
 	lt_relname(21, rn, sizeof rn);
 	check(r20 && r19 && r22 && !rn[0], "tags: a release number from the Steam link gets its name: ours, the known ones, none for others");
 	slots[0].v[10] = 0;

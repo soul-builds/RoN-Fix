@@ -59,7 +59,7 @@
 #define GS_ORIG_HASH 0xc2aa5921u  /* the game's own 13 files (Steam build of 2024-06-20) */
 #define GS_GRID_ORIG 0x1e664726u  /* damage grid, FNV-1a 32: a fresh original start (sha256 501b47ed...) */
 #define GS_GRID_PACK 0x42d62a29u  /* ... a start with pack 1 and fix F (sha256 bc3a34a4...) */
-#define GS_RULES 5                /* the rules (code fixes with the game's own data) this core carries. 5 = IRoN 2.6: also
+#define GS_RULES 5                /* the rules (code fixes with the game's own data) this core carries. 5 = IRoN 2.5.5: also
                                    * O1-O3, no group's way starts off the map (offmap.c). 4 = core v35: the
                                    * same fixes as 3, now loaded for every match (gs_at_setup): up to IRoN 2.3 a PC that
                                    * had played before in the same run had the game's own damage numbers again, and went

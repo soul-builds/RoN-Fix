@@ -1,5 +1,5 @@
 /* What the updater (update.c) and the Start menu app's problem report (report.h, setup/report.c) both need to send something: HTTP, and a part
- * of a log in which the server can replace every name (moved here unchanged from update.c for IRoN 2.6). No CRT. The including file has ronfix_util.h
+ * of a log in which the server can replace every name (moved here unchanged from update.c for IRoN 2.5.5). No CRT. The including file has ronfix_util.h
  * and defines gdir (the game folder, ends in '\\'). */
 #define AGENT L"RoN-Fix-updater/1"
 #define CHUNK 16384

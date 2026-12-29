@@ -1095,6 +1095,7 @@ static void test_taunts_update(void)
 }
 
 #include "../report.h"
+#include "../reportfacts.h"
 #include "report_tests.c"
 
 __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)

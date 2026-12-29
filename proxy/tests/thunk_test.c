@@ -223,6 +223,7 @@ static void test_g3(void)
 #include "replayread_tests.c"
 #include "exefix_tests.c"
 #include "offmap_tests.c"
+#include "runwatch_tests.c"
 #include "carry_tests.c"
 #include "defaults_tests.c"
 #include "versionmenu_tests.c"
@@ -289,6 +290,7 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_exefix_jk();
 	test_exefix_e();
 	test_offmap();
+	test_runwatch();
 	test_carry_core();
 	test_carry();
 	test_stage4();

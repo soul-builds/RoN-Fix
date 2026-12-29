@@ -35,14 +35,14 @@ export function fakeD1() {
       return {};
     }
     if (sql.startsWith('INSERT INTO report_parts')) {
-      const [file, offset, bytes, body, key] = a;
-      for (const r of reports) if (r.key === key) parts.push({ id: nextPart++, report: r.id, file, offset, bytes, body });
+      const [file, offset, bytes, packed, key] = a;
+      for (const r of reports) if (r.key === key) parts.push({ id: nextPart++, report: r.id, file, offset, bytes, packed });
       return {};
     }
     const head = ({ id, received, install, release, kind, origin, happened }) => ({ id, received, install, release, kind, origin, happened });
     if (sql.startsWith('SELECT id, received, install, release, kind') && sql.includes('WHERE id = ?')) return { first: reports.filter((r) => r.id === a[0]).map(head)[0] };
     if (sql.startsWith('SELECT id, received, install, release, kind')) return { all: reports.filter((r) => r.id > a[0]).slice(0, 200).map(head) };
-    if (sql.startsWith('SELECT file, offset')) return { all: parts.filter((p) => p.report === a[0]).map(({ file, offset, bytes, body }) => ({ file, offset, bytes, body })) };
+    if (sql.startsWith('SELECT file, offset')) return { all: parts.filter((p) => p.report === a[0]).map(({ file, offset, bytes, packed }) => ({ file, offset, bytes, packed })) };
     if (sql === 'SELECT id FROM reports WHERE id = ?') return { first: reports.filter((r) => r.id === a[0]).map(({ id }) => ({ id }))[0] };
     if (sql === 'DELETE FROM report_parts WHERE report = ?') {
       for (let i = parts.length - 1; i >= 0; i--) if (parts[i].report === a[0]) parts.splice(i, 1);
