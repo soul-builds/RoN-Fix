@@ -234,24 +234,23 @@ static void test_exefix_jk(void)
 			 * 0x30, so the game's bytes and the nearest cell give different answers below; (5,32) is cell 2053: in the
 			 * no-access page after */
 			unsigned short pre = before[2048 - 61], e3 = cells[3], c25 = cells[5 * 64 + 2], c531 = cells[31 * 64 + 5];
-			int distinct = tj_answer(pre, (unsigned char)c25) != tj_answer(e3, (unsigned char)c25) &&
-			               tj_answer(e3, (unsigned char)c531) != tj_answer(pre, (unsigned char)c531) &&
-			               tj_answer(c531, (unsigned char)e3) != tj_answer(c531, (unsigned char)pre);
+			int distinct = tj_answer(pre, (unsigned char)c25) != tj_answer(e3, (unsigned char)c25) && /* and 0 instead of c531 or pre shows */
+			               tj_answer(c25, 0) != tj_answer(c25, (unsigned char)c531) && tj_answer(pre, 0) != tj_answer(0, (unsigned char)pre);
 			int before_ok = c_tile_transition(3, -1, 2, 5) == tj_answer(pre, (unsigned char)c25) && fe_last == 1;
-			int after_fault = c_tile_transition(2, 5, 5, 32) == tj_answer(c25, (unsigned char)c531) && fe_last == 2;
-			/* one read readable, the other would fault: both outside indexes the nearest cell (never mixed), both orders */
-			int unit = c_tile_transition(3, -1, 5, 32) == tj_answer(e3, (unsigned char)c531) && fe_last == 2;
-			int unit2 = c_tile_transition(5, 32, 3, -1) == tj_answer(c531, (unsigned char)e3) && fe_last == 2;
+			int after_fault = c_tile_transition(2, 5, 5, 32) == tj_answer(c25, 0) && fe_last == 2;
+			/* one read readable, the other would fault: the game's bytes for the one, 0 for the other, both orders */
+			int unit = c_tile_transition(3, -1, 5, 32) == tj_answer(pre, 0) && fe_last == 2;
+			int unit2 = c_tile_transition(5, 32, 3, -1) == tj_answer(0, (unsigned char)pre) && fe_last == 2;
 			VirtualProtect(g, 4096, PAGE_NOACCESS, &old);
-			int noacc = c_tile_transition(3, -1, 2, 5) == tj_answer(e3, (unsigned char)c25) && fe_last == 2;
+			int noacc = c_tile_transition(3, -1, 2, 5) == tj_answer(0, (unsigned char)c25) && fe_last == 2;
 			VirtualProtect(g, 4096, PAGE_READWRITE | PAGE_GUARD, &old);
-			int guard = c_tile_transition(3, -1, 2, 5) == tj_answer(e3, (unsigned char)c25) && fe_last == 2;
+			int guard = c_tile_transition(3, -1, 2, 5) == tj_answer(0, (unsigned char)c25) && fe_last == 2;
 			MEMORY_BASIC_INFORMATION mi;
 			int still_guard = VirtualQuery(g, &mi, sizeof mi) && (mi.Protect & PAGE_GUARD);
 			check(distinct && before_ok && after_fault && unit && unit2 && noacc && guard && still_guard &&
-			          count_of("the game's own read would fail here, so the nearest map cell instead") == 5,
-			      "fix J: where one of the game's reads would fault (no-access, guard page untouched), the nearest map cell for "
-			      "each index outside the array; otherwise the game's own bytes");
+			          count_of("the game's own read would fail here and counts as 0") == 5,
+			      "fix J: where one of the game's reads would fault (no-access, guard page untouched), it counts as 0; "
+			      "otherwise the game's own bytes");
 			VirtualFree(g, 0, MEM_RELEASE);
 		} else
 			check(0, "fix J: guard pages");
@@ -394,28 +393,28 @@ static void test_exefix_e(void)
 		tile_clamp_logged = 0;
 		cap_clear();
 		int edge = fe_ref(fe_map, 0, 2);
-		int reserved = fe_at(-2, 2) == edge && fe_last == 2;
+		int reserved = fe_at(-2, 2) == 0 && edge && fe_last == 2;
 		VirtualAlloc(g, 4096, MEM_COMMIT, PAGE_NOACCESS);
-		int noaccess = fe_at(-2, 2) == edge && fe_last == 2;
+		int noaccess = fe_at(-2, 2) == 0 && fe_last == 2;
 		DWORD old;
 		VirtualProtect(g, 4096, PAGE_READWRITE | PAGE_GUARD, &old);
-		int guard = fe_at(-1, 2) == edge && fe_last == 2;
+		int guard = fe_at(-1, 2) == 0 && fe_last == 2;
 		MEMORY_BASIC_INFORMATION mi;
 		int still_guard = VirtualQuery(g, &mi, sizeof mi) && (mi.Protect & PAGE_GUARD);
 		check(reserved && noaccess && guard && still_guard &&
 		          count_of("the game's own read would fail here (tile record -1 OUTSIDE its array, NOT readable; cell 30 not read), so "
-		                   "the edge cell instead") == 2,
+		                   "no region (0); the edge cell would give") == 2,
 		      "fix E: where the game's read of the record would fault (reserved only, no access, guard page left untouched), "
-		      "no crash and the edge cell");
+		      "no crash and no region (0), which no goal has, not the edge cell");
 
 		/* E10. the SelfTest ([exefix] SelfTest=1) on this map, whose records -1 and lower would fault (page g is a guard
-		 * page): it compares with the original only where all its reads are readable, else with the edge cell */
+		 * page): it compares with the original only where all its reads are readable */
 		tile_orig = fe_t_orig;
 		cap_clear();
 		int sx = 5, sy = 6;
 		int st = c_tile_data_value_selftest(fe_map, &sx, &sy) == fe_ref(fe_map, 5, 6);
 		check(st && count_of("fix E selftest off-map") == 8 && count_of("DIFFERENT") == 0 && count_of("MISMATCH") == 0 &&
-		          count_of("(a read would fault: edge), original at the edge cell") == 3 &&
+		          count_of("(a read would fault: 0), original not asked") == 3 &&
 		          count_of("(the game's own reads), original at the same point") == 5,
 		      "fix E: the SelfTest runs its 8 off-map points (3 where a read would fault) and the in-map lookup with no difference");
 		tile_orig = 0;
@@ -429,8 +428,8 @@ static void test_exefix_e(void)
 		recs2[16 * FE_RW] = 0; /* record 16's flag word: no 0x100, so the game reads +4, which lies on the no-access page */
 		fe_setup(recs2, fe_cells + 256);
 		cap_clear();
-		int straddle = fe_at(3, 16) == fe_ref(fe_map, 3, 15) && fe_last == 2; /* (3,16): tile record 16, one past the end */
-		check(straddle, "fix E: a record whose flag word is readable but whose value word is not: the edge cell, no crash");
+		int straddle = fe_at(3, 16) == 0 && fe_last == 2; /* (3,16): tile record 16, one past the end */
+		check(straddle, "fix E: a record whose flag word is readable but whose value word is not: 0, no crash");
 
 		/* E7b. a record whose first 8 bytes (all the game reads) are readable and the rest is not: the game's answer */
 		unsigned short *recs3 = (unsigned short *)(g + 4096 - 8 - 16 * 0x1c); /* record 16 starts 8 bytes before page 1 */
@@ -460,12 +459,12 @@ static void test_exefix_e(void)
 		unsigned short keep = r16[0];
 		cap_clear();
 		r16[0] = 0x0100;
-		int cell_faults = fe_at(3, 16) == fe_ref(fe_map, 3, 15) && fe_last == 2; /* cell 259: on the no-access page */
+		int cell_faults = fe_at(3, 16) == 0 && fe_last == 2; /* cell 259: on the no-access page */
 		r16[0] = 0;
 		int cell_unread = fe_at(3, 16) == (short)r16[2] && fe_last == 1;
 		r16[0] = keep;
 		check(cell_faults && cell_unread && count_of("cell 259 NOT readable") == 1,
-		      "fix E: the cell byte is read only when the game reads it: faulting there gives the edge cell, not needed gives "
+		      "fix E: the cell byte is read only when the game reads it: faulting there gives 0, not needed gives "
 		      "the game's answer");
 		VirtualFree(c, 0, MEM_RELEASE);
 	} else

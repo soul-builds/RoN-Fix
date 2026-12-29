@@ -8,11 +8,14 @@
  * sends each PC's last THREE packages again, where the returned player needs the fourth last. He waits for it for ever, the
  * others wait for his next one, and his pulses keep everybody from dropping him.
  *
- * What IRoN does ([match] Reconnect=1, 0 = off):
+ * What IRoN does. This version is number 1 alone ([match] Reconnect=1, 0 = off), with the lines that go with it: it only sends again what the players
+ * sent, so where it does not help everything goes as without it. Numbers 2 and 3 are written and tested, but not in the DLL (rc_all):
  *   1. Repair. It keeps the bytes of the last packages of every player (rc_take, as the game takes them), and while the game waits for
  *      a player who answers again, it sends out everything anybody can be missing, once a second (rc_repair). They are the same bytes with
  *      the same numbers: a PC that has them already throws them away, one that needs them takes them, and no PC can get anything
- *      else, so this cannot put a match out of sync. One PC with IRoN in the match is enough; the others need nothing.
+ *      else, so this cannot put a match out of sync. The PC that holds the missing packages must have it: when
+ *      only the way IN to one PC broke, that is one of the others, when only its way OUT broke, that PC itself (played 2026-12-25).
+ *      PCs without IRoN need nothing.
  *      The packages go out as type 0x47: every game reads it as 7 (0x950FB5 masks bit 0x40), but CrossplayProxy's list of the last
  *      three takes only a plain 7, so that list stays this PC's own.
  *   2. A way out. If the match still stands still RC_OUT_MS after his return (RC_OUT_UNSEEN_MS when no silence was seen), he is taken out of
@@ -25,11 +28,16 @@
  *      is back sooner and tries more than once before the others drop it after 20 s. While stage 4 (steamcarry.c) keeps the
  *      match going over Steam and holds the rejoin window open for minutes, it stays 10 s: nobody waits then.
  *
- * Fix A's report ("I lost this player") waits while a repair is running (rc_waiting's answer): the game never takes a
- * single report back. Everything here runs on the game's main thread, from the wait loop (slot 62) and the pump (slot 15). */
+ * With all three, fix A's report ("I lost this player") waits while a repair is running (rc_waiting's answer): the game never takes a
+ * single report back. In this version it goes out after 20 s as always: nothing may keep a match standing still for longer than without this.
+ * Everything here runs on the game's main thread, from the wait loop (slot 62) and the pump (slot 15). */
 
 #define RVA_TURN_TAKEN 0xa8ff64 /* DAT_00E8FF64[8]: per player, the number of the last turn package the game took */
 #define RVA_TURN_OWN 0xa8ff84   /* DAT_00E8FF84: the number of this PC's last own package */
+#define RVA_WAITED 0xaa5120     /* DAT_00EA5120: how long this PC has waited since its last turn report, ms (the wait loop adds, the report takes it, 0x940494) */
+#define RVA_CLOCK_ADD 0x88970c  /* DAT_00C8970C, DAT_00C89710: the match's clock = timeGetTime() - the second + the first (-1: it stands) */
+#define RVA_CLOCK_SUB 0x889710
+#define RVA_TURNS 0xa863d0      /* TurnControl: +0x14 where its time begins, +0x18 frames run, +0x38 ms per frame */
 #define NETSYS_MEMBERS 0x12c    /* std::vector of the lobby's members, 0x60 bytes each, the PlayFab id first */
 #define RC_MEMBER 0x60
 #define RC_KEEP 16              /* packages kept per player (a power of 2); nobody can be more than 4 behind */
@@ -40,11 +48,13 @@
 #define RC_FIRST_MS 300         /* the first repair, this long after his return (the game's own three packages come first) */
 #define RC_UNSEEN_MS 8000       /* no silence seen, but he answers and the match has been waiting for him this long: repair too */
 #define RC_EVERY_MS 1000
+#define RC_FIRST_TRIES 2        /* never left to another PC: the one that was gone sends too, and what it has nobody needs when it only missed something */
 #define RC_SLOW_AFTER 12        /* after this many repairs: every RC_SLOW_MS */
 #define RC_SLOW_MS 4000
 #define RC_OUT_MS 30000         /* after his return: the way out */
 #define RC_OUT_UNSEEN_MS 120000 /* ... when no silence was seen: this long without anything moving. Not sooner: an open Save window (F10) stops a
                                  * player's turns, not his pulses (a modal loop, 0x83D4F4) */
+#define RC_ECHO_MS 1000         /* waits from this long on are paid once only (rc_echo) */
 #define RC_WARN_MS 30000        /* ... and the line that says so */
 #define RC_OUT_STEP_MS 1500     /* ... later by this much per player number, so that one PC does it, not all at once */
 #define RC_STILL_MS 20000
@@ -55,10 +65,20 @@
 #define CP_LOST_AT 0x280        /* CrossplayProxy's service object (netsys + 0xCC): when this PC lost the Party network (CP 0x100235F0) */
 #define CP_REJOINING 0x288      /* ... and a byte: 1 from then until it is back (CP 0x1001FC70) or has given up */
 
-/* not in 2.4: it needs a match on two PCs with one connection cut first (reverse/rejoin.md). 0 = whatever ronfix.ini says, nothing is
- * hooked and nothing sent; with 1 again: [match] Reconnect back in ronfix.ini. */
-#define RC_SHIPPED 0
-static int rc_enabled = 1; /* [match] Reconnect */
+/* 0 = whatever ronfix.ini says, nothing is hooked and nothing sent (2.4 and 2.5: it had not been played on two PCs yet, reverse/rejoin.md);
+ * with 0 again: [match] Reconnect out of ronfix.ini. */
+#ifndef RC_SHIPPED
+#define RC_SHIPPED 1
+#endif
+static int rc_enabled = 1; /* [match] Reconnect: the turns somebody missed are sent again, and the lines about it are right */
+/* The rest is NOT in this version: no setting switches it on, and the compiler leaves it out of the DLL (only the tests can switch it on, they go on
+ * checking it). rc_all = the way out (a removal message to everybody), fix A's report held back meanwhile, a try to rejoin every second instead of
+ * after 10 s. rc_once = rc_echo, a wait is paid once; it acts in ordinary matches too. Branch reconnect-2.6 has them for later (reverse/rejoin.md). */
+#ifdef RONFIX_TEST
+static int rc_all, rc_once;
+#else
+enum { rc_all = 0, rc_once = 0 };
+#endif
 
 struct rc_packet {
 	int seq;
@@ -69,6 +89,7 @@ struct rc_state {
 	struct rc_packet kept[8][RC_KEEP];
 	/* the wait that is going on */
 	int waiting;           /* 1 = there is one */
+	int whom, whom_taken, own_then; /* ... for this player; his last package and this PC's when we last looked */
 	DWORD looked_at;
 	int hold;              /* rc_waiting's last answer */
 	DWORD heard[8];        /* the network DLL's "last heard" of each player when we last looked */
@@ -183,7 +204,8 @@ static void rc_name(const unsigned char *peer, int player, char *out, int n)
 /* w_pop: a message the game is about to handle. A turn package it will take (the next number of that player) is kept. */
 static void rc_take(void *ns, const unsigned char *b, unsigned len, const unsigned char *sender, DWORD now)
 {
-	unsigned char *local = 0;
+	const unsigned char *his = 0;
+	unsigned char *local = 0, *players = 0;
 	int own = 0, pending = 1;
 	if (!rc_enabled || !exe_ok || !len)
 		return;
@@ -198,6 +220,11 @@ static void rc_take(void *ns, const unsigned char *b, unsigned len, const unsign
 	if (safe_read(exe_base + RVA_TURN_OWN, &own, 4) && seq > own + RC_AHEAD)
 		rc->left = 1, rc->left_own = own;
 	if (n < 0 || n > RC_PACKET - 8 || (unsigned)n + 8 > len || !safe_read(exe_base + RVA_TURN_TAKEN + 4 * b[5], &last, 4) || seq != last + 1)
+		return;
+	/* only the player's own bytes are kept: from him, or IRoN's copy of them (0x47). When a player is dropped, every game sends his last packages to all
+	 * the others, encoded twice or emptied (0x952380 -> 0x94C1E0): a PC that still has him in the match must not keep those and send them on */
+	if (b[0] == 7 && (!safe_read(exe_base + RVA_PLAYERS_PTR, &players, 4) || !players || !safe_read(players + b[5] * PLAYER_STRIDE + PLAYER_PEER_OFF, &his, 4) ||
+	                  !his || his != sender))
 		return;
 	struct rc_packet *k = &rc->kept[b[5]][seq & (RC_KEEP - 1)];
 	k->seq = seq, k->len = (unsigned short)(n + 8);
@@ -311,13 +338,36 @@ static void rc_own_loss(void *ns)
 	}
 	rc->lost_at[0] = at[0], rc->lost_at[1] = at[1], rc->lost_known = 1;
 }
+/* ---- a wait is paid once. Every PC tells the others in each turn how long it has waited and how far its clock is behind, and EVERY
+ * PC sets its clock back by the longer of the two (tune_turn_length 0x955880): then nobody rushes through the time that was lost. After
+ * a connection that failed in one direction the two sides stand two turns apart (one still had the other's last package). So the same
+ * wait is reported twice, with a turn between, and paid twice: the match runs for a second and stands still again for as long as before,
+ * with nobody waited for and nothing in the log (seen in every one-way cut between copies on 2026-12-25, and in the real one of 2026-12-22, 23:06:
+ * 13 s twice). The first report has the clock's delay in it, the second has none any more: that is how it is told. Then the waited time is taken
+ * out before this PC reports it. What is still behind goes out all the same, in the field beside it. Every PC gets the same report, and only
+ * the clocks depend on it, not what is played: nothing can go out of sync, with players without IRoN neither. */
+typedef DWORD(WINAPI *rc_clock_fn)(void);
+static rc_clock_fn rc_clock; /* winmm's timeGetTime, the match's clock */
+static void rc_echo(DWORD clock)
+{
+	int waited = 0, add = 0, sub = 0, base = 0, frames = 0, ms = 0;
+	if (!safe_read(exe_base + RVA_WAITED, &waited, 4) || waited < RC_ECHO_MS || !safe_read(exe_base + RVA_CLOCK_ADD, &add, 4) || add == -1 ||
+	    !safe_read(exe_base + RVA_CLOCK_SUB, &sub, 4) || !safe_read(exe_base + RVA_TURNS + 0x14, &base, 4) ||
+	    !safe_read(exe_base + RVA_TURNS + 0x18, &frames, 4) || !safe_read(exe_base + RVA_TURNS + 0x38, &ms, 4))
+		return;
+	int behind = (int)(clock - (DWORD)sub + (DWORD)add - ((DWORD)ms * (DWORD)frames + (DWORD)base));
+	if (behind >= waited / 2)
+		return; /* not paid yet: the game has to hear of it */
+	*(volatile int *)(exe_base + RVA_WAITED) = 0;
+	logline("RECONNECT: this PC's wait of %d ms is not reported again: the match's clock has been set back already (%d ms behind)", waited, behind);
+}
 static void rc_pause_tick(void);
 /* the pump (slot 15; every pass, also inside the wait loop), where the game's own time-outs drop players too */
 static void rc_tick(void *ns, DWORD now)
 {
 	if (!rc_enabled || !exe_ok)
 		return;
-	if (rc->remove_now) {
+	if (rc_all && rc->remove_now) {
 		int player = rc->remove_now - 1;
 		rc->remove_now = 0;
 		rc_remove(ns, player, now);
@@ -327,11 +377,20 @@ static void rc_tick(void *ns, DWORD now)
 	rc->ticked_at = now;
 	rc_own_loss(ns);
 	struct rc_view v; /* no look for a while: is the wait over, or did this PC only stand still itself (Alt-Tab)? */
-	if (rc->waiting && now - rc->looked_at > 1500 && (!rc_look(&v) || rc_progress(&v) != rc->progress)) {
-		if (rc->tries)
-			logline("RECONNECT: the match goes on after %u repairs (%u packages sent)", rc->tries, rc->sent);
-		rc_forget_wait();
+	if (rc->waiting && now - rc->looked_at > 1500) {
+		int seen = rc_look(&v), whom = rc->whom;
+		if (!seen || rc_progress(&v) != rc->progress) {
+			/* the sum changes too when a player leaves the match: only new turns mean that it goes on (2026-12-22: "goes on" was said of a
+			 * player who had just been dropped) */
+			if (rc->tries && seen && !v.live[whom])
+				logline("RECONNECT: player %d is out of the match after %u repairs (%u packages sent): they did not help", whom, rc->tries, rc->sent);
+			else if (rc->tries && seen && (v.taken[whom] != rc->whom_taken || v.own != rc->own_then))
+				logline("RECONNECT: the match goes on after %u repairs (%u packages sent)", rc->tries, rc->sent);
+			rc_forget_wait();
+		}
 	}
+	if (rc_clock && rc_once)
+		rc_echo(rc_clock());
 	rc_pause_tick();
 }
 /* a drop request arrived (steamcarry.c, in front of the network DLL's dispatcher; not there with [steam] Transport=0): when it names
@@ -340,7 +399,7 @@ static void rc_removed(void *ns, const unsigned char *msg)
 {
 	unsigned char *local = 0;
 	int place = *(const int *)(msg + 1);
-	if (!rc_enabled || !safe_read((unsigned char *)ns + NETSYS_LOCAL, &local, 4) || !local)
+	if (!rc_all || !rc_enabled || !safe_read((unsigned char *)ns + NETSYS_LOCAL, &local, 4) || !local)
 		return;
 	int me = place >= 0 && rc_place(ns, local) == place;
 	logline("RECONNECT: a request to remove member %d of the lobby%s", place, me ? ": this PC's player" : "");
@@ -357,8 +416,8 @@ static int rc_request(void *ns, const void *id, const unsigned char *msg)
 {
 	unsigned short from[64], m[64];
 	unsigned char *peer = 0;
-	int n = rc_wstr((const unsigned char *)id, from, 64), count = 0;
-	if (!exe_ok || !n || !safe_read((unsigned char *)ns + 4, &count, 4))
+	int n = rc_all ? rc_wstr((const unsigned char *)id, from, 64) : 0, count = 0;
+	if (!rc_all || !exe_ok || !n || !safe_read((unsigned char *)ns + 4, &count, 4))
 		return 1;
 	for (int i = 0; i < count && i < 8; i++) {
 		int k = 0;
@@ -389,6 +448,7 @@ static int rc_waiting(void *ns, int player, int ms, DWORD now)
 	unsigned progress = rc_progress(&v);
 	int first = !rc->waiting, slept = !first && now - rc->looked_at >= RC_GONE_MS / 2; /* this PC itself stood still: everybody seems silent */
 	rc->waiting = 1, rc->looked_at = now;
+	rc->whom = player, rc->whom_taken = v.taken[player], rc->own_then = v.own;
 	if (first || progress != rc->progress)
 		rc->progress = progress, rc->moved_at = now;
 	for (int i = 0; i < 8; i++) {
@@ -415,7 +475,7 @@ static int rc_waiting(void *ns, int player, int ms, DWORD now)
 	if (back ? now - back >= RC_FIRST_MS : ms >= RC_UNSEEN_MS) {
 		if (!rc->tries || now - rc->tried_at >= (rc->tries < RC_SLOW_AFTER ? RC_EVERY_MS : RC_SLOW_MS)) {
 			rc->tried_at = now;
-			if (rc->theirs_at && now - rc->theirs_at < RC_EVERY_MS && rc->skipped < 2)
+			if (rc->tries >= RC_FIRST_TRIES && rc->theirs_at && now - rc->theirs_at < RC_EVERY_MS && rc->skipped < 2)
 				rc->skipped++; /* another PC does it already; now and then ours all the same, for what that one may not have */
 			else {
 				int n = rc_repair(ns, &v);
@@ -423,7 +483,7 @@ static int rc_waiting(void *ns, int player, int ms, DWORD now)
 				if (rc->tries <= 5 || rc->tries % 10 == 0)
 					logline("RECONNECT: waiting for player %d: sent the turn packages anybody can be missing again (%d of them, try %u)", player, n, rc->tries);
 			}
-			int place = rc_place(ns, v.peer[player]); /* for the way out */
+			int place = rc_all ? rc_place(ns, v.peer[player]) : -1; /* for the way out */
 			if (place != rc->place || !rc->place_at)
 				rc->place = place, rc->place_at = now ? now : 1;
 		}
@@ -439,6 +499,8 @@ static int rc_waiting(void *ns, int player, int ms, DWORD now)
 			logline("MATCH line: %s", line);
 		}
 	}
+	if (!rc_all)
+		return 0;
 	DWORD still = now - rc->moved_at, since = back && now - back < still ? now - back : still, out = (back ? RC_OUT_MS : RC_OUT_UNSEEN_MS) + RC_OUT_STEP_MS * (DWORD)v.local;
 	if (!back && since >= RC_WARN_MS && !(rc->said & 4) && !rc_near(rc->lost, rc->lost_own, v.own)) {
 		char name[48], line[200];
@@ -480,7 +542,7 @@ static int rc_pause_at(unsigned char *cp)
 }
 static void rc_pause_tick(void)
 {
-	if (!rc_pause)
+	if (!rc_all || !rc_pause)
 		return;
 	unsigned char want = s4_service ? 10 : 1; /* (stage 4 holds the rejoin window open) */
 	if (*(volatile unsigned char *)rc_pause != want)
@@ -492,10 +554,20 @@ static void rc_install(void)
 		logline("lost connections: as in the original game%s", RC_SHIPPED ? " ([match] Reconnect=0)" : "");
 		return;
 	}
+	/* movzx eax, word [eax+0x151c0]; mov [ebp-0xf], ax: the report takes the waited time */
+	HMODULE wm = rc_once && exe_ok && bytes_are(exe_base + 0x540494, "0fb780c0510100668945f1") ? GetModuleHandleA("winmm.dll") : 0;
+	rc_clock = wm ? (rc_clock_fn)(void *)GetProcAddress(wm, "timeGetTime") : 0;
+	if (rc_once)
+		logline("lost connections: %s", rc_clock ? "a long wait is paid once ([match] PayOnce=1)"
+		                                         : "a long wait may be paid twice, as in the original game (unexpected code, or no winmm.dll)");
 	unsigned char *cp = (unsigned char *)GetModuleHandleA("CrossplayProxy.dll");
-	int r = !cp ? -2 : !build_is(cp, CP_TIMESTAMP, CP_IMAGESIZE) ? -4 : rc_pause_at(cp);
-	rc_cp_known = r > -2; /* the right build, whatever became of the pause */
-	logline("lost connections: the match is repaired when a player's connection comes back%s ([match] Reconnect=1)",
+	rc_cp_known = cp && build_is(cp, CP_TIMESTAMP, CP_IMAGESIZE); /* the right build, whatever becomes of the pause */
+	if (!rc_all) {
+		logline("lost connections: the turns somebody missed are sent again when a player's connection comes back ([match] Reconnect=1)");
+		return;
+	}
+	int r = !cp ? -2 : !rc_cp_known ? -4 : rc_pause_at(cp);
+	logline("lost connections: the match is repaired when a player's connection comes back%s (everything on)",
 	        r > 0 ? "; this PC tries to rejoin every second (the game: after 10 s)" : r == -2 ? "; the rejoin pause stays 10 s: CrossplayProxy.dll not loaded"
 	                                                                  : r == -4 ? "; the rejoin pause stays 10 s: CrossplayProxy.dll is an unknown build"
 	                                                                  : r == -1 ? "; the rejoin pause stays 10 s: the code could not be written"

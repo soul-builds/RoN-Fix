@@ -100,7 +100,7 @@
  *        Also: forward and back in recorded games (replayseek.c; [replay] Seek=1): a time bar, two buttons, two keys.
  *        And a login error that comes too late is dropped instead of crashing the game (loginfix.c; [lobby] LoginFix=1).
  *   v35 (IRoN 2.4, release 27): NOT in 2.4 (RC_SHIPPED): a connection that breaks for some seconds and comes back no longer freezes the match for ever
- *        (reconnect.c; [match] Reconnect=1): the turns anybody missed are sent again, and this PC tries to rejoin every second.
+ *        (reconnect.c; [match] Reconnect=1): the turns anybody missed are sent again. In 2.6 that alone (reconnect.c, rc_all).
  *        IRoN's mark is a small bolt head behind the name (no more IRON in front of it), the ping stands at the row's right
  *        edge in green, amber or red (lobbyrow.c, fontmark.c). The seed IRoN writes for the Map Pool or a map of its own is
  *        sent to the players at once (maplist.c: before, only with the host's next click, and the match could begin on two
@@ -549,9 +549,13 @@ static void THISCALL c_finish_recording(void *game, int arg)
  *     the result is what the unpatched game computes on this PC at the same addresses, so this PC takes the branch
  *     the unpatched PCs take wherever the game itself is consistent between PCs (the path walker only compares
  *     region ids: bytes in front of the array that are no real region id give every PC the same branch);
- *   - off the map where one of those reads would fault (there the unpatched game crashes, so there is nothing to
- *     agree with), or under IRoN's rules (every player has IRoN, and IRoN up to v30 clamps): the nearest edge cell,
- *     as before. Integer only, deterministic.
+ *   - off the map where one of those reads would fault (the unpatched game crashes there): 0 = no region. Until 2.6 this
+ *     was the edge cell, which is wrong twice (2026-12-25, reverse/off-map.md): the edge usually IS the goal's region, so
+ *     the search went on into PathFinder::astar_path 0x683770, which reads the same record itself and crashed after all;
+ *     and the PCs that do not crash read leftovers there that are no goal's region either. 0 is what the game writes for
+ *     "not assigned yet" (Regions::find_all; land is 1..62, sea 64 up), so no goal ever has it;
+ *   - off the map under IRoN's rules (every player has IRoN): the nearest edge cell, as in every IRoN. Integer only,
+ *     deterministic.
  * Known limit: a lobby where every player has IRoN but the original rules are played (one of them on 1.0-1.3, or
  * one who never touched his slot, so no rules decision) and v31 meets IRoN up to v30: v31 reads, the older ones
  * clamp, and an off-map lookup whose bytes give another branch can still split them, until they update.
@@ -563,7 +567,7 @@ static const unsigned char tile_value_head[8] = {0x55, 0x8B, 0xEC, 0x8B, 0x45, 0
 static volatile int gs_loaded; /* gameswitch.c: the rules in memory; 0 = GS_M_ORIG, the original game */
 static int safe_read(const void *p, void *out, int n);
 static int tile_clamp_logged;
-static int fe_last; /* how the last off-map lookup was answered: 1 the game's own reads, 2 a read would fault (edge),
+static int fe_last; /* how the last off-map lookup was answered: 1 the game's own reads, 2 a read would fault (0),
                      * 3 IRoN rules (edge) */
 /* [exefix] SelfTest=1 (test copies only): every in-map lookup is also run through the untouched
  * original (its first 6 bytes = 3 whole instructions copied to a trampoline, then JMP back into
@@ -579,7 +583,7 @@ static int THISCALL c_tile_data_value_selftest(int *map, int *px, int *py)
 	if (!offmap_done && map[6] > 0 && map[7] > 0) {
 		/* Off-map points, the 2026-10-13 crash's (34,-2) and the 2026-12-11 out-of-sync's (-2,2) among them: ours
 		 * must not crash; where ours used the game's own reads, the original must give the same at the same point
-		 * (safe: ours found every one of its reads readable); where a read would fault, ours is the edge cell. */
+		 * (safe: ours found every one of its reads readable); where a read would fault, ours is 0. */
 		offmap_done = 1;
 		int w = map[6], h = map[7];
 		int pts[8][4] = {{34, -2, 34, 0}, {-3, 5, 0, 5}, {w + 1, 7, w - 1, 7}, {9, h + 4, 9, h - 1},
@@ -587,10 +591,10 @@ static int THISCALL c_tile_data_value_selftest(int *map, int *px, int *py)
 		for (int i = 0; i < 8; i++) {
 			int ox = pts[i][0], oy = pts[i][1], cx = pts[i][2], cy = pts[i][3];
 			int mine_off = c_tile_data_value_impl(map, &ox, &oy), how = fe_last;
-			int theirs = how == 1 ? tile_orig(map, &ox, &oy) : tile_orig(map, &cx, &cy);
+			int theirs = how == 1 ? tile_orig(map, &ox, &oy) : how == 2 ? 0 : tile_orig(map, &cx, &cy);
 			logline("fix E selftest off-map (%d,%d) -> ours %d (%s), original %s %d: %s", pts[i][0], pts[i][1], mine_off,
-			        how == 1 ? "the game's own reads" : how == 2 ? "a read would fault: edge" : "IRoN rules: edge",
-			        how == 1 ? "at the same point" : "at the edge cell", theirs, mine_off == theirs ? "same" : "DIFFERENT");
+			        how == 1 ? "the game's own reads" : how == 2 ? "a read would fault: 0" : "IRoN rules: edge",
+			        how == 1 ? "at the same point" : how == 2 ? "not asked" : "at the edge cell", theirs, mine_off == theirs ? "same" : "DIFFERENT");
 		}
 	}
 	int mine = c_tile_data_value_impl(map, px, py);
@@ -649,7 +653,7 @@ static int THISCALL c_tile_data_value_impl(int *map, int *px, int *py)
 		if (rec_ok && (!cell_read || cell_ok) && fe_read(rec + (cell_read && (c & 0x30) == 0x20 ? 6u : 4u), &v, 2))
 			how = 1, val = (short)v;
 		else
-			how = 2, val = edge;
+			how = 2, val = 0;
 	}
 	fe_last = how;
 	if (tile_clamp_logged < 20) {
@@ -662,7 +666,7 @@ static int THISCALL c_tile_data_value_impl(int *map, int *px, int *py)
 			        x, y, w, h, val, (int)ci, rs, (int)cell, cs, edge, more);
 		else if (how == 2)
 			logline("fix E: path point off the map (%d,%d; map %dx%d): the game's own read would fail here (tile record %d "
-			        "%s, %s; cell %d %s), so the edge cell instead: %d%s", x, y, w, h, (int)ci, rs,
+			        "%s, %s; cell %d %s), so no region (0); the edge cell would give %d%s", x, y, w, h, (int)ci, rs,
 			        rec_ok ? "readable" : "NOT readable", (int)cell, cell_read ? (cell_ok ? "readable" : "NOT readable") : "not read",
 			        edge, more);
 		else
@@ -750,8 +754,9 @@ static int fi_apply(void)
  * map cell; but there the game usually reads heap bytes next to the array and goes on (the same flaw as fix E's, see
  * there). Core v31: outside the array, in a match with the original rules, the game's own two reads (the word at the
  * first point, then the byte at the second, cells + 2 * index with 32-bit wrap), each checked with VirtualQuery first,
- * and the game's answer when both succeed; only when one of them would fault (the game crashes there), or under IRoN's
- * rules, the nearest map cell for each index outside the array, as before. Integer only, deterministic. */
+ * and the game's answer from them; a read that would fault (the game crashes there) counts as 0 (until 2.6: as the
+ * nearest map cell; see fix E). Under IRoN's rules the nearest map cell for each index outside the array, as before.
+ * Integer only, deterministic. */
 #define RVA_TILE_TRANSITION 0x209920
 #define RVA_MAP_PTR 0x8061d0 /* PTR_DAT_00c061d0: the map */
 static const unsigned char tile_transition_head[10] = {0x55, 0x8B, 0xEC, 0x51, 0x8B, 0x55, 0x08, 0x8B, 0x45, 0x14};
@@ -793,18 +798,25 @@ static int __stdcall c_tile_transition(int x1, int y1, int x2, int y2)
 	int edge = tj_answer(cells[ca], (unsigned char)cells[cb]), val, how;
 	if (gs_loaded)
 		how = 3, val = edge;
-	else if ((a < n ? (w1 = cells[a], 1) : fe_read((unsigned)(UINT_PTR)cells + 2u * a, &w1, 2)) &&
-	         (b < n ? (b2 = (unsigned char)cells[b], 1) : fe_read((unsigned)(UINT_PTR)cells + 2u * b, &b2, 1)))
-		how = 1, val = tj_answer(w1, b2);
-	else
-		how = 2, val = edge;
+	else {
+		how = 1;
+		if (a < n)
+			w1 = cells[a];
+		else if (!fe_read((unsigned)(UINT_PTR)cells + 2u * a, &w1, 2))
+			how = 2, w1 = 0;
+		if (b < n)
+			b2 = (unsigned char)cells[b];
+		else if (!fe_read((unsigned)(UINT_PTR)cells + 2u * b, &b2, 1))
+			how = 2, b2 = 0;
+		val = tj_answer(w1, b2);
+	}
 	fe_last = how;
 	if (tile_transition_logged < 20)
 		logline("fix J: a path check off the map ((%d,%d) to (%d,%d); map %dx%d): %s %d%s%s", x1, y1, x2, y2, w, h,
 		        how == 1 ? "the game's own answer from its own reads outside the cell array, as on every PC without IRoN:"
-		        : how == 2 ? "the game's own read would fail here, so the nearest map cell instead:"
+		        : how == 2 ? "the game's own read would fail here and counts as 0:"
 		                   : "IRoN's rules in this match (every player has IRoN), so the nearest map cell as in every IRoN:",
-		        val, how == 1 && val != edge ? " (the nearest map cell would give another answer)" : "",
+		        val, how != 3 && val != edge ? " (the nearest map cell would give another answer)" : "",
 		        ++tile_transition_logged == 20 ? " (further ones not logged)" : "");
 	return val;
 }
@@ -833,6 +845,7 @@ static int fk_apply(void)
 	return write_code(p + 5, &to, 1) ? 1 : 0;
 }
 
+static int om_net_init(void); /* offmap.c */
 static void apply_exe_patches(int selftest)
 {
 	static int done; /* once per process: a second pass would copy already-patched bytes */
@@ -881,6 +894,10 @@ static void apply_exe_patches(int selftest)
 		logline("fix K (lobby crash on a player without a name) applied");
 	else
 		logline("fix K (lobby crash on a player without a name) NOT applied: code is not what was expected");
+	if (om_net_init())
+		logline("fix L (any other read beside the map's tables that would crash) on");
+	else
+		logline("fix L (any other read beside the map's tables that would crash) NOT on: Windows refused the handler");
 }
 
 /* ------------------------------------------------------------------ fix A */
@@ -1009,6 +1026,19 @@ static int netsys_has_peer(void *self, const unsigned char *peer)
 		if (cur[i] == peer)
 			return 1;
 	return 0;
+}
+
+/* the awaited player at the end of a wait: 1 = still in the match, 0 = dropped or quit, -1 = not known. When the game itself drops a player (fix A's
+ * reports, 22:19 on 2026-12-22) he stays in the network DLL's list, and only his entry in the game's player table is cleared */
+static int wait_there(void *self, int player, const unsigned char *peer)
+{
+	unsigned char *players = 0, *his = 0;
+	unsigned short fl = 0;
+	int there = netsys_has_peer(self, peer);
+	if (there != 1 || player < 0 || player > 7 || !safe_read(exe_base + RVA_PLAYERS_PTR, &players, 4) || !players ||
+	    !safe_read(players + player * PLAYER_STRIDE + 0x74, &fl, 2) || !safe_read(players + player * PLAYER_STRIDE + PLAYER_PEER_OFF, &his, 4))
+		return there;
+	return his == peer && (fl & 1) && !(fl & 0x1d8);
 }
 
 /* ---- core v29: the drop vote, cast for this player after a few seconds (feature research 2026-12-06, 'drop-vote';
@@ -1318,7 +1348,7 @@ static int THISCALL w_check_pulse(void *self)
 		char st[512];
 		/* core v25: a wait also ends when the game drops the player (or he quits); his entry has then left the player
 		 * list, about 1.5 s before this (13:20 and 16:06 on 2026-11-30, both shown as "is back" before) */
-		int there = netsys_has_peer(self, sl_wait_peer);
+		int there = wait_there(self, wait_player, sl_wait_peer);
 		sl_wait_text(st, 1);
 		logline("WAIT END player=%d (no wait call for 1.5 s%s)%s", wait_player, there == 0 ? "; that player has left the player list" : "", st);
 		if (wait_shown) {
@@ -2083,6 +2113,7 @@ static pf_leave_fn pf_leave_orig;
 #include "ghostroom.c" /* leave the lobby a failed Create left behind */
 #include "joinfix.c" /* a failed join adds no players (CrossplayProxy's missing return) */
 #include "loginfix.c" /* a late login error no longer crashes the game */
+#include "treefix.c" /* large woods seen from far away: drawn in pieces, no error box, no wrong triangles */
 #include "cbpremove.c" /* the Community Balance Patch off this PC: the mod list at start, the Workshop subscription */
 #include "gfxfix.c" /* [display] Graphics: a sharper 3D picture (CAS, SMAA) in place of d3dgl's FXAA pass */
 #include "uiscale.c" /* [display] UIScale: the interface drawn larger on big screens */
@@ -2620,6 +2651,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		gr_enabled = (int)GetPrivateProfileIntA("lobby", "GhostRoom", 1, ini);
 		jf_enabled = (int)GetPrivateProfileIntA("lobby", "JoinFix", 1, ini);
 		lg_enabled = (int)GetPrivateProfileIntA("lobby", "LoginFix", 1, ini);
+		tr_enabled = (int)GetPrivateProfileIntA("display", "TreeFix", 1, ini);
 		lt_enabled = (int)GetPrivateProfileIntA("lobby", "Tags", 1, ini);
 		lr_names = (int)GetPrivateProfileIntA("lobby", "NameTags", 1, ini);
 		si_enabled = (int)GetPrivateProfileIntA("lobby", "PlayerInfo", 1, ini);
@@ -2757,7 +2789,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			        lf_menu_ok ? " or the slot menu's Ban (IRoN)" : !lf_banentry ? "; Ban (IRoN) entry off" : "; Ban (IRoN) entry NOT possible (unexpected code)",
 			        lf_spamkick);
 		if (exe_ok)
-			jf_install(), lg_install(), rc_install();
+			jf_install(), lg_install(), tr_install(), rc_install();
 		if (exe_ok)
 			logline("ghost room clean-up %s", gr_enabled ? "on: a room that Create left behind is left again ([lobby] GhostRoom=1)" : "off ([lobby] GhostRoom=0)");
 	}
@@ -3266,6 +3298,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #include "lobbytag.c"  /* who in the lobby has RoN-Fix, from the same member data */
 #include "lobbyline.c" /* IRoN's lines in a match's message area, on this PC only */
 #include "steaminfo.c" /* each player's Steam level and game counts in the lobby, this PC only (anti-smurf) */
+#include "offmap.c"    /* ways that start off the map: no crash (fix L) */
 #include "gameswitch.c" /* the gameplay pack per match: loaded at session set-up when every player has it */
 #include "lobbyrow.c"  /* the lobby's rows: the IRoN tag behind the names, the ping at the right edge, the rest in the help box, this PC only */
 #include "roomlist.c"  /* the mouse on a room of the online list shows who is in it */

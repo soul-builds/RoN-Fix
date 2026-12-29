@@ -195,6 +195,7 @@ static void test_g3(void)
 #include "ghostroom_tests.c"
 #include "joinfix_tests.c"
 #include "loginfix_tests.c"
+#include "treefix_tests.c"
 #include "reconnect_tests.c"
 #include "soundfix_tests.c"
 #include "uiscale_tests.c"
@@ -210,6 +211,7 @@ static void test_g3(void)
 #include "gameswitch_tests.c"
 #include "replayseek_tests.c"
 #include "exefix_tests.c"
+#include "offmap_tests.c"
 #include "carry_tests.c"
 #include "defaults_tests.c"
 
@@ -234,6 +236,7 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_ghostroom();
 	test_joinfix();
 	test_loginfix();
+	test_treefix();
 	test_reconnect();
 	test_soundfix();
 	test_soundswitch();
@@ -261,6 +264,7 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_exefix();
 	test_exefix_jk();
 	test_exefix_e();
+	test_offmap();
 	test_carry_core();
 	test_carry();
 	test_stage4();
