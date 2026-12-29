@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import worker, { clean, refusal, zeros, guardHolds, sweep } from '../src/index.js';
+import worker, { clean, refusal, zeros, guardHolds, sweep, line } from '../src/index.js';
 import { d1, ai } from './fake.mjs';
 
 const PAGE = 'https://soul-builds.github.io';
@@ -65,6 +65,25 @@ test('links, addresses, numbers and taken names are refused before any model see
   for (const name of ['Soul', 's0ul', 'IRoN', 'Admin', 'Moderator', 'Soul, who makes IRoN']) assert.equal((await post(e, 'hello there', { name })).status, 400, name);
   assert.equal(log.length, 0);
   assert.equal(refusal('Soulmate', 'IRoN 2.5.3 at 1920x1080 on 2026-12-28, ronfix.ini and IRoN-Setup.exe, 400 ms'), null);
+});
+
+test('a missing space after a full stop is no link; addresses still are', () => {
+  for (const text of ["It's fixed.In my game it works", 'Great patch.Me and my friend play daily', 'I like it.To be honest it is great', 'Nice.Online it works too', 'and/or, 2.5.4/2.5.5, 1.5/2']) assert.equal(refusal('Bob', text), null, text);
+  for (const text of ['go to bit.ly/x', 'see t.me/abc', 'youtu.be/abc', 'www.x.in', 'https://x.top', 'Example.COM', 'shop at my-site.net']) assert.ok(refusal('Bob', text), text);
+});
+
+test('one IPv6 line is one person, two lines are two', async () => {
+  assert.equal(line('2001:db8:1:2:3:4:5:6'), line('2001:0DB8:0001:0002::1'));
+  assert.equal(line('2001:db8::1'), line('2001:db8:0:0:ffff::'));
+  assert.notEqual(line('2001:db8:1:2::1'), line('2001:db8:1:3::1'));
+  assert.equal(line('1.2.3.4'), '1.2.3.4');
+  const e = env(), id = (await post(e, 'The new maps are great.')).json.comment.id;
+  const say = (ip) => call(e, '/v1/report', { body: { id }, ip });
+  assert.equal((await say('2001:db8:1:2::1')).status, 200);
+  await say('2001:db8:1:2:9:9:9:9');
+  assert.equal((await shown(e)).length, 1);
+  await say('2001:db8:1:3::1');
+  assert.equal((await shown(e)).length, 0);
 });
 
 test('hidden characters are taken out', () => {

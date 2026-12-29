@@ -45,7 +45,7 @@ export function clean(value, oneLine) {
   return s.trim();
 }
 
-const LINK = /(https?:\/\/|www\.|\b[a-z0-9][a-z0-9-]*\.(com|net|org|io|gg|ru|cn|xyz|top|me|co|info|biz|tv|ly|to|app|dev|site|online|shop|link|in|de|uk|fr|br)\b)/i;
+const LINK = /(https?:\/\/|www\.|\b[a-z0-9][a-z0-9-]*\.(com|net|org|io|gg|ru|cn|xyz|biz|tv|ly|dev|de|uk|fr|br)\b|\.[a-z]{2,}\/\S)/i; // no endings that are words (in, me, to, top ...): "It's fixed.In my game" is no link
 const MAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 const PHONE = /\+\d[\d\s().-]{8,}\d|\b\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b|\b\d{10,}\b/;
 
@@ -68,9 +68,20 @@ async function meta(env, key, make) {
   return (await env.DB.prepare('SELECT v FROM meta WHERE k = ?1').bind(key).first()).v;
 }
 
+// an IPv6 line has billions of addresses: its first half stands for the line
+export function line(ip) {
+  if (!ip.includes(':')) return ip;
+  const [a, b] = ip.toLowerCase().split('::'), head = a ? a.split(':') : [];
+  if (b !== undefined) {
+    const tail = b ? b.split(':') : [];
+    head.push(...Array(Math.max(8 - head.length - tail.length, 0)).fill('0'), ...tail);
+  }
+  return head.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':');
+}
+
 async function who(env, request) {
   const salt = await meta(env, 'salt:' + new Date().toISOString().slice(0, 10), random);
-  return hex(await sha(salt + '|' + (request.headers.get('CF-Connecting-IP') || 'local'))).slice(0, 32);
+  return hex(await sha(salt + '|' + line(request.headers.get('CF-Connecting-IP') || 'local'))).slice(0, 32);
 }
 
 async function sign(env, text) {
