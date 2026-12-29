@@ -106,10 +106,8 @@ static int as_tick(unsigned char *setup, DWORD now)
 	as_sent[as_n % AS_MANY] = now, as_n = as_n + 1 < 2 * AS_MANY ? as_n + 1 : AS_MANY;
 	if (team)
 		as_team_tries++, setup[AS_WAITS_AT + seat - 2] = 1; /* the button's code sends the rows that are marked, and of them what differs */
-	rq_forget();
 	for (int i = 0; i < 5; i++)
-		as_call[i](setup);
-	rq_forget();
+		RQ_GAME(as_call[i](setup));
 	if (as_logged++ < 20)
 		logline("LOBBY a change sent by itself (%s)", team ? "this player's team, after a new team rule" : waits[8] ? "the game's settings" : "a player's");
 	return 1;

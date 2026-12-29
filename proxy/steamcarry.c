@@ -374,7 +374,9 @@ static int sc_env(struct sl_peer *p, const unsigned char *frame, unsigned n)
 	 * gone without a word when both left a match, until core v35; found 2026-12-23 with two copies in one room). */
 	if (!sl_ns || !p->ptr || !sc_listed(sl_ns, p->ptr))
 		return 0;
-	return ((m4)orig_vt[21])(sl_ns, (int)(UINT_PTR)sc_buf, (int)n + 1, (int)(UINT_PTR)p->ptr, 0) & 0xff;
+	int sent;
+	RQ_GAME(sent = ((m4)orig_vt[21])(sl_ns, (int)(UINT_PTR)sc_buf, (int)n + 1, (int)(UINT_PTR)p->ptr, 0) & 0xff);
+	return sent;
 }
 static void sc_resend_all(struct sl_peer *p, DWORD now)
 {

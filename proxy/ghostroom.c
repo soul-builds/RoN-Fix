@@ -160,7 +160,8 @@ static void gr_tick(void *self, DWORD now, void *setup, unsigned flags)
 	logline("LOBBY ghost room: lobby #%d was created %lu ms ago, its room window never opened and the game went back to the "
 	        "browser (joined lobby #%d %lu ms ago): leaving it, as the game's own Leave would",
 	        no, (unsigned long)(now - gr_created_at), back, (unsigned long)(now - gr_join_at));
-	long hr = pf_leave_orig(gr_lobby, &me, NULL); /* w_pf_leave logs nothing here: this is the original */
+	long hr;
+	RQ_GAME(hr = pf_leave_orig(gr_lobby, &me, NULL)); /* w_pf_leave logs nothing here: this is the original */
 	logline("LOBBY ghost room: PlayFab leave of lobby #%d -> %08lx; closing its network (P2PCloseAll)", no, hr);
-	((gr_close_fn)close)(svc);
+	RQ_GAME(((gr_close_fn)close)(svc));
 }

@@ -316,7 +316,7 @@ static void ir_send(DWORD now)
 	if (tries++)
 		logline("IRON ROOMS: the room does not say yet that it is %s: sent again (%d)", ir_on ? "for IRoN players only" : "open to everybody", tries);
 	*(unsigned *)(conn + ML_CONN_SENT) = ~seed;
-	ml_send();
+	RQ_GAME(ml_send());
 }
 /* the game's own Boot for the slot of the player with this id, as if the host had chosen it; 0 = no slot, or no such call */
 static int ir_boot(const char *id)
@@ -327,7 +327,7 @@ static int ir_boot(const char *id)
 	for (int i = 0; i < 8; i++)
 		if (slots[i].a[0] && !lstrcmpiA(slots[i].a, id)) {
 			if (slots[i].v[4] != 7)
-				lf_cmd_orig(setup, i, 7);
+				RQ_GAME(lf_cmd_orig(setup, i, 7));
 			return 1;
 		}
 	return 0;
@@ -408,7 +408,7 @@ static void ir_tick(DWORD now)
 	if (safe_read(ir_box + 0x284, &st, 1) && (st & 1) != on)
 		ir_box[0x284] = (unsigned char)((st & 0xfe) | on);
 	if (nk_enable && grey != ir_greyed)
-		nk_enable(ir_box, !grey);
+		RQ_GAME(nk_enable(ir_box, !grey));
 	ir_greyed = grey;
 }
 static int ir_help(int control, char (*lines)[120], int max)

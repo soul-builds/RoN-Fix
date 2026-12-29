@@ -264,7 +264,7 @@ static void nk_send(unsigned char *conn)
 	if (tries >= 5)
 		return;
 	tries++;
-	ml_send();
+	RQ_GAME(ml_send());
 	safe_read(conn + NK_CONN_BOXES_SENT, &sent, 4);
 	logline((now ^ sent) & NK_BITS ? "NUKES the switches could NOT be sent (try %d)" : "NUKES the switches sent to the other players", tries);
 }
@@ -337,7 +337,7 @@ static void nk_tick(void)
 		if (safe_read(nk_box[i] + 0x284, &st, 1) && (st & 1) != on)
 			nk_box[i][0x284] = (unsigned char)((st & 0xfe) | on);
 		if (nk_enable && grey != nk_greyed)
-			nk_enable(nk_box[i], !grey);
+			RQ_GAME(nk_enable(nk_box[i], !grey));
 	}
 	nk_greyed = grey;
 }

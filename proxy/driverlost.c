@@ -90,12 +90,10 @@ static int dl_lost(void)
 	long hr = ((dl_reason_fn)(*(void ***)dev)[DL_DEV_REASON])(dev);
 	if (hr == 0)
 		return 0;
-	static volatile LONG muting; /* the game may load pictures on a thread of its own */
-	while (InterlockedExchange(&muting, 1))
-		Sleep(0);
+	dl_lock(); /* the game may load pictures on a thread of its own */
 	dl_mute(sys); /* first: whoever sees the device as gone finds everything answering */
 	dl_dead = dev;
-	InterlockedExchange(&muting, 0);
+	dl_unlock();
 	logline("graphics driver restart: the graphics device is gone (0x%08lx). The game goes on without drawing; no error box", (unsigned long)hr);
 	if (!InterlockedExchange(&dl_told, 1))
 		dl_tell();

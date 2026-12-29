@@ -273,7 +273,7 @@ static void ml_gstr(const WCHAR *text)
 static void ml_add_row(unsigned char *combo, const WCHAR *text, int value)
 {
 	ml_gstr(text);
-	lf_add(combo, ml_gs, value, lf_colors[0], lf_colors[1], lf_colors[2], lf_colors[0], lf_colors[1], lf_colors[2], 0, 0);
+	RQ_GAME(lf_add(combo, ml_gs, value, lf_colors[0], lf_colors[1], lf_colors[2], lf_colors[0], lf_colors[1], lf_colors[2], 0, 0));
 }
 static void ml_grey(unsigned char *e, int grey)
 {
@@ -425,7 +425,7 @@ static void ml_pool_fill(unsigned char *pool, int active)
 {
 	if (!ml_clear)
 		return;
-	ml_clear(pool);
+	RQ_GAME(ml_clear(pool));
 	ml_add_row(pool, ml_sum_text, ML_SUM);
 	for (int m = ML_FIRST; m <= ML_NEWLAST; m++)
 		if (ml_listable() >> m & 1)
@@ -534,9 +534,9 @@ static int ml_show(unsigned char *pool, int want)
 	if (!pool || !safe_read(pool, &vt, 4) || !vt || !safe_read(pool + 8, &f, 4) || (int)(f & 1) == !!want)
 		return 0;
 	if (want)
-		((ml_show_vfn)vt[0x18 / 4])(pool, 0);
+		RQ_GAME(((ml_show_vfn)vt[0x18 / 4])(pool, 0));
 	else
-		((ml_hide_vfn)vt[0x1c / 4])(pool);
+		RQ_GAME(((ml_hide_vfn)vt[0x1c / 4])(pool));
 	return 1;
 }
 
@@ -705,7 +705,7 @@ static void ml_resend(unsigned char *conn)
 	*(unsigned *)(conn + ML_CONN_SENT) = ~v[0]; /* +0xC81 and +0x2BA: the seed; +0xC85 and +0x2BE: the check boxes */
 	*(unsigned *)(conn + ML_CONN_SENT + 4) = ~v[1];
 	if (ml_send)
-		ml_send();
+		RQ_GAME(ml_send());
 	logline("MAPS the lobby service refused an update: the room's seed and check boxes sent again (%d)", ml_again);
 }
 static void ml_send_seed(unsigned char *conn)
@@ -720,7 +720,7 @@ static void ml_send_seed(unsigned char *conn)
 	if (tries >= 5)
 		return;
 	tries++;
-	ml_send();
+	RQ_GAME(ml_send());
 	safe_read(conn + ML_CONN_SENT, &sent, 4);
 	if (logged < 30 || sent != seed)
 		logged++, logline(sent == seed ? "MAPS the room's seed sent to the other players" : "MAPS the room's seed could NOT be sent (try %d)", tries);
@@ -760,7 +760,7 @@ static void ml_tick(void *self)
 		ml_guest(setup, style);
 	if (!host || !style) {
 		if (ml_pool && ml_show(ml_pool, 0) && ml_rowpatch && ml_relayout) /* not the host (any more) */
-			ml_relayout(setup, 0, 0);
+			RQ_GAME(ml_relayout(setup, 0, 0));
 		return;
 	}
 	int new_ok = nm_ready && (single ? gs_solo && gs_rules_ready : nm_everyone);
@@ -785,7 +785,7 @@ static void ml_tick(void *self)
 		else if (ml_pool_reopen && ++ml_pool_up >= 2) {
 			ml_pool_reopen = 0;
 			if (active && ml_open_list && ml_shown(ml_pool) && !td_countdown())
-				ml_open_list(ml_pool, 0, 0);
+				RQ_GAME(ml_open_list(ml_pool, 0, 0));
 		}
 		/* shown only while the Map Pool is chosen (the layout file's visible="0" does not hide it: live 2026-12-20); a
 		 * change, or a window just opened (laid out before the Pool was found), is laid out at once: the game's layout
@@ -795,7 +795,7 @@ static void ml_tick(void *self)
 			int changed = ml_show(ml_pool, want);
 			if ((changed || ml_need_layout) && ml_rowpatch && ml_relayout) {
 				ml_need_layout = 0;
-				ml_relayout(setup, 0, 0);
+				RQ_GAME(ml_relayout(setup, 0, 0));
 				static int shown_logged;
 				if (changed && shown_logged++ < 6)
 					logline("MAPS the Pool dropdown %s", want ? "shown right below Map Style" : "hidden");

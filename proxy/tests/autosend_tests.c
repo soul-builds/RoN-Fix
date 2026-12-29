@@ -22,6 +22,14 @@ static volatile unsigned *lt_queue;
 static void *lt_who;
 static void THISCALL lt_join(void *g) { lt_joined++, lt_who = g, lt_queue[4] += lt_adds; }
 
+static unsigned char *rqt_mem;
+static int rqt_inside; /* 1 = the memory was still readable at the start of the call and its answer not kept, 2 = and not once it was freed */
+static void rqt_game(void)
+{
+	rqt_inside = !rq_thread && readable(rqt_mem, 16) && !rq_n;
+	VirtualFree(rqt_mem, 0, MEM_RELEASE);
+	rqt_inside += rqt_inside && !readable(rqt_mem, 16);
+}
 static void autosend_tests(void)
 {
 	static unsigned char setup[0x3400], combo[0x2a0], peer[2][0x40];
@@ -211,6 +219,20 @@ static void autosend_tests(void)
 	int after = !rq_n && !rq_thread;
 	check(plain && kept && gone && no_wrap, "readable: in a pass of the lobby an answer is kept, a no never, and forgotten when told");
 	check(again && stale && after, "readable: a kept answer is gone after a moment and at the end of the pass");
+	/* 6. a call into the game that frees the memory an answer was about (an outside review, 2026-12-29) */
+	rqt_mem = VirtualAlloc(0, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	rq_pass(1);
+	kept = readable(rqt_mem, 16) && rq_n == 1;
+	RQ_GAME(rqt_game());
+	check(kept && rqt_inside == 2 && !readable(rqt_mem, 16), "readable: what the game frees in a call is not readable any more, neither in the call nor after it");
+	check(rq_thread == GetCurrentThreadId() && readable(&rqt_inside, 4) && rq_n == 1, "readable: after the call the pass goes on keeping");
+	rq_thread = GetCurrentThreadId() ^ 4;
+	rq_n = 1;
+	RQ_GAME(rqt_inside = 0);
+	check(rq_thread == (GetCurrentThreadId() ^ 4) && rq_n == 1 && !rqt_inside, "readable: a call on another thread leaves the pass alone");
+	rq_pass(0);
+	RQ_GAME(rqt_inside = 7);
+	check(!rq_thread && !rq_n && rqt_inside == 7, "readable: outside a pass a call is only a call");
 
 	exe_base = save_base, exe_ok = save_ok, td_frozen = save_frozen;
 	as_on = as_n = 0, as_quiet_until = 0, lq_queue = 0, lq_last = 0, lq_skip = 0, lq_logged = 0, as_logged = 0, as_kept = 0, as_team_since = 0, as_team_tries = 0;

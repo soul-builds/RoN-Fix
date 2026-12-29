@@ -121,12 +121,12 @@
  *        (driverlost.c, driverlost_d3d.c; [display] DriverRestart=1).
  *        Three faults of the game with orders (smallfixes.c), each on this PC alone: after an order that did not fit into the turn the next
  *        one moves the right units ([match] GroupOrders=1), a unit that finds no way at all stops instead of crashing the game ([match]
- *        NoWayCrash=1), and a gather order no longer takes a rally point on one PC only ([match] GatherPoint=1).
+ *        NoWayCrash=1), and, in but off, a gather order no longer takes a rally point on one PC only ([match] GatherPoint=0).
  *        A version that crashes the game right after three starts in a row stays out of the next one, so that a repaired one can come (safestart.c;
  *        [startup] SafeStart=1).
- *        A dropped player leaves at the same turn on every PC when everybody has this version (dropturn.c; [match] DropTurn=1; gameplay fixes 8).
  *        Problem reports from the main menu and the app (reportmenu.c, report_on.h; [report] Enabled=1); for them the log also has each match's
  *        settings, a line a minute on how the game runs, and where it stops or crashes (runwatch.c; [telemetry] Run=1).
+ *        In, but off: a dropped player leaves at the same turn on every PC (dropturn.c; [match] DropTurn=0; gameplay fixes 7 with it).
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -1438,6 +1438,23 @@ static LONGLONG rq_until;
 static DWORD rq_thread; /* the thread whose pass is running, 0 = none */
 static void rq_forget(void) { rq_n = rq_next = 0; } /* before anything in the pass that may free memory */
 static void rq_pass(int on) { rq_forget(), rq_until = 0, rq_thread = on ? GetCurrentThreadId() : 0; }
+/* Around every call out of the pass that changes something in the game or in PlayFab: it may free the memory an answer was about. During the call nothing
+ * is kept (IRoN's own hooks run inside it, and between two of them the game goes on), and after it every question is asked anew.
+ * tools/passcalls.py finds the calls a pass can reach that have not got it. */
+static DWORD rq_out(void)
+{
+	DWORD was = rq_thread;
+	if (was != GetCurrentThreadId())
+		return 0; /* no pass, or another thread's */
+	rq_thread = 0;
+	return was;
+}
+static void rq_in(DWORD was)
+{
+	if (was)
+		rq_forget(), rq_thread = was;
+}
+#define RQ_GAME(call) do { DWORD rq_was = rq_out(); call; rq_in(rq_was); } while (0)
 static int readable(const void *p, int n)
 {
 	static LONGLONG per_ms;
@@ -2791,7 +2808,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		av_seconds = (int)GetPrivateProfileIntA("match", "AutoVoteSeconds", 10, ini);
 		rc_enabled = RC_SHIPPED && GetPrivateProfileIntA("match", "Reconnect", 1, ini);
 		of_enabled = (int)GetPrivateProfileIntA("match", "DropPackages", 1, ini);
-		dt_enabled = (int)GetPrivateProfileIntA("match", "DropTurn", 1, ini);
+		dt_enabled = (int)GetPrivateProfileIntA("match", "DropTurn", 0, ini); /* 0 until the matches between copies have passed */
 		td_host_wants = (int)GetPrivateProfileIntA("netfix", "ShortDelay", 1, ini);
 		td_min = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMin", 200, ini);
 		td_max = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMax", 300, ini);

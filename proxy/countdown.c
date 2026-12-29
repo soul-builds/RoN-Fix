@@ -191,7 +191,7 @@ static int cg_hold(unsigned char *setup, unsigned char *table)
 		same = 0, cg_backs++;
 		*(int *)(setup + CG_LOOK) = 1;
 		if (cg_mine(now[i].a))
-			cg_push(table, (unsigned)i, 0);
+			RQ_GAME(cg_push(table, (unsigned)i, 0));
 		logline("LOBBY the others start with the room as it was in the countdown: what %s chose later is taken back", slot_who(now[i].a, now[i].b));
 	}
 	return same;
@@ -227,7 +227,7 @@ static void cg_follow(unsigned char *setup, unsigned char *table, DWORD now)
 	for (int k = 0; k < n; k++)
 		table[late[k] * SLOT_SIZE + CG_READY] = 1;
 	if (mine >= 0)
-		cg_push(table, (unsigned)mine, 0);
+		RQ_GAME(cg_push(table, (unsigned)mine, 0));
 	*(int *)(setup + CG_LOOK) = 1;
 	logline("LOBBY the others have started, this PC had not (%s \"not ready\"): it follows", mine >= 0 ? "its own slot said" : "another player's slot said");
 }
@@ -268,7 +268,7 @@ static void cg_tick(void *self, void *setup, int opened_now, DWORD now)
 		const struct cg_man *m = cg_gone(table, &how);
 		if (m) {
 			table[CG_READY] = 1;
-			cg_push(table, 0, 0);
+			RQ_GAME(cg_push(table, 0, 0));
 			*(int *)((char *)setup + CG_LOOK) = 1;
 			logline("LOBBY start called off, %d s before the match: %s %s during the countdown", CG_GO - b, m->name, how);
 		}

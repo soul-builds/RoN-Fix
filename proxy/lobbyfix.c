@@ -672,7 +672,7 @@ static void lf_menu_tick(void *self)
 			*(unsigned short *)(lf_gs + 4) = n, *(unsigned short *)(lf_gs + 6) = 0, *(unsigned short *)(lf_gs + 8) = n;
 			lf_gs[10] = 1, lf_gs[11] = sflag;
 			*(DWORD *)(lf_gs + 12) = 0, *(DWORD *)(lf_gs + 16) = 0;
-			lf_add(combo, lf_gs, LF_BAN_VALUE, lf_colors[0], lf_colors[1], lf_colors[2], lf_colors[0], lf_colors[1], lf_colors[2], 0, 0);
+			RQ_GAME(lf_add(combo, lf_gs, LF_BAN_VALUE, lf_colors[0], lf_colors[1], lf_colors[2], lf_colors[0], lf_colors[1], lf_colors[2], 0, 0));
 			if (!(ours = lf_entry(combo, LF_BAN_VALUE)))
 				continue;
 		}
@@ -846,7 +846,9 @@ static void lf_tick(void *self, DWORD now)
 		lf_strcpy(kid, q->id, 24);
 		struct lf_out *o = q->ban ? lf_out_new(q->id) : 0;
 		int block = o && o->n >= LF_FREE_KICKS;
-		long hr = pf_remove_orig ? pf_remove_orig(lf_game_lobby, &key, block, NULL) : -1;
+		long hr = -1;
+		if (pf_remove_orig)
+			RQ_GAME(hr = pf_remove_orig(lf_game_lobby, &key, block, NULL));
 		if (!o)
 			logline("LOBBY KICK %s (%s): removed from the PlayFab lobby, free to join again -> %08lx", q->name, q->why, hr);
 		else

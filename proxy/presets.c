@@ -317,7 +317,7 @@ static int pr_apply(unsigned char *setup, const struct pr_preset *p, int *passes
 			DWORD ef = 0;
 			if (!(e = lf_entry(c, want)) || !safe_read(e + 0x38, &ef, 4) || (ef & 4))
 				continue;
-			pr_pick(setup, id, want);
+			RQ_GAME(pr_pick(setup, id, want));
 			changed++;
 		}
 		for (int k = 1; k < PR_NCHECK; k++) {
@@ -325,7 +325,7 @@ static int pr_apply(unsigned char *setup, const struct pr_preset *p, int *passes
 			if (!(p->chk_has >> k & 1) || (toggled >> k & 1) || !safe_read(setup + PR_CHECK_AT(k), &c, 4) || !pr_live(c) ||
 			    !safe_read(c + 0x284, &st, 1) || (st & 1) == (p->chk_on >> k & 1))
 				continue;
-			pr_toggle(setup, k);
+			RQ_GAME(pr_toggle(setup, k));
 			toggled |= 1u << k;
 			changed++;
 		}
@@ -333,7 +333,7 @@ static int pr_apply(unsigned char *setup, const struct pr_preset *p, int *passes
 		if (!changed)
 			break;
 		if (ml_relayout)
-			ml_relayout(setup, 0, 0); /* the game's settings sync: what is greyed or shown now */
+			RQ_GAME(ml_relayout(setup, 0, 0)); /* the game's settings sync: what is greyed or shown now */
 	}
 	*passes = pass;
 	return total;
@@ -389,7 +389,7 @@ static void pr_fill(unsigned char *combo, int has_box)
 		wsprintfW(pr_save_text, L"Save these settings as \"Preset %d\"", pr_n + 1);
 	if (pr_match >= 0)
 		pr_quote(pr_del_text, L"Delete ", pr_list[pr_match].name, L"");
-	ml_clear(combo);
+	RQ_GAME(ml_clear(combo));
 	ml_add_row(combo, pr_sum_text, PR_SUM);
 	for (int k = 0; k < pr_n; k++)
 		ml_add_row(combo, pr_list[k].name, PR_ROW + k);
@@ -413,7 +413,7 @@ static int pb_fill(unsigned char *combo)
 	if (all < 0)
 		return 0;
 	pb_n = lf_nrows;
-	ml_clear(combo);
+	RQ_GAME(ml_clear(combo));
 	if (all)
 		wsprintfW(t, L"Banned (%d)", all);
 	else
@@ -703,7 +703,7 @@ static void pr_tick(void *self)
 		pr_label = pr_find ? pr_find(setup, PR_LABEL_ID) : 0;
 		pr_bans = pr_find ? pr_find(setup, PR_BANS_ID) : 0;
 		if (pr_label && ml_clear) /* no row: its title drawn, no arrow, nothing to open (the game takes no empty row) */
-			ml_clear(pr_label);
+			RQ_GAME(ml_clear(pr_label));
 		int eid = 0;
 		pr_name_ok = pr_edit && safe_read(pr_edit + 0x0c, &eid, 4) && eid == PR_NAME_ID;
 		static int logged;
@@ -737,7 +737,7 @@ static void pr_tick(void *self)
 		pr_box_front(setup);
 		if ((changed || pr_need_layout) && ml_relayout) {
 			pr_need_layout = 0;
-			ml_relayout(setup, 0, 0);
+			RQ_GAME(ml_relayout(setup, 0, 0));
 			static int shown_logged;
 			if (changed && shown_logged++ < 6)
 				logline("PRESETS the Preset dropdown%s %s", pr_name_ok ? " and the name box" : "", want ? "shown after the lower options" : "hidden");

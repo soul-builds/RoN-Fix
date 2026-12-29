@@ -1108,19 +1108,19 @@ static void test_gamerules(void)
 	check(e1 && e2 && e3 && e4 && e5 && e6, "newmaps: agreed on only when every player has the same maps and the fixes");
 	gs_t_lobby(R1, R1);
 
-	/* 3c. [match] DropTurn=1 (dropturn.c): other rules, 8, which are never mixed with these */
-	static const char R8[] = "25:1.3.1::r8";
+	/* 3c. [match] DropTurn=1 (dropturn.c): other rules, 7, which are never mixed with these */
+	static const char R7[] = "25:1.3.1::r7";
 	dt_ready = 1, gs_tag();
-	int q0 = !lstrcmpA(lt_val, "24:1.2::r8");
-	gs_t_lobby(R8, R1);
-	int q1 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 8 (or has not said so yet)");
-	gs_t_lobby(R8, R8);
+	int q0 = !lstrcmpA(lt_val, "24:1.2::r7");
+	gs_t_lobby(R7, R1);
+	int q1 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG && !lstrcmpA(why, "BBBB2222BBBB2222 has no IRoN gameplay fixes 7 (or has not said so yet)");
+	gs_t_lobby(R7, R7);
 	int q2 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_RULES;
 	dt_ready = 0, gs_tag();
 	int q3 = !lstrcmpA(lt_val, "24:1.2::r5") && gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG;
-	gs_t_lobby(R1, R8);
+	gs_t_lobby(R1, R7);
 	int q4 = gs_decide((void *)0x9000, why, sizeof why) == GS_M_ORIG;
-	check(q0 && q1 && q2 && q3 && q4, "drop turn: a PC with it says rules 8; a room where one player has it and another has not plays the original game");
+	check(q0 && q1 && q2 && q3 && q4, "drop turn: a PC with it says rules 7; a room where one player has it and another has not plays the original game");
 	gs_t_lobby(R1, R1);
 
 	/* 4. in the lobby, and the match's set-up */
@@ -1320,26 +1320,26 @@ static __attribute__((noinline)) void test_gamerec(void)
 	if (t)
 		HeapFree(GetProcessHeap(), 0, t);
 	/* a note from another IRoN's fixes, and a recording noted twice (the last note counts) */
-	static const char more[] = "rules 2\told one.rcx\r\nrules 3\t2.3's.rcx\r\nrules 4\t2.5's.rcx\r\nrules 4 m3\t2.5's map.rcx\r\nrules 6\ttest.rcx\r\nrules 9\tlater.rcx\r\npack 1\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n";
+	static const char more[] = "rules 2\told one.rcx\r\nrules 3\t2.3's.rcx\r\nrules 4\t2.5's.rcx\r\nrules 4 m3\t2.5's map.rcx\r\nrules 6\ttest.rcx\r\nrules 8\tlater.rcx\r\npack 1\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\noriginal\tplayback - 2026-12-14 21.00.00 (sunday).rcx\r\n";
 	HANDLE f = CreateFileA(gs_rec_index, FILE_APPEND_DATA, 0, NULL, OPEN_ALWAYS, 0, NULL);
 	DWORD w;
 	WriteFile(f, more, sizeof more - 1, &w, NULL), CloseHandle(f);
 	WCHAR b1[MAX_PATH], b2[MAX_PATH];
 	gs_rec_base(r1, b1, MAX_PATH), gs_rec_base(r2, b2, MAX_PATH);
-	/* a match with the drop's turn (rules 8): noted so; played back by a PC with it and by one without, always with O1-O3, as those noted 5 are */
+	/* a match with the drop's turn (rules 7): noted so; played back by a PC with it and by one without, always with O1-O3, as those noted 5 are */
 	static WCHAR r7[] = L"C:\\x\\Playback - seven.rcx";
 	int d6 = 1;
 	dt_ready = 1, gs_loaded = GS_M_RULES;
 	sp[1] = (DWORD)r7, sp[2] = GENERIC_WRITE;
 	gs_rec_cf(sp);
 	t = (char *)uis_read_file(gs_rec_index, &n);
-	d6 = t && has(t, "rules 8\tplayback - seven.rcx\r\n");
+	d6 = t && has(t, "rules 7\tplayback - seven.rcx\r\n");
 	if (t)
 		HeapFree(GetProcessHeap(), 0, t);
 	for (int i = 0; i < 2; i++, dt_ready = 0)
 		d6 = d6 && gs_rec_mode(L"playback - seven.rcx") == GS_M_RULES && gs_rec_fixes >= GS_RULES && gs_rec_mode(b1) == GS_M_RULES && gs_rec_mode(L"2.3's.rcx") == GS_M_RULES &&
 		     gs_rec_mode(L"old one.rcx") == -2;
-	check(d6, "drop turn: its recordings are noted with rules 8 and play back with the fixes on any PC that has them; those noted 3 and 4 still do");
+	check(d6, "drop turn: its recordings are noted with rules 7 and play back with the fixes on any PC that has them; those noted 3 and 4 still do");
 	int m1 = gs_rec_mode(b1) == GS_M_RULES && gs_rec_mode(b2) == GS_M_ORIG && gs_rec_mode(L"old one.rcx") == -2 && gs_rec_mode(L"2.3's.rcx") == GS_M_RULES && gs_rec_mode(L"unknown.rcx") == -1;
 	/* 3 and 4 are the same fixes without O1-O3 (offmap.c): the number is kept, so that their playback goes without them */
 	int m2 = gs_rec_mode(L"2.3's.rcx") == GS_M_RULES && gs_rec_fixes == 3 && gs_rec_mode(L"2.5's.rcx") == GS_M_RULES && gs_rec_fixes == 4 &&

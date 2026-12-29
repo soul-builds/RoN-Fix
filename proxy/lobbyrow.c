@@ -114,14 +114,16 @@ static int lr_read(const void *ref, WCHAR *out, int cap)
 }
 static void *lr_assign(void *dst, const void *src)
 {
-	return ((assign_fn)lr_assign_orig)(dst, (void *)src);
+	void *r;
+	RQ_GAME(r = ((assign_fn)lr_assign_orig)(dst, (void *)src));
+	return r;
 }
 static void lr_put(void *dst, const WCHAR *text)
 {
 	unsigned char ref[LS_REF_SIZE];
-	ls_ctor(ref, text, 0); /* our reference; the entry takes its own */
+	RQ_GAME(ls_ctor(ref, text, 0)); /* our reference; the entry takes its own */
 	lr_assign(dst, ref);
-	ls_free(ref);
+	RQ_GAME(ls_free(ref));
 }
 
 static int lr_is_self(const char *id, const unsigned char *peer)

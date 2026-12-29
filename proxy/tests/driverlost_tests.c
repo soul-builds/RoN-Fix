@@ -113,6 +113,54 @@ static void dt_make(void)
 	*(void **)(dt_d3d + DL_VT + DL_VT_BEGIN) = dt_d3d + DL_BEGIN;
 }
 
+/* two threads in dl_watch at the same moment, on tables that are read-only as Direct3D's are (an outside review, 2026-12-29) */
+static volatile LONG dw_go, dw_in;
+static unsigned long __stdcall dw_thread(void *sys)
+{
+	for (LONG round = 1; round <= 60; round++) {
+		while (dw_go < round)
+			;
+		dl_watch(sys);
+		InterlockedIncrement(&dw_in);
+	}
+	return 0;
+}
+static void test_driverlost_threads(void)
+{
+	int n = DL_DEV_SLOTS > DL_CTX_SLOTS ? DL_DEV_SLOTS : DL_CTX_SLOTS, bad = 0, open = 0;
+	void **dev_vt = VirtualAlloc(0, n * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE), **ctx_vt = VirtualAlloc(0, n * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	void **dev = dev_vt, **ctx = ctx_vt;
+	DWORD old;
+	zero(dt_sys, sizeof dt_sys);
+	*(void **)(dt_sys + DL_SYS_DEVICE) = &dev, *(void **)(dt_sys + DL_SYS_CONTEXT) = &ctx;
+	dw_go = dw_in = 0;
+	HANDLE t = CreateThread(0, 0, dw_thread, dt_sys, 0, 0);
+	for (LONG round = 1; t && round <= 60; round++) {
+		VirtualProtect(dev_vt, n * 4, PAGE_READWRITE, &old), VirtualProtect(ctx_vt, n * 4, PAGE_READWRITE, &old);
+		for (int i = 0; i < n; i++)
+			dev_vt[i] = (void *)dt_create, ctx_vt[i] = (void *)dt_map;
+		VirtualProtect(dev_vt, n * 4, PAGE_READONLY, &old), VirtualProtect(ctx_vt, n * 4, PAGE_READONLY, &old);
+		dl_dev = dl_ctx = 0, dl_morig = 0;
+		zero(dl_dorig, sizeof dl_dorig);
+		dw_go = round; /* the other one starts now, and so does this one */
+		dl_watch(dt_sys);
+		while (dw_in < round)
+			Sleep(0);
+		for (int i = 3; i < DL_DEV_SLOTS; i++)
+			bad += dl_creates[i] ? dev_vt[i] != dl_creates[i] || dl_dorig[i] != (void *)dt_create : dev_vt[i] != (void *)dt_create;
+		bad += ctx_vt[DL_CTX_MAP] != (void *)dl_map || dl_morig != (void *)dt_map || dl_busy;
+		MEMORY_BASIC_INFORMATION mi;
+		open += VirtualQuery(dev_vt, &mi, sizeof mi) && mi.Protect != PAGE_READONLY;
+		open += VirtualQuery(ctx_vt, &mi, sizeof mi) && mi.Protect != PAGE_READONLY;
+	}
+	if (t)
+		WaitForSingleObject(t, INFINITE), CloseHandle(t);
+	dt_check("driver restart: two threads at the first frame: the originals are the card's, never IRoN's own", t && !bad);
+	dt_check("driver restart: two threads at the first frame: the tables are read-only again", t && !open);
+	dl_dev = dl_ctx = 0, dl_morig = 0;
+	VirtualFree(dev_vt, 0, MEM_RELEASE), VirtualFree(ctx_vt, 0, MEM_RELEASE);
+}
+
 static void test_driverlost(void)
 {
 	dt_check("driver restart: the slots are where d3d11.h puts them",
@@ -272,6 +320,7 @@ static void test_driverlost(void)
 
 	dl_d3d = 0, dl_dead = 0, dl_told = 0, dl_quit = 0, dl_on = 0, dl_need_d3d = 0, dl_dev = dl_ctx = dl_sc = 0;
 	dl_tell = dl_tell_default, dl_end = dl_end_default;
+	test_driverlost_threads();
 }
 
 #undef DT_ARGS

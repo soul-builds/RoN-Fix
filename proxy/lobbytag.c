@@ -373,7 +373,7 @@ static void lt_early(DWORD now)
 	int no_team = team == 0xff && safe_read(conn + slot * LT_SLOT + LT_TEAM, sent_team, 1);
 	lt_early_at = now ? now : 1, lt_early_tries++;
 	*sent = (unsigned char)~ready;
-	lt_push(conn, (unsigned)slot, 0);
+	RQ_GAME(lt_push(conn, (unsigned)slot, 0));
 	if (*sent == (unsigned char)~ready)
 		*sent = was; /* nothing was sent */
 	if (no_team)

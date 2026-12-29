@@ -450,14 +450,25 @@ static long __stdcall dl_resize(void *s, void *n, void *w, void *h, void *f, voi
 	return 0;
 }
 
-/* one entry of an object's table; the old one is kept the first time */
+/* The tables are changed by one thread at a time: the first frame and a picture's error on another thread can both be in dl_watch (2026-12-29, an outside
+ * review). Two at once could take IRoN's own function for the original, which would then call itself for ever, or write while the other
+ * has just made the page read-only again. Whoever holds it asks nothing that takes it again. */
+static volatile LONG dl_busy;
+static void dl_lock(void)
+{
+	while (InterlockedExchange(&dl_busy, 1))
+		Sleep(0);
+}
+static void dl_unlock(void) { InterlockedExchange(&dl_busy, 0); }
+
+/* one entry of an object's table; the old one is kept the first time. Read once: what is compared is what is kept */
 static void dl_slot(void *obj, int i, void *fn, void **old)
 {
-	void **slot = *(void ***)obj + i;
-	if (*slot == fn)
+	void **slot = *(void ***)obj + i, *was = *(void *volatile *)slot;
+	if (was == fn)
 		return;
 	if (old)
-		*old = *slot;
+		*old = was;
 	write_code((unsigned char *)slot, (const unsigned char *)&fn, 4);
 }
 
@@ -467,12 +478,18 @@ static void dl_watch(unsigned char *sys)
 	void *dev = *(void **)(sys + DL_SYS_DEVICE), *ctx = *(void **)(sys + DL_SYS_CONTEXT);
 	if (!dev || !ctx || (dev == dl_dev && ctx == dl_ctx))
 		return;
+	dl_lock();
+	if (dev == dl_dev && ctx == dl_ctx) { /* the other thread has done it */
+		dl_unlock();
+		return;
+	}
 	for (int i = 3; i < DL_DEV_SLOTS; i++)
 		if (dl_creates[i])
 			dl_slot(dev, i, dl_creates[i], &dl_dorig[i]);
 	dl_dev = dev; /* after the originals: a thunk called in between passes through */
 	dl_slot(ctx, DL_CTX_MAP, (void *)dl_map, &dl_morig);
 	dl_ctx = ctx;
+	dl_unlock();
 	/* the tests make these answer as a removed device does */
 	logline("graphics driver restart: watching the device (CreateBuffer=%p CreateTexture2D=%p CreateShaderResourceView=%p "
 	        "CreateRenderTargetView=%p CreateDepthStencilView=%p Map=%p)",
