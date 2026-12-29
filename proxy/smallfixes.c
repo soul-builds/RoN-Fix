@@ -8,7 +8,7 @@
  *    before" although nobody has heard of them: the units of the order before obey. Now a group that was not sent is not written down, and the next click
  *    names its units in full. The order that did not fit stays lost, as in the game. Only what this PC sends changes, and any game can send it.
  *
- * 2. A rally point that only one PC takes away (IRON-38; [match] GatherPoint, 0 until it has been played in copies). "Gather" to chosen cities (Group::action_city_gather 0x701780) runs on every PC
+ * 2. A rally point that only one PC takes away (IRON-38; [match] GatherPoint=1). "Gather" to chosen cities (Group::action_city_gather 0x701780) runs on every PC
  *    and does something with the finished cities of the group only. But when no city has a building of the wanted kind, the PC of the player who gave the
  *    order also takes the rally point from the LAST building of the group (0x701ADB), whatever it is: a barracks chosen with the city has its rally point on
  *    every PC but one, and the match goes out of sync. Now the order names only the finished cities, as if the player had chosen just these: the last one is
@@ -144,7 +144,7 @@ static void sf_init(const char *inipath)
 {
 	static const struct { const char *key; int def, (*install)(void); const char *what; } f[] = {
 		{ "GroupOrders", 1, sf_install_lost, "after an order that did not fit into the turn the next one names its units again" },
-		{ "GatherPoint", 0, sf_install_gather, "a gather order names only the finished cities, so it takes no rally point on this PC alone" },
+		{ "GatherPoint", 1, sf_install_gather, "a gather order names only the finished cities, so it takes no rally point on this PC alone" },
 		{ "NoWayCrash", 1, sf_install_noway, "a unit that finds no way at all stops instead of crashing the game" },
 	};
 	for (int i = 0; i < 3; i++) {
