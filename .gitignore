@@ -10,3 +10,6 @@ setup/tests/*.dll
 # log service
 logserver/node_modules/
 logserver/.wrangler/
+
+# comment server
+comments/.wrangler/

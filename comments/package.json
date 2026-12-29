@@ -1,0 +1,9 @@
+{
+  "name": "iron-comments",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/comments.test.mjs",
+    "serve": "node test/serve.mjs"
+  }
+}

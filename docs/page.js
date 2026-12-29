@@ -1,4 +1,4 @@
-/* The IRoN page's script: folding on phones, the list of fixed bugs, the before/after sliders, the start-order rings, "send the link to your PC",
+/* The IRoN pages' script: links from before the page was split, folding on phones, the list of fixed bugs, the before/after sliders, the start-order rings, "send the link to your PC",
  * and from GitHub's API the version on the download button and the test box. The page reads fine without it. No libraries, no trackers. */
 (function () {
   'use strict';
@@ -7,6 +7,20 @@
   var all = function (s, r) { return [].slice.call((r || document).querySelectorAll(s)); };
   var wantTest = location.hash === '#test';
   var phone = matchMedia('(max-width: 700px)');
+
+  /* links made when everything was one page: the start page sends them on to the page that has the place now */
+  var MOVED = {
+    features: 'features lobby matches fair looks mark ban who nukes presets also-lobby also-match also-looks more-maps vote delay steam nations starts damage merchant interface sharper options art taunts replay-bar replays',
+    maps: 'maps map-pool',
+    fixes: 'bugs stable crashes own b-crash b-freeze b-sync b-lobby b-rules b-picture b-replay',
+    install: 'install cbp unsigned undo trust help'
+  };
+  var here = location.hash.slice(1);
+  if (here && !$(here)) {
+    for (var to in MOVED) {
+      if (MOVED[to].split(' ').indexOf(here) >= 0) { location.replace(to + '.html#' + here); return; }
+    }
+  }
 
   /* phones: every feature and every kind of bug folds under its heading; hidden="until-found" lets the browser's own search open it */
   var folds = [];
@@ -63,6 +77,7 @@
   function count(g, mine) { return all((g === 'all' ? '#bugs' : '#b-' + g) + ' .rows li' + (mine ? '[data-own="1"]' : '')).length; }
   function pick(g) { if (g) { kind = g; own.checked = false; } bugs(); }
   function bugs() {
+    if (!own) { return; }
     var mine = own.checked;
     all('.rail button').forEach(function (b) { b.setAttribute('aria-pressed', !mine && b.dataset.f === kind); });
     document.querySelector('.list').classList.toggle('one', !mine && kind !== 'all');
@@ -75,10 +90,10 @@
   }
   all('.rail button').forEach(function (b) { b.querySelector('span').textContent = count(b.dataset.f); b.onclick = function () { pick(b.dataset.f); }; });
   all('[data-n]').forEach(function (n) { var a = count('all'), m = count('all', true); n.textContent = { all: a, own: m, game: a - m }[n.dataset.n]; });
-  own.addEventListener('change', bugs);
+  if (own) { own.addEventListener('change', bugs); }
 
   /* send the link to the PC: the phone's own share sheet, else the clipboard */
-  var LINK = 'https://soul-builds.github.io/RoN-Fix/';
+  var LINK = 'https://soul-builds.github.io/RoN-Fix/';   /* the start page: the one to send to a PC */
   all('[data-share]').forEach(function (b) {
     var s = b.querySelector('span'), was = s.textContent;
     var say = function (t) { s.textContent = t; $('said').textContent = t; setTimeout(function () { s.textContent = was; }, 2500); };
@@ -99,7 +114,7 @@
       es.forEach(function (e) { seen[e.isIntersecting ? 'add' : 'delete'](e.target); });
       bar.classList.toggle('off', seen.size > 0);
     });
-    all('.hero .get.phone, .inst, .again.phone').forEach(function (e) { io.observe(e); });
+    all('.hero .get.phone, .inst, .again.phone, .say').forEach(function (e) { io.observe(e); });
   }
 
   /* before / after: the slider's value is the width of the picture on top */
@@ -134,6 +149,8 @@
   function mb(n) { return (n / 1048576).toFixed(1) + ' MB'; }
   function json(url) { return fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
   function jump() { var t = $('test'); t.scrollIntoView({ block: 'center' }); t.classList.add('flash'); }
+  /* only the start page shows the version and the test box */
+  if (!$('dl-meta')) { return; }
   Promise.all([json(API + '/latest'), json(API + '?per_page=15')]).then(function (res) {
     var latest = res[0], list = res[1];
     var s = setupOf(latest);

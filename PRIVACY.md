@@ -58,9 +58,18 @@ IRoN also does five things that send no logs:
   (PlayFab), which already lists the room and its host; everybody who joins sees the names anyway. To switch this
   off, set `RoomPlayers=0` under `[lobby]` in `ronfix.ini`.
 
+## Comments on the web page
+
+The comments on IRoN's web page are separate from the program and only hold what you type there. When you post,
+your comment, the name you give (none is needed) and the time are stored on Cloudflare and shown to everybody.
+A program checks each comment first, with rules and with AI models run by Cloudflare; one that is not clearly
+fine is kept aside, not shown, and deleted after 30 days. There is no account and no cookie. Your IP address is
+not stored: to limit how often somebody can post it is scrambled with a key that is thrown away the next day.
+To have a comment removed, ask at https://github.com/soul-builds/RoN-Fix/issues and say which one.
+
 ## Who sees it, and for how long
 
-Only the IRoN developer. Uploads are deleted after 180 days. Nothing is sold or shared.
+Only the IRoN developer sees uploads; they are deleted after 180 days. Nothing is sold or shared.
 
 ## Questions
 

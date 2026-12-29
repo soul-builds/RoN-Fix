@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bugs fixed – IRoN for Rise of Nations: Extended Edition</title>
+<meta name="description" content="Every crash, freeze, out of sync and other fault IRoN has fixed, in the players’ words, with whose bug it was and the version that fixed it.">
+<meta name="theme-color" content="#110907">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://soul-builds.github.io/RoN-Fix/fixes.html">
+<meta property="og:title" content="Bugs fixed – IRoN for Rise of Nations: Extended Edition">
+<meta property="og:description" content="Every fault IRoN has fixed, its own mistakes included.">
+<meta property="og:image" content="https://soul-builds.github.io/RoN-Fix/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="sub">
+
+<header class="top" id="top">
+<!-- NAV START -->
+  <nav class="bar wrap" aria-label="Pages">
+    <a class="home" href="index.html"><img src="img/iron-word-s.webp" width="520" height="158" alt="IRoN, the start page"></a>
+    <a href="features.html">Features</a><a href="maps.html">Maps</a><a href="next.html">Coming next</a><a href="fixes.html" aria-current="page">Bugs fixed</a><a href="install.html">Install</a><a href="index.html#comments">Comments</a>
+    <a class="gh" href="https://github.com/soul-builds/RoN-Fix">GitHub</a><a class="go pc" href="https://github.com/soul-builds/RoN-Fix/releases/latest/download/IRoN-Setup.exe">Download</a>
+  </nav>
+<!-- NAV END -->
+</header>
+
+<main>
+<!-- ============ BUGS START ============ -->
+<section class="grp" id="bugs">
+  <div class="band"><picture><source media="(max-width: 700px)" srcset="img/wall-s.webp"><img src="img/wall-m.webp" srcset="img/wall-m.webp 1440w, img/wall.webp 2560w" sizes="100vw" width="2560" height="620" alt=""></picture><div class="wrap"><h1 class="cap"><span class="vh">Bugs and crashes fixed</span><svg style="--w:2.964" aria-hidden="true"><use href="#w-bugs"/></svg> <svg style="--w:2.569" aria-hidden="true"><use href="#w-and"/></svg> <svg style="--w:4.975" aria-hidden="true"><use href="#w-crashes"/></svg> <svg style="--w:3.324" aria-hidden="true"><use href="#w-fixed"/></svg></h1></div></div>
+  <div class="wrap" id="stable">
+    <p class="intro"><b data-n="all">36</b> fixes, every one from our release notes: <b data-n="game">22</b> for bugs in the original game, and <b data-n="own">14</b> for mistakes of our own.</p>
+    <div class="board" id="crashes">
+      <div class="side"><div class="rail" role="group" aria-label="Kinds of bugs"><button type="button" data-f="crash" aria-pressed="true">Crashes<span>12</span></button><button type="button" data-f="freeze" aria-pressed="false">Freezes<span>3</span></button><button type="button" data-f="sync" aria-pressed="false">Out of sync<span>3</span></button><button type="button" data-f="lobby" aria-pressed="false">Lobby<span>7</span></button><button type="button" data-f="rules" aria-pressed="false">Rules<span>7</span></button><button type="button" data-f="picture" aria-pressed="false">Picture<span>2</span></button><button type="button" data-f="replay" aria-pressed="false">Recordings<span>2</span></button><button type="button" data-f="all" aria-pressed="false">All of them<span>36</span></button></div>
+        <label class="only"><input type="checkbox" id="own"> Only our own mistakes</label></div>
+      <div class="list">
+        <p class="cols" aria-hidden="true"><span>What you saw</span><span>Whose bug</span><span>Who needs IRoN</span><span>Fixed in</span></p>
+        <section class="bg" id="b-crash" data-g="crash" data-first><div class="hd"><h3>Crashes</h3><span class="c">12</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>A rare crash in the first second</b> <span>Start-up</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.5</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5.1</p></li>
+          <li data-own="0"><p class="what"><b>A crash after a failed login</b> <span>Online service, when the answer came too late</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="0"><p class="what"><b>A crash at the start after changing the monitor or its resolution</b> <span>Start-up</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="1"><p class="what"><b>The game closed when another IRoN player left</b> <span>Match, on a resignation or a quit</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.3</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="0"><p class="what"><b>A broken message from one game crashed all the others</b> <span>Match. IRoN refuses it and names the sender</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="0"><p class="what"><b>Every player's game crashed at the same moment</b> <span>Match, a path that led off the map</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>A crash when someone was still joining</b> <span>Lobby, before the player's name had arrived</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>A crash on an order about a building that was only half there</b> <span>Match, giving orders to a group</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>1.0</p></li>
+          <li data-own="1"><p class="what"><b>A “Bad Image” error at every start</b> <span>PCs with Smart App Control on</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>up to 0.14</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.15</p></li>
+          <li data-own="1"><p class="what"><b>The game didn't start with our old Better graphics option</b> <span>With Steam's overlay on</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 0.9 to 0.12</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.13</p></li>
+          <li data-own="0"><p class="what"><b>A crash when you quit the game</b> <span>On the way out</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+          <li data-own="0"><p class="what"><b>Several more crashes in matches and lobbies</b> <span>Match and lobby; the notes don't name them one by one</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+        </ul></section>
+        <section class="bg" id="b-freeze" data-g="freeze"><div class="hd"><h3>Freezes</h3><span class="c">3</span></div>
+        <ul class="rows">
+          <li data-own="0"><p class="what"><b>The drop vote waited for ever</b> <span>Match, after a player dropped and nobody picked an option</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="0"><p class="what"><b>The game froze before its window appeared</b> <span>Start-up</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+          <li data-own="0"><p class="what"><b>The match stood still with a player whose game had gone silent</b> <span>Match</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>0.7</p></li>
+        </ul></section>
+        <section class="bg" id="b-sync" data-g="sync"><div class="hd"><h3>Out of sync</h3><span class="c">3</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>Out of sync within seconds, between IRoN players</b> <span>From the second match after starting the game</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.3</i></span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="1"><p class="what"><b>Map Pool started on two different maps</b> <span>Rooms with Map Pool</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.3</i></span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="1"><p class="what"><b>Out of sync with players who don't have IRoN</b> <span>Match, a unit's path just off the edge of the map</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in all earlier versions</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+        </ul></section>
+        <section class="bg" id="b-lobby" data-g="lobby"><div class="hd"><h3>Lobby</h3><span class="c">7</span></div>
+        <ul class="rows">
+          <li data-own="0"><p class="what"><b>“Teams of 2”, “3” and “4” refused to start in a full room</b> <span>Claimed that players were missing</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5</p></li>
+          <li data-own="1"><p class="what"><b>Thrown out of a room right after joining</b> <span>When the room took over three seconds to open</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 0.13 to 2.3</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.4</p></li>
+          <li data-own="0"><p class="what"><b>Grey in the next room after a failed join</b> <span>Online rooms</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="0"><p class="what"><b>A booted player stayed behind as a ghost</b> <span>In the slot, for everyone</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="1"><p class="what"><b>Boot and ban had no effect</b> <span>Rooms you host</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0</i></span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.2</p></li>
+          <li data-own="1"><p class="what"><b>Players with IRoN were shown as playing without it</b> <span>Just after they joined</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 1.0</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Your own room stayed listed after Create failed</b> <span>And you couldn't host again</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">The host<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>0.13</p></li>
+        </ul></section>
+        <section class="bg" id="b-rules" data-g="rules"><div class="hd"><h3>Rules</h3><span class="c">7</span></div>
+        <ul class="rows">
+          <li data-own="0"><p class="what"><b>Random nations: only 72 of 552 pairings came up</b> <span>1v1, both on random</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>The same neighbours in almost every match</b> <span>Start positions, on every map</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Bonus damage from the game's own data was lost</b> <span>Archers against war elephants, for example</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Two Merchants worked the same rare resource</b> <span>Also when both arrived together</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Two Fishing Boats worked the same spot</b> <span>Also when both arrived together</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>An ally who won back your capital kept it</b> <span>Now it is yours again</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+          <li data-own="0"><p class="what"><b>Six smaller rule bugs</b> <span>Supply wagons, Chinese assimilation, Persian capitals with World Government, nomad attrition, the notice when a capital moves, the borders at the start</span></p><p class="mt"><span class="by">The game's own bug</span> <span class="who">Everyone<i> needs IRoN</i></span></p><p class="v"><i>Fixed in </i>2.0</p></li>
+        </ul></section>
+        <section class="bg" id="b-picture" data-g="picture"><div class="hd"><h3>Picture</h3><span class="c">2</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>Red shapes in unexplored land</b> <span>Larger interface with Bloom on</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.5</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5.1</p></li>
+          <li data-own="1"><p class="what"><b>The picture was drawn too dark</b> <span>Larger interface, bright land at the top left</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.5</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.5.1</p></li>
+        </ul></section>
+        <section class="bg" id="b-replay" data-g="replay"><div class="hd"><h3>Recordings</h3><span class="c">2</span></div>
+        <ul class="rows">
+          <li data-own="1"><p class="what"><b>Recordings went wrong partway, often with other nations</b> <span>Matches with players without IRoN</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>in 2.0 to 2.2</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.3</p></li>
+          <li data-own="1"><p class="what"><b>Recordings drifted away from the match</b> <span>Matches where everybody had IRoN</span></p><p class="mt"><span class="by own"><svg class="helm" aria-hidden="true"><use href="#helmet"/></svg>Our own mistake <i>before 2.3</i></span> <span class="who">Only you<i> need IRoN</i></span></p><p class="v"><i>Fixed in </i>2.3</p></li>
+        </ul></section>
+        <p class="fine">The version is the first one everybody got; some fixes were in a test version before. Versions before 1.0 were called RoN-Fix.</p>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ============ BUGS END ============ -->
+</main>
+
+<!-- FOOTER START -->
+<footer class="wrap">
+  <p class="links"><a href="https://github.com/soul-builds/RoN-Fix/releases/latest">What's new</a><a href="https://github.com/soul-builds/RoN-Fix/releases">All versions</a><a href="https://github.com/soul-builds/RoN-Fix">Source code</a><a href="https://github.com/soul-builds/RoN-Fix/blob/main/PRIVACY.md">Privacy</a><a href="index.html#comments">Comments</a></p>
+  <!-- PAGE VERSION --><p>This page describes IRoN 2.5.3 (25 December 2026).</p>
+  <p>IRoN is a fan project, not affiliated with or endorsed by Microsoft or the game's developers. Rise of Nations and its pictures belong to their owners. The screenshots were taken in the game with IRoN; drawings say that they are drawings. The soldiers, the old buildings and the skies come from public-domain pictures; the tents, the ships and the city are drawn for IRoN.</p>
+</footer>
+
+<div class="fixbar" id="fixbar"><a href="install.html#install">How to install</a><button type="button" data-share><span>Send to your PC</span></button></div>
+<p class="vh" id="said" role="status"></p>
+<!-- FOOTER END -->
+
+<!-- shapes the drawings and the section titles use -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<pattern id="p-off" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#38241a"/></pattern>
+<pattern id="p-on" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M1 1h8v8H1z" fill="#f7cd6c"/></pattern>
+</defs>
+<linearGradient id="sun-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2bd"/><stop offset=".26" stop-color="#f9d679"/><stop offset=".5" stop-color="#f09a4b"/></linearGradient>
+<radialGradient id="sun-h"><stop offset=".45" stop-color="#d9702c" stop-opacity=".50"/><stop offset="1" stop-color="#d9702c" stop-opacity="0"/></radialGradient>
+<symbol id="sun" viewBox="0 0 480 480"><circle cx="240" cy="240" r="205" fill="url(#sun-h)"/><g fill="none" stroke="#f7cd6c"><circle cx="240" cy="240" r="128" opacity=".22"/><circle cx="240" cy="240" r="110" opacity=".42"/></g><circle cx="240" cy="240" r="92" fill="url(#sun-g)"/></symbol>
+<symbol id="hut" viewBox="0 0 46 40"><path d="M23 2l21 15h-5v21H27V26h-8v12H7V17H2z"/></symbol>
+<symbol id="gem" viewBox="0 0 40 40"><path fill="#e0b84c" d="M10 6h20l8 11-18 20L2 17z"/><path fill="#b98f2a" d="M20 37L2 17h11zM30 6l8 11H27z"/><path fill="#f6dc8d" d="M10 6h20l-3 11H13z"/></symbol>
+<symbol id="helmet" viewBox="0 0 933 1000"><path fill="currentColor" d="M771 332L706 251L625 194L535 167L441 171L353 206L275 269L216 355L178 458L165 570L178 682L19 727L0 592L10 455L48 325L113 209L200 114L304 45L420 7L540 2L658 29L767 88L860 175L933 285ZM260 570L269 492L296 420L339 358L395 310L460 280L530 270L600 280L665 310L721 358L763 420L790 492L800 570L810 785L715 735L710 580L510 555L610 670L620 1000L460 885L295 950Z"/></symbol>
+<!-- TITLES START: made by tools\page_titles.py -->
+<defs><path id="l-65" d="M428 -726L670 -104Q690 -56 716 -38Q742 -20 781 -14L781 0L440 0L440 -14Q510 -18 510 -58Q510 -64 508 -76Q505 -87 502 -100Q498 -113 497 -116L437 -269L222 -269L171 -122Q161 -96 161 -74Q161 -41 181 -30Q200 -18 227 -14L227 0L11 0L11 -14Q45 -18 74 -46Q103 -74 131 -149L335 -726ZM239 -317L418 -317L325 -559Z"/><path id="l-66" d="M448 0L15 0L15 -14Q72 -14 88 -40Q104 -65 104 -107L104 -612Q104 -650 90 -678Q75 -705 21 -705L15 -705L15 -719L390 -719Q465 -719 514 -702Q539 -692 566 -674Q594 -656 616 -623Q639 -591 639 -546Q639 -489 606 -453Q573 -418 533 -404Q493 -389 455 -382L455 -380Q486 -377 524 -368Q562 -359 598 -340Q634 -320 660 -283Q685 -246 685 -189Q685 -129 654 -87Q624 -44 573 -20Q543 -6 516 -3Q488 0 448 0ZM314 -679L264 -679L264 -390L314 -390Q369 -390 421 -417Q473 -443 473 -538Q473 -608 429 -648Q414 -663 389 -671Q364 -679 314 -679ZM319 -350L264 -350L264 -120Q264 -68 290 -54Q316 -40 356 -40Q382 -40 406 -43Q429 -47 454 -60Q479 -74 496 -106Q513 -137 513 -191Q513 -250 487 -286Q462 -321 418 -335Q375 -350 319 -350Z"/><path id="l-67" d="M689 -472L672 -472Q664 -524 642 -565Q620 -605 588 -632Q557 -659 517 -672Q478 -686 434 -686Q376 -686 331 -661Q286 -636 262 -599Q233 -552 222 -495Q210 -438 210 -374Q210 -257 251 -186Q292 -116 350 -89Q408 -61 464 -61Q600 -61 699 -194L699 -128Q667 -90 629 -60Q591 -31 535 -12Q479 8 404 8Q315 8 245 -22Q176 -52 130 -103Q84 -154 60 -219Q37 -285 37 -354Q37 -413 52 -465Q67 -516 93 -556Q119 -596 155 -630Q216 -685 282 -706Q348 -726 424 -726Q499 -726 588 -701Q619 -694 634 -694Q661 -694 675 -729L689 -729Z"/><path id="l-68" d="M10 -719L403 -719Q499 -719 575 -689Q652 -660 703 -608Q754 -555 780 -489Q806 -422 806 -348Q806 -276 782 -213Q758 -151 709 -103Q660 -54 587 -27Q514 0 422 0L10 0L10 -14Q66 -14 83 -39Q99 -64 99 -107L99 -610Q99 -650 84 -677Q70 -705 15 -705L10 -705ZM259 -671L259 -144Q259 -106 268 -83Q276 -61 299 -50Q323 -40 370 -40Q413 -40 446 -46Q480 -51 510 -68Q554 -93 582 -138Q611 -182 624 -235Q637 -288 637 -345Q637 -404 621 -462Q606 -520 570 -569Q535 -618 475 -649Q415 -679 328 -679Q298 -679 259 -671Z"/><path id="l-69" d="M532 -719L538 -558L524 -558Q514 -598 502 -625Q490 -651 468 -665Q446 -679 408 -679L263 -679L263 -377L379 -377Q430 -377 454 -400Q478 -423 482 -468L496 -468L496 -257L482 -257Q474 -305 446 -321Q418 -337 379 -337L263 -337L263 -130Q263 -40 356 -40L400 -40Q444 -40 472 -52Q500 -63 519 -92Q537 -121 552 -173L566 -173L555 0L13 0L13 -14Q70 -14 86 -40Q103 -65 103 -107L103 -611Q103 -650 88 -678Q73 -705 18 -705L13 -705L13 -719Z"/><path id="l-70" d="M525 -719L536 -592L522 -592Q511 -623 501 -640Q491 -657 468 -668Q444 -679 402 -679L261 -679L261 -385L384 -385Q422 -385 454 -405Q486 -425 489 -476L504 -476L504 -268L489 -268Q486 -300 464 -323Q442 -345 396 -345L261 -345L261 -107Q261 -66 280 -40Q299 -14 349 -14L354 -14L354 0L13 0L13 -14Q68 -14 85 -39Q101 -64 101 -107L101 -613Q101 -651 87 -678Q72 -705 18 -705L13 -705L13 -719Z"/><path id="l-71" d="M698 -520L684 -520Q656 -595 590 -641Q523 -688 435 -688Q367 -688 321 -659Q276 -629 251 -581Q226 -532 216 -476Q206 -419 206 -356Q206 -200 268 -116Q331 -32 436 -32Q512 -32 531 -54Q550 -77 550 -121L550 -204Q550 -229 546 -248Q542 -267 526 -283Q509 -299 476 -301L476 -316L776 -316L776 -301Q710 -292 710 -220L710 -45Q595 8 449 8Q391 8 343 0Q295 -8 258 -23Q221 -37 196 -54Q170 -71 148 -92Q117 -121 93 -159Q69 -197 53 -248Q38 -298 38 -359Q38 -440 67 -508Q96 -575 149 -625Q203 -674 271 -700Q340 -726 416 -726Q459 -726 490 -720Q522 -714 595 -695Q619 -687 646 -687Q675 -687 684 -725L698 -725Z"/><path id="l-72" d="M262 -397L602 -397L602 -611Q602 -650 587 -677Q573 -705 518 -705L513 -705L513 -719L851 -719L851 -705Q794 -705 778 -679Q762 -653 762 -611L762 -107Q762 -83 766 -64Q771 -45 789 -29Q808 -14 846 -14L851 -14L851 0L513 0L513 -14Q570 -14 586 -39Q602 -65 602 -107L602 -349L262 -349L262 -107Q262 -83 266 -64Q271 -44 289 -29Q308 -14 346 -14L351 -14L351 0L13 0L13 -14Q70 -14 86 -39Q102 -65 102 -107L102 -611Q102 -650 87 -678Q72 -705 18 -705L13 -705L13 -719L351 -719L351 -705Q295 -705 279 -679Q262 -654 262 -611Z"/><path id="l-73" d="M13 -706L13 -719L351 -719L351 -705Q295 -705 278 -679Q262 -654 262 -612L262 -107Q262 -83 266 -64Q271 -45 290 -29Q308 -14 347 -14L351 -14L351 0L13 0L13 -14Q69 -14 85 -39Q102 -65 102 -107L102 -612Q102 -662 80 -684Q59 -706 13 -706Z"/><path id="l-78" d="M274 -719L713 -256L713 -585Q713 -650 687 -673Q660 -697 606 -705L606 -719L854 -719L854 -705Q813 -700 793 -683Q773 -665 767 -641Q761 -617 761 -585L761 8L743 8L217 -546L217 -141Q217 -90 239 -54Q260 -19 319 -14L319 0L62 0L62 -14Q170 -23 169 -120L169 -596Q166 -598 161 -603Q157 -607 147 -617Q136 -627 128 -635Q63 -698 13 -705L13 -719Z"/><path id="l-82" d="M287 -337L264 -337L264 -107Q264 -66 276 -46Q288 -25 306 -20Q324 -14 353 -13L353 0L15 0L15 -14Q72 -14 88 -39Q104 -65 104 -107L104 -611Q104 -662 83 -684Q62 -705 15 -705L15 -719L388 -719Q462 -719 518 -696Q573 -673 603 -631Q632 -589 632 -535Q632 -491 613 -457Q595 -423 563 -401Q532 -379 493 -367Q544 -335 591 -255L677 -109Q699 -71 717 -50Q736 -30 750 -23Q764 -16 781 -14L781 0L549 0Q515 -61 497 -97Q440 -210 413 -254Q387 -298 359 -317Q330 -337 287 -337ZM303 -679L264 -679L264 -377L297 -377Q381 -377 423 -417Q466 -458 466 -533Q466 -580 448 -612Q429 -645 393 -662Q356 -679 303 -679Z"/><path id="l-83" d="M437 -541L418 -541Q399 -608 356 -647Q314 -686 253 -686Q223 -686 199 -674Q174 -662 160 -640Q145 -618 145 -589Q145 -572 151 -556Q156 -540 178 -517Q199 -493 243 -465Q292 -434 303 -426Q365 -387 404 -354Q443 -321 463 -282Q484 -244 484 -195Q484 -150 466 -113Q449 -76 417 -49Q385 -22 341 -7Q297 8 245 8Q192 8 122 -12Q114 -14 102 -17Q90 -19 81 -19Q58 -19 48 5L31 5L35 -198L54 -198Q63 -141 94 -102Q124 -64 163 -46Q201 -29 239 -29Q293 -29 328 -59Q364 -90 364 -133Q364 -162 349 -184Q334 -206 304 -227Q274 -248 192 -301Q149 -329 118 -356Q88 -382 70 -406Q53 -430 46 -454Q39 -479 39 -506Q39 -559 66 -610Q93 -661 143 -694Q193 -726 257 -726Q287 -726 314 -720Q321 -719 334 -716Q346 -713 354 -711Q376 -707 386 -707Q403 -707 410 -712Q416 -718 422 -728L437 -728Z"/><path id="l-85" d="M592 0L592 -136L590 -136Q511 8 356 8Q278 8 215 -29Q153 -65 123 -122Q92 -181 92 -309L92 -612Q92 -658 74 -681Q55 -705 3 -705L3 -719L341 -719L341 -705Q285 -705 269 -680Q252 -654 252 -612L252 -291Q252 -220 269 -179Q281 -149 304 -128Q326 -106 355 -95Q385 -84 417 -84Q451 -84 482 -96Q512 -108 537 -130Q562 -153 574 -181Q592 -223 592 -312L592 -612Q592 -663 571 -684Q551 -706 503 -706L503 -719L841 -719L841 -705Q786 -705 769 -680Q752 -655 752 -612L752 -107Q752 -59 771 -36Q790 -13 841 -13L841 0Z"/><path id="l-88" d="M785 -719L785 -705Q748 -697 728 -690Q707 -684 679 -663Q650 -642 620 -601L482 -418L675 -128Q695 -97 717 -74Q739 -50 766 -34Q793 -17 823 -14L823 0L426 0L426 -14Q514 -14 514 -63Q514 -73 509 -84Q505 -94 493 -111L378 -282L248 -111Q228 -81 228 -61Q228 -34 247 -25Q266 -17 292 -14L292 0L9 0L9 -14Q51 -16 85 -33Q120 -49 141 -68Q162 -87 202 -129L208 -138L350 -323L162 -607Q142 -639 119 -661Q97 -683 79 -692Q61 -701 47 -703Q33 -705 22 -705L22 -719L395 -719L395 -705Q332 -705 332 -662Q332 -652 337 -640Q341 -628 355 -607L454 -460L550 -586Q550 -587 553 -590Q583 -631 583 -657Q583 -684 565 -693Q547 -701 519 -705L519 -719Z"/></defs>
+<symbol id="w-and" viewBox="0 -740 2569 760"><use href="#l-65" x="0"/><use href="#l-78" x="826"/><use href="#l-68" x="1725"/></symbol>
+<symbol id="w-bugs" viewBox="0 -740 2964 760"><use href="#l-66" x="0"/><use href="#l-85" x="740"/><use href="#l-71" x="1628"/><use href="#l-83" x="2454"/></symbol>
+<symbol id="w-crashes" viewBox="0 -740 4975 760"><use href="#l-67" x="0"/><use href="#l-82" x="753"/><use href="#l-65" x="1579"/><use href="#l-83" x="2405"/><use href="#l-72" x="2949"/><use href="#l-69" x="3848"/><use href="#l-83" x="4465"/></symbol>
+<symbol id="w-fixed" viewBox="0 -740 3324 760"><use href="#l-70" x="0"/><use href="#l-73" x="597"/><use href="#l-88" x="996"/><use href="#l-69" x="1863"/><use href="#l-68" x="2480"/></symbol>
+<!-- TITLES END -->
+</svg>
+<script src="page.js"></script>
+</body>
+</html>
