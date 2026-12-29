@@ -124,9 +124,9 @@
  *        GatherPoint=1). A third is there but off: a unit that finds no way at all ([match] NoWayCrash=0).
  *        A version that crashes the game right after three starts in a row stays out of the next one, so that a repaired one can come (safestart.c;
  *        [startup] SafeStart=1).
+ *        A dropped player leaves at the same turn on every PC when everybody has this version (dropturn.c; [match] DropTurn=1; gameplay fixes 8).
  *        Problem reports from the main menu and the app (reportmenu.c, report_on.h; [report] Enabled=1); for them the log also has each match's
  *        settings, a line a minute on how the game runs, and where it stops or crashes (runwatch.c; [telemetry] Run=1).
- *        In, but off: a dropped player leaves at the same turn on every PC (dropturn.c; [match] DropTurn=0; gameplay fixes 7 with it).
  *
  * How RoN drops a player (reverse/netcode-map.md, "How a player actually gets dropped"): every
  * client must report having lost them; when all have, the game drops them at the same turn on all
@@ -2808,7 +2808,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 		av_seconds = (int)GetPrivateProfileIntA("match", "AutoVoteSeconds", 10, ini);
 		rc_enabled = RC_SHIPPED && GetPrivateProfileIntA("match", "Reconnect", 1, ini);
 		of_enabled = (int)GetPrivateProfileIntA("match", "DropPackages", 1, ini);
-		dt_enabled = (int)GetPrivateProfileIntA("match", "DropTurn", 0, ini); /* 0 until the matches between copies have passed */
+		dt_enabled = (int)GetPrivateProfileIntA("match", "DropTurn", 1, ini);
 		td_host_wants = (int)GetPrivateProfileIntA("netfix", "ShortDelay", 1, ini);
 		td_min = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMin", 200, ini);
 		td_max = (unsigned)GetPrivateProfileIntA("netfix", "TurnFloorMax", 300, ini);

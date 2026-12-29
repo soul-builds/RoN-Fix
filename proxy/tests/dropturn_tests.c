@@ -18,6 +18,7 @@ static struct dtt_pc {
 	int pend[8], inside, voted[8]; /* lost, not voted on yet; 1 = he was lost inside the slot's process_need_syncs; the turn the vote opened in */
 } dtt[3];
 static int dtt_slot[3], dtt_k, dtt_calls, dtt_moves, dtt_resign, dtt_seen[24];
+static int dtt_who, dtt_beaten; /* only this slot resigns (-1 = whoever has a package of that number); the turn in which the nation of dtt_who is defeated */
 
 static void dtt_note(int a, int b, int c)
 {
@@ -59,11 +60,11 @@ static void __cdecl dtt_process_drops(void)
 		*(int **)dtt_at(dtt_k, DTT_LIST + 12) = to;
 	}
 }
-/* the game takes a package when it is the next one */
+/* the game takes a package when it is the next one, and none of a player who has resigned or was defeated (0x93FCD0) */
 static void dtt_give(int k, int s, int number)
 {
 	int *h = dtt_at(k, OFT_FIFO + s * 0x29f0), *taken = dtt_at(k, OFT_TAKEN + 4 * s);
-	if (number != *taken + 1)
+	if (number != *taken + 1 || (*dtt_flags(k, s) & 0x1d0))
 		return;
 	int *e = (int *)((unsigned char *)h + 0x10 + (h[0] + h[2]) % 20 * 0x218);
 	e[0] = number, e[1] = s, e[2] = 1, *(short *)(e + 4) = 1;
@@ -111,7 +112,7 @@ static int dtt_take(int k, int s, int turn)
 		for (; h[2] > 3; h[2]--)
 			h[0] = (h[0] + 1) % 20;
 		dtt_note(turn, s, e[0]), e[2] = 0;
-		if (e[0] == dtt_resign)
+		if (e[0] == dtt_resign && (dtt_who < 0 || dtt_who == s))
 			*dtt_flags(k, s) |= 0x50;
 		return 1;
 	}
@@ -139,6 +140,8 @@ static int dtt_go(int k)
 				return moved || r < 0;
 			}
 		p->within = 0;
+		if (dtt_who >= 0 && *turn - 1 == dtt_beaten)
+			*dtt_flags(k, dtt_who) |= 0x80; /* in the frames of this turn, on every PC */
 	}
 	return moved;
 }
@@ -175,8 +178,8 @@ static void dtt_match(int on, int a, const int *ha, int b, const int *hb)
 			dtt_slot[n] = all[n] = s, n++;
 	all[3] = a, all[4] = b;
 	oft_room(all, b < 0 ? 4 : 5);
-	zero(dtt, sizeof dtt), dtt_calls = 0, dtt_moves = 0, dtt_resign = DTT_NEVER;
-	dt_match = on, dt_said = dt_gone = 0;
+	zero(dtt, sizeof dtt), dtt_calls = 0, dtt_moves = 0, dtt_resign = dtt_beaten = DTT_NEVER, dtt_who = -1;
+	dt_match = on, dt_said = dt_gone = 0, zero(dt_out, sizeof dt_out);
 	for (int k = 0; k < 3; k++) {
 		zero(oft[k].img + DTT_PENDING, 0x40);
 		*(int **)dtt_at(k, DTT_LIST + 12) = dtt[k].list[0], *(int **)dtt_at(k, DTT_PENDING + 12) = dtt[k].pend;
@@ -294,6 +297,84 @@ static void dtt_ways(void)
 	check(later && both > 500, b);
 }
 
+/* He resigns in turn R (or his nation is defeated there) and is lost while the match stands for another player. A PC that has run R takes nothing of his any
+ * more, so the last package it has is another one than elsewhere, and nobody can pass it on. That R is the same turn on every PC is put in here, not shown: it was read
+ * in the game (reverse/oos-recovery.md, section 7). */
+static void dtt_resigned(void)
+{
+	int good = 1, never_worse = 1, ways = 0, uneven = 0, plain_fine = 0, saved = 0, alone = 0, exact = 0, neither = 0, mixed = 0;
+	char b[400];
+	for (int w = 0; w < 27 * 27 * 2 + 27 * 6 * 4; w++) {
+		static const int pair[4][2] = {{2, 5}, {7, 2}, {0, 7}, {5, 6}}; /* for whom the match stands; who had resigned */
+		int ha[3] = {99 + w % 3, 99 + w / 3 % 3, 99 + w / 9 % 3}, i = w / 27, hb[3] = {i % 3, i / 3 % 3, i / 9 % 3}, mask = w < 729 ? 0 : 7, q = w % 4;
+		if (w >= 1458) { /* the vote on him opens later on one or two PCs, which then have no number for him: every such way with every pair, the ways to stand in turn */
+			int t = w - 1458, j = (t + t / 27) % 9;
+			mask = 1 + t / 27 % 6, q = t / 162 % 4;
+			ha[0] = 99 + j % 3, ha[1] = 99 + j / 3, ha[2] = 99 + (j + j / 3) % 3;
+		}
+		int s1 = pair[q][0], s2 = pair[q][1], m = dtt_max(ha), ua[3] = {m, m, m};
+		for (int r = 96; r <= m + 1; r++) /* from long before the stand to the turn it stands in */
+			for (int beaten = 0; beaten < 2; beaten++) {
+				int h[3], ub[3] = {r + 2, r + 2, r + 2}, plain = 0, differ = 0;
+				for (int k = 0; k < 3; k++)
+					h[k] = r + hb[k]; /* every PC has R, and none, one or two after it */
+				for (int on = 0; on < 2; on++) {
+					dtt_match(on, s1, ha, s2, h);
+					dtt_who = s2, *(beaten ? &dtt_beaten : &dtt_resign) = r;
+					dtt_run(), dtt_drop(s1, ua);
+					if (mask)
+						dtt_during(s2, ub, mask);
+					else
+						dtt_drop(s2, ub);
+					int there = dtt_run() == 3, last[3];
+					for (int k = 0; k < 3; k++)
+						last[k] = *dtt_at(k, OFT_TAKEN + 4 * s2);
+					if (!on) {
+						plain = there && dtt_same(), plain_fine += plain;
+						continue;
+					}
+					good = good && there && dtt_all(s1, m + 3);
+					differ = last[0] != last[1] || last[1] != last[2], uneven += differ, ways++;
+					never_worse = never_worse && (!plain || dtt_same());
+					saved += !plain && dtt_same();
+					if (mask && mask != 7)
+						mixed++, neither += !plain && !dtt_same(); /* a limit of the plain game that is left: dropped where the number is there, not dropped elsewhere */
+					if (!mask && r + 3 >= m + 2)
+						good = good && dtt_all(s2, r + 3) && dtt_same(), exact++; /* all have him in the list by then */
+					if (mask == 7)
+						good = good && dtt_all(s2, 0) && dtt_same(), alone++; /* the game has noted no number anywhere: never dropped */
+				}
+			}
+	}
+	wsprintfA(b, "drop turn: he had resigned or was defeated at one turn (%d ways, in %d the PCs have a different last package of his): three turns after it on every PC in the %d where all have him in the list in time; "
+	             "dropped on none in the %d where no PC has noted his number", ways, uneven, exact, alone);
+	check(good && uneven > 1000 && exact > 1000 && alone > 1000, b);
+	wsprintfA(b, "drop turn: ... and never out of sync where the plain game is not (%d ways); in sync in %d more; where only some PCs have noted his number, out of sync with it and without it (%d of %d)", plain_fine, saved, neither, mixed);
+	check(never_worse && plain_fine > 1000 && saved > 1000, b);
+}
+/* ... and defeated after his last package, in one of the turns that run without him: his last package counts, as if nothing had happened */
+static void dtt_beaten_later(void)
+{
+	int good = 1, never_worse = 1, ways = 0;
+	for (int w = 0; w < 27 * 3; w++) {
+		int ha[3] = {99 + w % 3, 99 + w / 3 % 3, 99 + w / 9 % 3}, s = w / 27 == 0 ? 0 : w / 27 == 1 ? 4 : 7, m = dtt_max(ha), ua[3] = {m, m, m};
+		for (int r = m + 1; r <= m + 2; r++)
+			for (int on = 0, plain = 0; on < 2; on++) {
+				dtt_match(on, s, ha, -1, 0);
+				dtt_who = s, dtt_beaten = r;
+				dtt_run(), dtt_drop(s, ua);
+				int there = dtt_run() == 3;
+				if (!on) {
+					plain = there && dtt_same();
+					continue;
+				}
+				good = good && there && dtt_all(s, m + 3) && dtt_same() && dt_out[s] == r + 1, ways++;
+				never_worse = never_worse && (!plain || dtt_same());
+			}
+	}
+	check(good && never_worse && ways == 162, "drop turn: defeated in a turn that ran without him: still three turns after his last package, everywhere");
+}
+
 static void test_dropturn(void)
 {
 	unsigned char *save_base = exe_base;
@@ -324,13 +405,15 @@ static void test_dropturn(void)
 	}
 	check(c && count_of("not possible") == 16, "drop turn: switched off, without the packages after a drop, or over other code: nothing is changed, and the PC says rules 5 as before");
 	dt_init();
-	check(dt_ready && gs_number() == 7 && exe_base + 0x53f373 + *dtt_at(0, 0x53f36f) == (unsigned char *)(void *)dt_drops && dt_orig == (void *)(exe_base + 0x5598b0),
-	      "drop turn: the one call of the game's drops goes through here, and the PC says rules 7");
+	check(dt_ready && gs_number() == 8 && exe_base + 0x53f373 + *dtt_at(0, 0x53f36f) == (unsigned char *)(void *)dt_drops && dt_orig == (void *)(exe_base + 0x5598b0),
+	      "drop turn: the one call of the game's drops goes through here, and the PC says rules 8");
 	dt_orig = (void *)dtt_process_drops;
 	gs_loaded = GS_M_RULES;
 
 	/* 2. the runs */
 	dtt_ways();
+	dtt_resigned();
+	dtt_beaten_later();
 
 	/* 3. a PC far behind: ten packages to catch up with (the game's store then counts fewer entries than have not run) */
 	int far1[3] = {100, 91, 97}, hundred[3] = {100, 100, 100};
@@ -353,14 +436,16 @@ static void test_dropturn(void)
 	/* 5. he resigned in one of his last packages, which one PC has not run yet */
 	int res[3] = {102, 98, 102}, before_it[3] = {99, 99, 99}, every[3] = {102, 102, 102};
 	int q = 1;
+	cap_clear();
 	for (int i = 0; i < 3; i++) {
 		dtt_match(i < 2, 3, i == 1 ? before_it : res, -1, 0);
 		dtt_resign = 100;
 		dtt_run(), dtt_drop(3, every);
 		int run = dtt_run();
-		q = q && run == 3 && (i < 2 ? dtt_same() && dtt_all(3, 105) : !dtt_same());
+		q = q && run == 3 && (i < 2 ? dtt_same() && dtt_all(3, 103) : !dtt_same());
 	}
 	check(q, "drop turn: a resignation in his last packages runs at the same turn everywhere (in the plain game the PC that is behind never runs it)");
+	check(count_of("has left the match at turn 103; the last package anybody has of him is 102, but he had resigned or was defeated before it") > 0, "drop turn: the log says that he had resigned");
 
 	/* 6. nobody dropped, or a normal resignation: the game's own function once a turn, nothing else */
 	int all[3] = {105, 105, 105}; /* he resigns and nobody waits for him any more */
@@ -426,8 +511,8 @@ static void test_dropturn(void)
 	check(v, "drop turn: a room without the agreement, the original game or the pack: the game's own function with its own list");
 	dt_ready = 0, dt_session(1);
 	v = !dt_match;
-	dt_ready = 1, dt_said = dt_gone = dt_told = 9, dt_session(1);
-	v = v && dt_match && !dt_said && !dt_gone && !dt_told;
+	dt_ready = 1, dt_said = dt_gone = dt_told = 9, dt_out[3] = 90, dt_session(1);
+	v = v && dt_match && !dt_said && !dt_gone && !dt_told && !dt_out[3];
 	dt_session(0);
 	check(v && !dt_match, "drop turn: agreed for one match, and not for the next one");
 
