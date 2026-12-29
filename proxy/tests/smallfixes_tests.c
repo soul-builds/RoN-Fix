@@ -137,14 +137,14 @@ static void test_smallfixes(void)
 	check(sf_install_noway() == 1 && sft_jumps(0x5f8bd4, (void *)sf_noway_thunk) && *sft_at(0x5f8bdb) == 0x8b && sf_noway_on == sft_at(0x5f8bdb) && sf_noway_end == sft_at(0x5f82ac), "no way: in place, both ways on are the game's");
 	check(sf_install_lost() == 0 && sf_install_noway() == 0 && sf_install_gather() != 1, "orders: never put in twice");
 
-	/* what this version ships: without a word in the settings the rally point's fix stays out, the other two go in; with GatherPoint=1 all three */
+	/* what this version ships: without a word in the settings all three go in; each has its own switch */
 	static char sini[MAX_PATH + 32];
 	GetTempPathA(MAX_PATH, sini);
 	lstrcatA(sini, "ronfix_small_test.ini");
 	DeleteFileA(sini);
 	sft_image();
 	sf_init(sini);
-	check(*sft_at(0x94bf06) == 0xE9 && *sft_at(0x5f8bd4) == 0xE9 && sft_at(0x70acb8) + *(int *)sft_at(0x70acb4) != (unsigned char *)(void *)sf_gather_group, "orders: as shipped the gather point is the game's own, the other two fixes are in");
+	check(*sft_at(0x94bf06) == 0xE9 && *sft_at(0x5f8bd4) == 0xE9 && sft_at(0x70acb8) + *(int *)sft_at(0x70acb4) == (unsigned char *)(void *)sf_gather_group, "orders: as shipped all three fixes are in");
 	WritePrivateProfileStringA("match", "GatherPoint", "1", sini), WritePrivateProfileStringA("match", "GroupOrders", "0", sini), WritePrivateProfileStringA("match", "NoWayCrash", "0", sini);
 	sft_image();
 	sf_init(sini);
