@@ -121,7 +121,7 @@
  *        (driverlost.c, driverlost_d3d.c; [display] DriverRestart=1).
  *        Three faults of the game with orders (smallfixes.c), each on this PC alone: after an order that did not fit into the turn the next
  *        one moves the right units ([match] GroupOrders=1), a unit that finds no way at all stops instead of crashing the game ([match]
- *        NoWayCrash=1), and, in but off, a gather order no longer takes a rally point on one PC only ([match] GatherPoint=0).
+ *        NoWayCrash=1), and a gather order no longer takes a rally point on one PC only ([match] GatherPoint=1).
  *        A version that crashes the game right after three starts in a row stays out of the next one, so that a repaired one can come (safestart.c;
  *        [startup] SafeStart=1).
  *        A dropped player leaves at the same turn on every PC when everybody has this version (dropturn.c; [match] DropTurn=1; gameplay fixes 8).
