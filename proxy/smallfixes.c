@@ -15,9 +15,10 @@
  *    a city then, whose rally point every PC has taken already. The other buildings have no part in the order anyway. Because the order itself is
  *    harmless, its recording is too, on every PC, with IRoN or without. Only orders of this PC's player change, to one he could give by clicking.
  *
- * 3. The crash when a unit finds no way (IRON-39; [match] NoWayCrash=1). A search that fails altogether ends the unit's order. Unit::do_move 0x5F7B30 goes
+ * 3. The crash when a unit finds no way (IRON-39; [match] NoWayCrash=0: off). A search that fails altogether ends the unit's order. Unit::do_move 0x5F7B30 goes
  *    on with it (0x5F8BD4), and Unit::find_path reads the unit's present order: none, a read of address 0, on every PC at once. With no order left the
- *    unit's move now ends there, by the way out the function has for that. It acts only where the game alone crashes for certain. */
+ *    unit's move now ends there, by the way out the function has for that. Off since 29 December 2026: find_path has ways out before that read (the unit's own place is blocked: it is set down on a free
+ *    one and the game goes on), and there this PC would do something else than a PC without IRoN. */
 
 #define SF_LOST 0x0094bf06u  /* add_group's one way out without a group: "xor eax, eax; mov ecx, [ebp-0C]" */
 #define SF_WHO 0x00c06354u   /* CommandPackage::last_who_sent, -1 = nobody yet */
@@ -145,7 +146,7 @@ static void sf_init(const char *inipath)
 	static const struct { const char *key; int def, (*install)(void); const char *what; } f[] = {
 		{ "GroupOrders", 1, sf_install_lost, "after an order that did not fit into the turn the next one names its units again" },
 		{ "GatherPoint", 1, sf_install_gather, "a gather order names only the finished cities, so it takes no rally point on this PC alone" },
-		{ "NoWayCrash", 1, sf_install_noway, "a unit that finds no way at all stops instead of crashing the game" },
+		{ "NoWayCrash", 0, sf_install_noway, "a unit that finds no way at all stops instead of crashing the game" },
 	};
 	for (int i = 0; i < 3; i++) {
 		int on = (int)GetPrivateProfileIntA("match", f[i].key, f[i].def, inipath) == 1, r = on ? f[i].install() : 0;
