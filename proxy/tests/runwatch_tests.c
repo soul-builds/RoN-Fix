@@ -129,6 +129,11 @@ static __attribute__((noinline)) void rwt_match(void)
 	int none = !cap_n; /* no settings record: nothing, and no crash */
 	zero(set, sizeof set);
 	rwt_u32(0xC061E8, (unsigned)(UINT_PTR)s);
+	rwt_u32(0xE863E8, 0);
+	rw_tick(1012);
+	rwt_u32(0xE863E8, 7);
+	rw_tick(1014);
+	check(!cap_n, "run watch: nothing in the main menu, where the frame count is not 0 and nobody is in the match");
 	*(unsigned *)(s + 0x10) = 4242424242u, *(unsigned *)(s + 0x20) = 0x20;
 	s[0x25] = 44, s[0x26] = 3, s[0x2B] = 5, s[0x41] = 1;
 	unsigned char *p = s + 0x74 + 2 * 0x8c;

@@ -165,6 +165,11 @@ static __attribute__((noinline)) void rw_match(void)
 	int n = 0;
 	if (!safe_read(exe_base + (0xC061E8 - 0x400000), &set, 4) || !set || !safe_read(set + 0x10, h, sizeof h))
 		return;
+	for (int k = 0; k < 8; k++)
+		n += safe_read(set + 0x74 + k * 0x8c, p, 1) && (p[0] & 1);
+	if (!n) /* the main menu, whose frame count is not 0 either */
+		return;
+	n = 0;
 	for (int k = 0; k < 30; k++)
 		n += wsprintfA(t + n, ", %s %u", opt[k], h[0x14 + k]);
 	logline("MATCH settings: seed %u, boxes %08x%s", *(const unsigned *)h, *(const unsigned *)(h + 0x10), t);
@@ -172,7 +177,7 @@ static __attribute__((noinline)) void rw_match(void)
 	for (int k = 0; k < 8; k++)
 		if (safe_read(set + 0x74 + k * 0x8c, p, sizeof p) && (p[0] & 1))
 			n += wsprintfA(t + n, " | %u: nation %u, team %u, flags %x, difficulty %u, handicap %u, plays %u", p[3], p[2], p[4], p[0] | p[1] << 8, p[8], p[5], p[6]);
-	logline("MATCH players%s", n ? t : ": none");
+	logline("MATCH players%s", t);
 }
 
 /* ---------------------------------------------------------------- the main loop: every round of it */
