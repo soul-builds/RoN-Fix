@@ -1,4 +1,4 @@
-/* ------------------------------------------------------------------ three faults of the original game with orders (core v36)
+/* ------------------------------------------------------------------ three faults of the original game with orders, one with loading (core v36)
  * Included by netproxy.c. How each was found and what stays open: reverse/small-fixes.md.
  * None of them needs the other players to have IRoN, so none is part of the gameplay fixes' number.
  *
@@ -18,7 +18,13 @@
  * 3. The crash when a unit finds no way (IRON-39; [match] NoWayCrash=0: off). A search that fails altogether ends the unit's order. Unit::do_move 0x5F7B30 goes
  *    on with it (0x5F8BD4), and Unit::find_path reads the unit's present order: none, a read of address 0, on every PC at once. With no order left the
  *    unit's move now ends there, by the way out the function has for that. Off since 29 December 2026: find_path has ways out before that read (the unit's own place is blocked: it is set down on a free
- *    one and the game goes on), and there this PC would do something else than a PC without IRoN. */
+ *    one and the game goes on), and there this PC would do something else than a PC without IRoN.
+ *
+ * 4. A crash while a match loads ([match] NoLoadCrash=1). The graphics of units and buildings are loaded from two lists, a step at a time. When a step
+ *    is done, GraphicPieces::process_load_over_time_builds 0x90C8E0 and _units 0x90C9E0 move the other n-1 entries of 4 bytes one place down, but
+ *    copy 4n-1 bytes instead of 4n-4. The 3 bytes too many land in the entry that is dropped at once, so nobody ever sees them, but they are
+ *    read from behind the list, and when a full list ends where the memory does, the game crashes. Now it is 4n-4. Only graphics: nothing that
+ *    another PC could notice. */
 
 #define SF_LOST 0x0094bf06u  /* add_group's one way out without a group: "xor eax, eax; mov ecx, [ebp-0C]" */
 #define SF_WHO 0x00c06354u   /* CommandPackage::last_who_sent, -1 = nobody yet */
@@ -26,6 +32,8 @@
 #define SF_ADD_GROUP 0x0094bb60u
 #define SF_NOWAY 0x005f8bd4u
 #define SF_NOWAY_END 0x005f82acu
+#define SF_LOAD_BUILDS 0x0090c9abu /* the move, from "mov ecx, [the list]" to "one entry less" */
+#define SF_LOAD_UNITS 0x0090ca96u
 
 /* named in the stubs */
 void *sf_lost_on __asm__("sf_lost_on");
@@ -139,17 +147,26 @@ static int sf_install_noway(void)
 	sf_noway_on = LF_EX(SF_NOWAY + 7), sf_noway_end = LF_EX(SF_NOWAY_END);
 	return write_jmp(LF_EX(SF_NOWAY), (void *)sf_noway_thunk, 7) ? 1 : -1;
 }
+static int sf_install_load(void)
+{
+	static const unsigned char to = 0xFC; /* lea eax, [eax*4-1] becomes [eax*4-4] */
+	if (!bytes_are(LF_EX(SF_LOAD_BUILDS), "8b8ecc0000008d0485ffffffff508d41045051e8e916c5ff83c40c8bc3ff8ec0000000") ||
+	    !bytes_are(LF_EX(SF_LOAD_UNITS), "8b8e940000008d0485ffffffff508d41045051e8fe15c5ff83c40c8bc3ff8e88000000"))
+		return 0;
+	return write_code(LF_EX(SF_LOAD_BUILDS + 9), &to, 1) && write_code(LF_EX(SF_LOAD_UNITS + 9), &to, 1) ? 1 : -1;
+}
 
 /* at start-up (exe build checked) */
 static void sf_init(const char *inipath)
 {
-	static const struct { const char *key; int def, (*install)(void); const char *what; } f[] = {
-		{ "GroupOrders", 1, sf_install_lost, "after an order that did not fit into the turn the next one names its units again" },
-		{ "GatherPoint", 1, sf_install_gather, "a gather order names only the finished cities, so it takes no rally point on this PC alone" },
-		{ "NoWayCrash", 0, sf_install_noway, "a unit that finds no way at all stops instead of crashing the game" },
+	static const struct { const char *tag, *key; int def, (*install)(void); const char *what; } f[] = {
+		{ "ORDERS", "GroupOrders", 1, sf_install_lost, "after an order that did not fit into the turn the next one names its units again" },
+		{ "ORDERS", "GatherPoint", 1, sf_install_gather, "a gather order names only the finished cities, so it takes no rally point on this PC alone" },
+		{ "ORDERS", "NoWayCrash", 0, sf_install_noway, "a unit that finds no way at all stops instead of crashing the game" },
+		{ "LOADING", "NoLoadCrash", 1, sf_install_load, "the lists of graphics to load are read to their end and no further" },
 	};
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		int on = (int)GetPrivateProfileIntA("match", f[i].key, f[i].def, inipath) == 1, r = on ? f[i].install() : 0;
-		logline(!on ? "ORDERS: off: %s ([match] %s=0)" : r > 0 ? "ORDERS: %s ([match] %s=1)" : "ORDERS: NOT possible, the game's code is not as expected: %s ([match] %s)", f[i].what, f[i].key);
+		logline(!on ? "%s: off: %s ([match] %s=0)" : r > 0 ? "%s: %s ([match] %s=1)" : "%s: NOT possible, the game's code is not as expected: %s ([match] %s)", f[i].tag, f[i].what, f[i].key);
 	}
 }

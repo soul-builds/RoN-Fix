@@ -121,7 +121,8 @@
  *        (driverlost.c, driverlost_d3d.c; [display] DriverRestart=1).
  *        Two faults of the game with orders (smallfixes.c), each on this PC alone: after an order that did not fit into the turn the next
  *        one moves the right units ([match] GroupOrders=1), and a gather order no longer takes a rally point on one PC only ([match]
- *        GatherPoint=1). A third is there but off: a unit that finds no way at all ([match] NoWayCrash=0).
+ *        GatherPoint=1). A third is there but off: a unit that finds no way at all ([match] NoWayCrash=0). And no crash when a list of
+ *        graphics to load ends where the memory does (smallfixes.c too; [match] NoLoadCrash=1).
  *        A version that crashes the game right after three starts in a row stays out of the next one, so that a repaired one can come (safestart.c;
  *        [startup] SafeStart=1).
  *        A dropped player leaves at the same turn on every PC when everybody has this version (dropturn.c; [match] DropTurn=1; gameplay fixes 8).
@@ -2910,7 +2911,7 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			dt_init();              /* before gs_init: it tells the lobby */
 			gs_init(exe_base, dir); /* after lt_set_release: it adds its part to our lobby tag */
 			gs_rec_init();        /* recordings: their rules noted when written, used when played back */
-			sf_init(ini);         /* three faults with orders, one of them off for now */
+			sf_init(ini);         /* three faults with orders, one of them off for now, and one with loading */
 			rs_init(ini);         /* ... and forward and back in them */
 			rr_init(ini);         /* ... and read without unpacking them again for every frame */
 			nm_install(ini, gs_rules_ready); /* IRoN's own maps: agreed on with the rules, so after them */
@@ -3376,7 +3377,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #include "offmap.c"    /* ways that start off the map: no crash (fix L), and under IRoN's rules none at all (O1-O3) */
 #include "gameswitch.c" /* the gameplay pack per match: loaded at session set-up when every player has it */
 #include "runwatch.c"  /* [telemetry] Run: the match's settings, how the game runs, where it stops or crashes, for problem reports */
-#include "smallfixes.c" /* three faults of the game with orders: lost groups, a rally point gone on one PC, a unit without a way */
+#include "smallfixes.c" /* faults of the game: lost groups, a rally point gone on one PC, a unit without a way; a crash while a match loads */
 #include "lobbyrow.c"  /* the lobby's rows: the IRoN tag behind the names, the ping at the right edge, the rest in the help box, this PC only */
 #include "roomlist.c"  /* the mouse on a room of the online list shows who is in it */
 #include "ironroom.c"  /* rooms for IRoN players only: hidden from all others, who are removed if they come in */

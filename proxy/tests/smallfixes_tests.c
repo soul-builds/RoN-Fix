@@ -1,4 +1,4 @@
-/* Unit tests for smallfixes.c: three faults of the original game with orders. Included by thunk_test.c.
+/* Unit tests for smallfixes.c: three faults of the original game with orders, one with loading. Included by thunk_test.c.
  * A stand-in image holds the game's code around the three places; the stubs are run in frames as the game has them there, with a few
  * instructions of the test's own behind each way out. In the game: tests/catalogue-2.6.toml, orders-*. */
 
@@ -37,6 +37,18 @@ static const char *sft_gather(const char *chosen, int says)
 	return same && sft_sent.calls <= 1 ? out_ : "the group is not as it was";
 }
 
+/* the runtime's memcpy as the game calls it for the lists: it says whether all it is told to read can be read, and copies nothing when not */
+static int sft_faults;
+static void *__cdecl sft_copy(void *to, const void *from, unsigned n)
+{
+	if (IsBadReadPtr(from, n))
+		return sft_faults++, to;
+	for (volatile unsigned i = 0; i < n; i++)
+		((volatile unsigned char *)to)[i] = ((const volatile unsigned char *)from)[i];
+	return to;
+}
+static void *sft_copyp = (void *)sft_copy;
+
 static void sft_image(void)
 {
 	jf_put(sft_at(0x94be33), "a2"), *(void **)sft_at(0x94be34) = sft_at(0xcae5fb);
@@ -49,6 +61,9 @@ static void sft_image(void)
 	jf_put(sft_at(0x5f8bd4), "c74734ffffffff8bcec74738ffffffffc7471001000000");
 	jf_put(sft_at(0x5f82ac), "b8010000005f5e5b8be55dc20400");
 	jf_put(sft_at(0x6179d0), "83b9dc00000000750333c0c3");
+	jf_put(sft_at(0x90c9ab), "8b8ecc0000008d0485ffffffff508d41045051e8e916c5ff83c40c8bc3ff8ec00000005f5e5b8be55dc3");
+	jf_put(sft_at(0x90ca96), "8b8e940000008d0485ffffffff508d41045051e8fe15c5ff83c40c8bc3ff8e880000005f5e5b8be55dc3");
+	jf_put(sft_at(0x55e0ac), "ff25"), *(void **)sft_at(0x55e0ae) = &sft_copyp;
 }
 /* a byte changed at any of the places: refused, and the place as it was */
 static int sft_refuses(const unsigned *flip, int n, unsigned site, int (*install)(void))
@@ -114,6 +129,34 @@ static int sft_run(void *site, int way)
 	sft_go();
 	return sft_way == way && sft_kept;
 }
+/* the end of the game's two loading functions, from the move on, run as it stands in the image: esi = the object, ebx = what it returns */
+__attribute__((naked, used)) static int sft_tail(void)
+{
+	__asm__ volatile("pushl %ebp\n\tmovl %esp, %ebp\n\tpushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl sft_esi, %esi\n\tmovl sft_ebx, %ebx\n\tjmp *sft_site\n");
+}
+/* a list of n entries that ends "gap" bytes before memory nobody may read, one step: 1 = as it must be, 0 = not, -1 = read behind the end */
+static int sft_step(unsigned site, int count_at, int list_at, int n, int gap, unsigned char *end)
+{
+	static unsigned char object[0x100];
+	int *list = (int *)(end - gap - 4 * n), ok;
+	for (int i = 0; i < n; i++)
+		list[i] = 0x01020304 * (i + 1);
+	*(int *)(object + count_at) = n, *(int **)(object + list_at) = list;
+	sft_site = sft_at(site), sft_esi = (int)object, sft_ebx = 1, sft_faults = 0;
+	ok = sft_tail() == 1 && *(int *)(object + count_at) == n - 1;
+	if (sft_faults)
+		return -1;
+	for (int i = 0; i < n - 1; i++)
+		ok &= list[i] == 0x01020304 * (i + 2);
+	return ok;
+}
+static int sft_steps(int gap, unsigned char *end, int want)
+{
+	int ok = 1;
+	for (int n = 2; n <= 64; n++)
+		ok &= sft_step(0x90c9ab, 0xc0, 0xcc, n, gap, end) == want && sft_step(0x90ca96, 0x88, 0x94, n, gap, end) == want;
+	return ok;
+}
 
 static void test_smallfixes(void)
 {
@@ -136,6 +179,8 @@ static void test_smallfixes(void)
 	      "gather point: in place, only the one call of the gather order goes to ours");
 	check(sf_install_noway() == 1 && sft_jumps(0x5f8bd4, (void *)sf_noway_thunk) && *sft_at(0x5f8bdb) == 0x8b && sf_noway_on == sft_at(0x5f8bdb) && sf_noway_end == sft_at(0x5f82ac), "no way: in place, both ways on are the game's");
 	check(sf_install_lost() == 0 && sf_install_noway() == 0 && sf_install_gather() != 1, "orders: never put in twice");
+	static const unsigned f4[] = { 0x90c9ab, 0x90c9ad, 0x90c9b3, 0x90c9b8, 0x90c9bb, 0x90c9bf, 0x90c9ca, 0x90ca96, 0x90ca98, 0x90ca9e, 0x90ca9f, 0x90caa6, 0x90caaa, 0x90cab5 };
+	check(sft_refuses(f4, 14, 0x90c9b1, sf_install_load) && sft_refuses(f4, 14, 0x90ca9c, sf_install_load), "loading: other code at either place: nothing written at both");
 
 	/* what this version ships: without a word in the settings the first two go in, the third (no way) stays out; each has its own switch */
 	static char sini[MAX_PATH + 32];
@@ -145,10 +190,11 @@ static void test_smallfixes(void)
 	sft_image();
 	sf_init(sini);
 	check(*sft_at(0x94bf06) == 0xE9 && *sft_at(0x5f8bd4) == 0xC7 && sft_at(0x70acb8) + *(int *)sft_at(0x70acb4) == (unsigned char *)(void *)sf_gather_group, "orders: as shipped the first two fixes are in, the third is not");
-	WritePrivateProfileStringA("match", "GatherPoint", "1", sini), WritePrivateProfileStringA("match", "GroupOrders", "0", sini), WritePrivateProfileStringA("match", "NoWayCrash", "1", sini);
+	check(*sft_at(0x90c9b4) == 0xFC && *sft_at(0x90ca9f) == 0xFC, "loading: as shipped the fix is in, at both places");
+	WritePrivateProfileStringA("match", "GatherPoint", "1", sini), WritePrivateProfileStringA("match", "GroupOrders", "0", sini), WritePrivateProfileStringA("match", "NoWayCrash", "1", sini), WritePrivateProfileStringA("match", "NoLoadCrash", "0", sini);
 	sft_image();
 	sf_init(sini);
-	check(*sft_at(0x94bf06) == 0x33 && *sft_at(0x5f8bd4) == 0xE9 && sft_at(0x70acb8) + *(int *)sft_at(0x70acb4) == (unsigned char *)(void *)sf_gather_group, "orders: each has its own switch");
+	check(*sft_at(0x94bf06) == 0x33 && *sft_at(0x5f8bd4) == 0xE9 && sft_at(0x70acb8) + *(int *)sft_at(0x70acb4) == (unsigned char *)(void *)sf_gather_group && *sft_at(0x90c9b4) == 0xFF && *sft_at(0x90ca9f) == 0xFF, "orders and loading: each has its own switch");
 	WritePrivateProfileStringA(0, 0, 0, sini), DeleteFileA(sini);
 
 	/* 1. a group that was not sent */
@@ -196,6 +242,23 @@ static void test_smallfixes(void)
 	check(count_of("ORDERS: a unit found no way at all") == 1, "no way: the log says it");
 	*(int *)(unit + 0xDC) = 0x700000;
 	check(sft_run((void *)sf_noway_thunk, 1) && *(int *)(order + 0x34) == -1 && sft_a == 0x11111111 && sft_c == 0x22222222 && sft_d == 5, "no way: with an order the game's own instruction runs and nothing else changes");
+
+	/* 4. the lists of graphics to load: the game's own code, with a list that ends at a page nobody may read */
+	DWORD old;
+	unsigned char *two = VirtualAlloc(NULL, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+	int ready = two && VirtualProtect(two + 0x1000, 0x1000, PAGE_NOACCESS, &old) && VirtualProtect(sft_at(0x90c000), 0x1000, PAGE_EXECUTE_READWRITE, &old) &&
+	            VirtualProtect(sft_at(0x55e000), 0x1000, PAGE_EXECUTE_READWRITE, &old);
+	check(ready, "loading: the test's memory");
+	if (ready) {
+		sft_image();
+		check(sft_steps(0, two + 0x1000, -1), "loading: the game alone reads behind a list that ends where the memory does, for 2 to 64 entries, buildings and units");
+		check(sft_steps(4, two + 0x1000, 1), "loading: with room behind the list the game alone moves the entries down");
+		check(sf_install_load() == 1 && *sft_at(0x90c9b4) == 0xFC && *sft_at(0x90c9b5) == 0xFF && *sft_at(0x90ca9f) == 0xFC && *sft_at(0x90caa0) == 0xFF, "loading: in place, one byte each");
+		check(sft_steps(0, two + 0x1000, 1), "loading: with the fix nothing behind the list is read, and the entries and their number are the same");
+		check(sft_steps(4, two + 0x1000, 1), "loading: with the fix and room behind the list: the same");
+		check(sf_install_load() == 0, "loading: never put in twice");
+	}
+	VirtualFree(two, 0, MEM_RELEASE);
 
 	exe_base = save;
 	VirtualFree(sft_exe, 0, MEM_RELEASE);
