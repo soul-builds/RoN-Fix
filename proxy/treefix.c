@@ -2,10 +2,10 @@
  * Included by netproxy.c after loginfix.c. How it was found and measured: reverse/new-maps.md, section 12d (2026-12-26).
  *
  * The game draws all trees of a view at once, and all their shadows at once. Two things in that are too small when a wood
- * fills a large screen at the farthest zoom (Black Forest at 2560 x 1440: 4,450 trees):
+ * fills a large screen at the farthest zoom (Black Forest at 2560 x 1440: 4,195 trees):
  *   - The shadows are flat squares on the ground (DecalFlushMethod::execute, 0x923FD0), four corner points each, and go through
  *     a buffer d3dgl.dll keeps for everything small: 16,383 points. From the 4,096th shadow on the game stops with its own
- *     error box and ends. Seen with the public IRoN 2.5.3 on Great Divide at 3200 x 2000 (4,405 trees).
+ *     error box and ends.
  *   - The trees (TreeFlushMethod::execute, 0x922350) are seven lists of corner points, one a texture, up to 26 points a tree.
  *     The triangles name their points in 16 bits. Behind the 65,536th point (2,520 trees) the numbers begin again at 0, and the
  *     triangles join the corners of the wrong trees: rows of dark triangles between the woods.

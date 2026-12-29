@@ -15,7 +15,13 @@
  *
  * Fix L, every match, this PC only: a read (or write) beside those tables that would crash finds a page of zeroes instead.
  * Nothing is done before the very moment the original game dies, so there is nothing to disagree about; what is readable is
- * read as it is, as on every PC without IRoN. Fixes E and J in netproxy.c answer the same 0 for the two readers they replace. */
+ * read as it is, as on every PC without IRoN. Fixes E and J in netproxy.c answer the same 0 for the two readers they replace.
+ *
+ * O1-O3, IRoN's rules only (rules 5: every player has them): the three calls of get_loc in the simulation go through
+ * om_group_place. When the answer is outside the map, the group is where its leader is: the game's own answer whenever the
+ * stored place does not count, and always inside. Everything else stays as the game has it. */
+
+#define OM_SQUARE 0x300 /* one square = 4 x 4 tiles, in the game's fine units */
 
 /* ---------------------------------------------------------------- fix L: no crash beside the map's tables */
 static int om_net_on, om_net_hits;
@@ -85,4 +91,35 @@ static int om_net_init(void)
 	if (!om_net_on)
 		om_net_on = AddVectoredExceptionHandler(1, om_fault) != 0;
 	return om_net_on;
+}
+
+/* ---------------------------------------------------------------- O1-O3: a group is never off the map (rules 5) */
+typedef int(THISCALL *om_place_fn)(unsigned char *group, int *x, int *y, int *z);
+static om_place_fn rf_om_place;    /* 0x70E030 GroupData::get_loc: 0 = x and y are set, 1 = no leader */
+static const int *const *rf_om_map; /* 0xC061D0: -> the map; +0 / +4 squares wide / high */
+static int om_old_rules;           /* a recording of a match with IRoN's rules 3, 4 or 6 is playing: they had no O1-O3 */
+static int om_place_logged;
+#define OM_G_PLACE 0x18 /* the group's stored place, x; the game itself ignores the place when it is below 0 */
+
+static int THISCALL om_group_place(unsigned char *group, int *x, int *y, int *z)
+{
+	int r = rf_om_place(group, x, y, z);
+	const int *map = *rf_om_map;
+	if (r || om_old_rules || !map || map[0] <= 0 || map[1] <= 0)
+		return r;
+	int w = map[0] * OM_SQUARE, h = map[1] * OM_SQUARE, x0 = *x, y0 = *y;
+	if (x0 >= 0 && y0 >= 0 && x0 < w && y0 < h)
+		return r;
+	int kept = *(int *)(group + OM_G_PLACE);
+	*(int *)(group + OM_G_PLACE) = -1;
+	r = rf_om_place(group, x, y, z);
+	*(int *)(group + OM_G_PLACE) = kept;
+	if (r)
+		return r;
+	*x = *x < 0 ? 0 : *x >= w ? w - 1 : *x; /* never needed so far: a leader has never been seen outside */
+	*y = *y < 0 ? 0 : *y >= h ? h - 1 : *y;
+	if (om_place_logged < 20)
+		logline("rules: a group's way would have started off the map (%d,%d; map %dx%d): it starts at its leader (%d,%d)%s", x0, y0, w, h, *x, *y,
+		        ++om_place_logged == 20 ? " (further ones not logged)" : "");
+	return r;
 }

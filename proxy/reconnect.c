@@ -195,7 +195,7 @@ static void rc_name(const unsigned char *peer, int player, char *out, int n)
 {
 	out[0] = 0;
 	if (peer)
-		read_refstr(peer + PEER_NAME, out, n);
+		read_peer_name(peer, out, n);
 	if (!out[0])
 		wsprintfA(out, "player %d", player + 1);
 }

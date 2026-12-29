@@ -760,7 +760,7 @@ static void lf_tick(void *self, DWORD now)
 			*b = *p;
 			b->at = now;
 		}
-		int held = p->ban && lf_banned(p->id);
+		int held = lf_banned(p->id) || lf_banned(p->steam);
 		logline("LOBBY %s booted from slot %d%s%s%s", p->name, i,
 		        held ? ": banned (ronfix-bans.txt), kept out until unbanned" : p->ban ? ": the ban could NOT be enforced" : ": free to join again",
 		        held && !may ? "; the removal waits: " : "", held && !may ? reason : "");
@@ -823,8 +823,14 @@ static void lf_tick(void *self, DWORD now)
 		read_wstring(seen[k].ptr + 0x5c, steam, sizeof steam);
 		if (lf_booted_find(seen[k].id, steam))
 			continue;
-		if (lf_banned(seen[k].id) || lf_banned(steam))
-			lf_kick(seen[k].id, seen[k].name, "on the ban list", 1);
+		if (!lf_banned(seen[k].id) && !lf_banned(steam))
+			continue;
+		lf_kick(seen[k].id, seen[k].name, "on the ban list", 1);
+		/* his game was quicker than the removal: he stands in the room, in a place, on the game's own network, although PlayFab
+		 * has let him go (seen between copies, 2026-12-24). The game's own Boot gets him out of that too */
+		struct lf_out *o = lf_out_of(seen[k].id);
+		if (o && o->out && now - o->at >= LF_BOOT_GRACE_MS && ir_boot(seen[k].id))
+			logline("LOBBY %s (on the ban list) still has a place in the room: booted", seen[k].name);
 	}
 	/* one removal per LF_GAP_MS */
 	if (now - lf_last_kick < LF_GAP_MS)

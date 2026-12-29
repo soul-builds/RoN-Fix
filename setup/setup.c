@@ -181,6 +181,10 @@ static void say_game_running(int g, const WCHAR *what)
 /* ------------------------------------------------------------------ finding the game */
 static int find_game(WCHAR *out)
 {
+#ifdef TEST_GAME /* tools\menu\reporttest.py: a made-up game folder, never the player's own, and nobody's shortcuts */
+	no_shortcut = 1;
+	return GetEnvironmentVariableW(L"IRON_TEST_GAME", out, MAX_PATH) != 0;
+#endif
 	WCHAR steam[MAX_PATH], vdf[MAX_PATH], cand[MAX_PATH];
 	DWORD sz = sizeof steam;
 	const WCHAR *def = L"C:\\Program Files (x86)\\Steam";
@@ -524,10 +528,10 @@ static const WCHAR logs_short[] =
 	L"IRoN can send its own log files to its developer, to find and fix lag, disconnects and crashes.";
 static const WCHAR logs_details[] =
 	L"What is sent, at each game start: the new parts of IRoN's own logs (lobby joins and leaves, ready clicks, "
-	L"match timing such as ping and lag per player, loading times, problems IRoN caught, update results), "
+	L"match timing such as ping and lag per player, loading times, problems IRoN caught, when and where the game crashed, update results), "
 	L"IRoN's version and a random install code.\n\n"
 	L"Not sent: your files, saved games, chat, passwords, or anything outside IRoN's logs.\n\n"
-	L"Player names and Steam/PlayFab IDs (yours and other players') are replaced with codes before anything is "
+	L"Player names of three letters or more and Steam/PlayFab IDs (yours and other players') are replaced with codes before anything is "
 	L"stored; your Windows user name never leaves your PC. Only the IRoN developer sees the logs; they are "
 	L"deleted after 180 days.\n\nYou can change this any time: open IRoN from the Start menu.";
 
@@ -552,6 +556,7 @@ static int consent_now(const WCHAR *dir)
 #include "taunts.c" /* the Rise of Babel taunts: downloaded from soul-builds/IRoN-packs when the box is ticked */
 #include "bans.c" /* the ban list: what the "Banned players" window shows and edits */
 #include "../proxy/shortcuts.h" /* Steam's shortcuts to the game show IRoN's icon */
+#include "report.c" /* "Report a problem": the window, and what goes into a report */
 
 /* Windows' Smart App Control: 0 off, 1 on, 2 evaluation (watches only), -1 not reported (older Windows) */
 static int sac_state(void)
@@ -621,6 +626,17 @@ static int sound_restore(const WCHAR *dir)
 		return 0;
 	}
 	return 1;
+}
+
+/* The notes that keep IRoN out of the game: starts that crashed (proxy/safestart.c), and a core that did not survive being loaded (loader.c).
+ * They name the core file by its size and time, and an Install that finds the same bytes in place does not write it again. */
+static void starts_forget(const WCHAR *dir)
+{
+	static const WCHAR *const notes[] = { L"ronfix\\starts.txt", L"ronfix\\core-skip.txt", L"ronfix\\core-loading.txt" };
+	WCHAR p[MAX_PATH];
+	for (int k = 0; k < 3; k++)
+		if (path(p, dir, notes[k]))
+			DeleteFileW(p);
 }
 
 /* logs: 1 send, 0 don't, -1 leave as it is */
@@ -743,11 +759,12 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 	int vn = _snprintf(v, sizeof v, "%d %ls\r\n", RONFIX_RELEASE, RONFIX_NAME);
 	if (!file_equals(p, v, (DWORD)vn))
 		write_all(p, v, (DWORD)vn);
+	starts_forget(dir); /* pressing Install switches IRoN on, whatever kept it out of the game before */
 	/* 6. 0.12's better graphics (ReShade) is taken out: with the Steam overlay on it could stop the game at start */
 	const WCHAR *gfx_note = graphics_remove(dir) ? L"\n\nBetter graphics (ReShade) from RoN-Fix 0.12 was removed: with Steam's "
 	                                               L"overlay on it could stop the game from starting." : L"";
 	say(L"IRoN %ls is installed. Start Rise of Nations from Steam as usual.%ls%ls%ls%ls", RONFIX_NAME,
-	    updates ? L" New versions download by themselves while you play and are used from the next start." : L" Automatic updates are off.",
+	    updates ? L" New versions download by themselves while you play and are used from the next start." : L" Automatic updates are off: the main menu tells you when a new version is out, and IRoN installs it only when you say so.",
 	    laa ? L"" : L"\n\n(The 4 GB memory setting could not be applied; everything else is in.)", gfx_note, cbp_note);
 	return 0;
 }
@@ -760,7 +777,8 @@ static void art_remove(const WCHAR *dir)
 {
 	static const WCHAR *const files[] = { L"ronfix\\optionswin-ronfix.xml", L"ronfix\\help-ronfix.xml",
 		                              L"ronfix\\game-wrote-help.xml", L"ronfix\\game-wrote-string_lookup.xml",
-		                              L"ronfix\\hires\\index.txt", L"IRoN-interface-art-README.txt" };
+		                              L"ronfix\\hires\\index.txt", L"IRoN-interface-art-README.txt",
+		                              L"ronfix\\topmenu-ronfix.xml", L"ronfix\\restart.txt" };
 	static const WCHAR *const globs[] = { L"ronfix\\hires\\*.rgba.x", L"ronfix\\hires\\cursors\\*.cur" };
 	WCHAR p[MAX_PATH];
 	for (unsigned k = 0; k < sizeof files / sizeof files[0]; k++)
@@ -819,6 +837,7 @@ static int do_restore(const WCHAR *dir)
 	DeleteFileW(p);
 	path(p, dir, L"ronfix\\version.txt");
 	DeleteFileW(p);
+	starts_forget(dir);
 	packs_remove_all(dir); /* the packs the setup installed (each one's own list of files) */
 	tp_remove(dir);        /* the taunts (proxy/taunt_pack.h) */
 	art_remove(dir);       /* and an art pack unzipped by hand */
@@ -879,9 +898,10 @@ static int run_action(HWND owner, int restore, const WCHAR *dir, int updates, in
 
 /* ------------------------------------------------------------------ window */
 enum { ID_CHANGE = 10, ID_INSTALL, ID_RESTORE, ID_CLOSE, ID_UPDATES, ID_STATUS, ID_DIR, ID_LOGS, ID_LOGS_INFO, ID_BANS, ID_BAN_LIST,
-       ID_BAN_UNBAN, ID_SAC, ID_PACKS };
+       ID_BAN_UNBAN, ID_SAC, ID_PACKS, ID_CHECK, ID_REPORT };
+#define S_REPORT 34 /* so much lower ends the window with the line about problem reports */
 static WCHAR gamedir[MAX_PATH];
-static HWND h_dir, h_status, h_install, h_restore, h_updates, h_logs, h_bans_text, h_bans, h_sac, h_packs;
+static HWND h_dir, h_status, h_install, h_restore, h_updates, h_logs, h_bans_text, h_bans, h_sac, h_packs, h_check;
 
 /* asks once, before the first install: 1 send, 0 don't, -1 the player closed the question (install cancelled) */
 static int ask_logs(HWND w)
@@ -926,6 +946,61 @@ static void bans_line(void)
 	EnableWindow(h_bans, n > 0);
 }
 
+/* ------------------------------------------------------------------ "Check for updates"
+ * The installed updater does it (ronfix-update.dll, ronfix_check: the same check the game makes at its start), on a thread of its own. */
+struct checked { DWORD size; int before, now, feed; char name[32]; }; /* update.c, struct ronfix_checked */
+#define WM_CHECKED (WM_APP + 1) /* wParam: ronfix_check's result, -1 = no updater, -2 = one from before 2.6 */
+static struct checked check_got;
+static int checking;
+static WCHAR check_dir[MAX_PATH];
+
+static DWORD WINAPI check_thread(void *w)
+{
+	WCHAR p[MAX_PATH];
+	int r = -1;
+	memset(&check_got, 0, sizeof check_got);
+	check_got.size = sizeof check_got;
+	if (path(p, check_dir, L"ronfix-update.dll")) {
+		HMODULE m = LoadLibraryExW(p, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+		int(__cdecl *check)(const WCHAR *, struct checked *) = m ? (int(__cdecl *)(const WCHAR *, struct checked *))(void *)GetProcAddress(m, "ronfix_check") : NULL;
+		WCHAR d[MAX_PATH];
+		if (m)
+			r = -2;
+		if (check && path(d, check_dir, L""))
+			r = check(d, &check_got);
+		if (m)
+			FreeLibrary(m); /* the next check, or an install, meets the new file */
+	}
+	PostMessageW((HWND)w, WM_CHECKED, (WPARAM)r, 0);
+	return 0;
+}
+/* what came of it; 1 = good news */
+static int check_words(int r, const struct checked *c, const WCHAR *installed, int game, WCHAR *t, int cap)
+{
+	if (r == 0 && c->now > c->before)
+		_snwprintf(t, cap, L"IRoN %hs is installed.\n\n%ls", c->name, game ? L"The game still runs the old version: quit it and start it again."
+		                                                                 : L"It is there the next time you start the game.");
+	else if (r == 0 && c->feed < c->now)
+		_snwprintf(t, cap, L"You have IRoN %ls, a test version. It is newer than the newest release, IRoN %hs.", installed, c->name);
+	else if (r == 0)
+		_snwprintf(t, cap, L"You have IRoN %ls, the newest version.", installed);
+	else if (r == 1)
+		_snwprintf(t, cap, L"You have IRoN %ls. IRoN could not reach its download page to see whether there is a newer version. Try again later.", installed);
+	else if (r == 3)
+		_snwprintf(t, cap, L"IRoN %hs is out, but it is made for another version of the game than yours. You keep IRoN %ls.", c->name, installed);
+	else if (r == 6)
+		_snwprintf(t, cap, L"IRoN %hs is out, but Windows does not let its files run on this PC. You keep IRoN %ls, and IRoN tries again in a few days.", c->name, installed);
+	else if (c->feed)
+		_snwprintf(t, cap, L"IRoN %hs is out, but it could not be installed. You keep IRoN %ls.\n\nGet IRoN-Setup.exe from IRoN's page, close the game and run it: "
+		                   L"soul-builds.github.io/RoN-Fix", c->name, installed);
+	else
+		_snwprintf(t, cap, L"You have IRoN %ls, but its updater %ls.\n\nTo be sure, get the newest IRoN-Setup.exe from IRoN's page, close the game and run it: "
+		                   L"soul-builds.github.io/RoN-Fix", installed,
+		           r == -2 ? L"cannot be asked from here yet" : r == 2 ? L"was offered files that did not come from IRoN, so nothing was changed" : L"could not be started");
+	t[cap - 1] = 0;
+	return r == 0;
+}
+
 static void refresh(void)
 {
 	WCHAR t[512], name[32];
@@ -963,6 +1038,7 @@ static void refresh(void)
 	if (s == S_INSTALLED) /* the box shows what is there; before the first install it keeps the player's choice */
 		SendMessageW(h_packs, BM_SETCHECK, packs_any(gamedir) ? BST_CHECKED : BST_UNCHECKED, 0);
 	SetWindowTextW(h_install, s == S_INSTALLED || s == S_OLD_RONFIX ? (rel >= RONFIX_RELEASE ? L"Reinstall" : L"Update") : L"Install");
+	EnableWindow(h_check, s == S_INSTALLED && !checking);
 	bans_line();
 	ShowWindow(h_sac, sac_state() == 1 ? SW_SHOW : SW_HIDE);
 }
@@ -1167,9 +1243,10 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 		h_status = ctl(w, L"STATIC", L"", 0, 20, 146, 380, 36, ID_STATUS, font);
 		/* only when Smart App Control is on: it can refuse unsigned RoN-Fix files */
 		h_sac = ctl(w, L"BUTTON", L"Smart App Control...", BS_PUSHBUTTON | WS_TABSTOP, 405, 146, 135, 26, ID_SAC, font);
-		h_updates = ctl(w, L"BUTTON", L"Keep IRoN up to date automatically (recommended)", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 186,
-		                 520, 22, ID_UPDATES, font);
+		h_updates = ctl(w, L"BUTTON", L"Keep IRoN up to date (recommended; if off, it only tells you)", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 186,
+		                 380, 22, ID_UPDATES, font);
 		SendMessageW(h_updates, BM_SETCHECK, BST_CHECKED, 0);
+		h_check = ctl(w, L"BUTTON", L"Check for updates", BS_PUSHBUTTON | WS_TABSTOP, 405, 180, 135, 26, ID_CHECK, font);
 		h_logs = ctl(w, L"BUTTON", L"Send IRoN's logs to help fix the game", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 212, 400, 22,
 		             ID_LOGS, font);
 		ctl(w, L"BUTTON", L"What is sent?", BS_PUSHBUTTON | WS_TABSTOP, 430, 210, 110, 26, ID_LOGS_INFO, font);
@@ -1181,9 +1258,14 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 		ctl(w, L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 440, 278, 100, 32, ID_CLOSE, font);
 		h_bans_text = ctl(w, L"STATIC", L"", 0, 20, 328, 410, 20, 0, font);
 		h_bans = ctl(w, L"BUTTON", L"Unban...", BS_PUSHBUTTON | WS_TABSTOP, 440, 324, 100, 26, ID_BANS, font);
+		int rep = report_there(gamedir) ? S_REPORT : 0; /* the line about problem reports, and room for it */
 		ctl(w, L"STATIC", L"To play the original game just once: hold Shift while the game starts, or add -original to "
 		                  L"its launch options in Steam.",
-		    0, 20, 362, 520, 36, 0, font);
+		    0, 20, 362 + rep, 520, 36, 0, font);
+		if (rep) {
+			ctl(w, L"STATIC", L"Lag, a crash, something odd in the game? Please tell us.", 0, 20, 362, 380, 20, 0, font);
+			ctl(w, L"BUTTON", L"Report a problem...", BS_PUSHBUTTON | WS_TABSTOP, 405, 358, 135, 26, ID_REPORT, font);
+		}
 		refresh();
 		return 0;
 	}
@@ -1209,9 +1291,16 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 				return 0;
 			HCURSOR old = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
 			int want_packs = SendMessageW(h_packs, BM_GETCHECK, 0, 0) == BST_CHECKED;
+			int was = installed_release(gamedir, NULL, 0);
 			int r = run_action(w, restore, gamedir, SendMessageW(h_updates, BM_GETCHECK, 0, 0) == BST_CHECKED, logs);
 			SetCursor(old);
 			refresh();
+			if (restore && r == 0 && report_asked(gamedir)) { /* it is done; the question changes nothing about that */
+				lstrcpynW(msg + lstrlenW(msg), L"\n\nWould you tell us why you took it out? It takes a minute, and it helps us to make IRoN better.", 2048 - lstrlenW(msg));
+				if (MessageBoxW(w, msg, L"IRoN", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+					report_window(w, gamedir, "restore", "", was);
+				return 0;
+			}
 			MessageBoxW(w, msg, L"IRoN", MB_OK | (r == 0 ? MB_ICONINFORMATION : MB_ICONWARNING));
 			if (!restore && r == 0) { /* then the interface art pack as its box says, and the taunts (every IRoN player has them) */
 				packs_apply(w, gamedir, want_packs);
@@ -1227,8 +1316,27 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 			MessageBoxW(w, t, L"IRoN: what is sent", MB_OK | MB_ICONINFORMATION);
 			return 0;
 		}
+		case ID_CHECK: {
+			HANDLE t;
+			if (checking)
+				return 0;
+			lstrcpyW(check_dir, gamedir);
+			t = CreateThread(NULL, 0, check_thread, w, 0, NULL);
+			if (!t)
+				return 0;
+			CloseHandle(t);
+			checking = 1;
+			SetWindowTextW(h_check, L"Checking...");
+			EnableWindow(h_check, FALSE);
+			EnableWindow(h_install, FALSE); /* not both at once */
+			EnableWindow(h_restore, FALSE);
+			return 0;
+		}
 		case ID_BANS:
 			bans_window(w);
+			return 0;
+		case ID_REPORT:
+			report_window(w, gamedir, "app", "", 0);
 			return 0;
 		case ID_SAC:
 			MessageBoxW(w, sac_text, L"IRoN: Windows' Smart App Control is on", MB_OK | MB_ICONINFORMATION);
@@ -1238,6 +1346,16 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 			return 0;
 		}
 		break;
+	case WM_CHECKED: {
+		WCHAR t[600], name[32];
+		checking = 0;
+		SetWindowTextW(h_check, L"Check for updates");
+		refresh();
+		installed_release(check_dir, name, 32);
+		int good = check_words((int)wp, &check_got, name, game_running() != G_NONE, t, 600);
+		MessageBoxW(w, t, L"IRoN", MB_OK | (good ? MB_ICONINFORMATION : MB_ICONWARNING));
+		return 0;
+	}
 	case WM_ACTIVATE: /* the game may have banned someone while this window was open */
 		if (LOWORD(wp) != WA_INACTIVE && h_bans_text)
 			bans_line();
@@ -1265,6 +1383,74 @@ static void write_result(const WCHAR *file)
 	DWORD w;
 	WriteFile(f, msg, (DWORD)(lstrlenW(msg) * sizeof(WCHAR)), &w, NULL);
 	CloseHandle(f);
+}
+
+/* ------------------------------------------------------------------ "Restart now" in the game's menu
+ * The game (proxy/versionmenu.c) writes its process number to ronfix\restart.txt, has Windows open this app and quits. The app waits until
+ * it is gone, for Steam too, and has Steam start it again. An old order (the PC was switched off in between) counts for nothing. */
+#ifndef RESTART_URL
+#define RESTART_URL L"steam://rungameid/287450"
+#endif
+#define RESTART_KEY L"Software\\Valve\\Steam\\Apps\\287450"
+/* the order next to this app: the process number, 0 = none. It is taken away. */
+static DWORD restart_order(void)
+{
+	WCHAR p[MAX_PATH];
+	char b[32] = { 0 };
+	DWORD got = 0;
+	FILETIME made, now;
+	lstrcpynW(p, selfpath, MAX_PATH - 16);
+	WCHAR *e = wcsrchr(p, '\\');
+	if (!e)
+		return 0;
+	lstrcpyW(e + 1, L"restart.txt");
+	HANDLE f = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+	if (f == INVALID_HANDLE_VALUE)
+		return 0;
+	ReadFile(f, b, sizeof b - 1, &got, NULL);
+	GetFileTime(f, NULL, NULL, &made);
+	CloseHandle(f);
+	DeleteFileW(p);
+	GetSystemTimeAsFileTime(&now);
+	ULONGLONG age = ((ULONGLONG)now.dwHighDateTime << 32 | now.dwLowDateTime) - ((ULONGLONG)made.dwHighDateTime << 32 | made.dwLowDateTime);
+	return age < 120ull * 10000000 ? strtoul(b, NULL, 10) : 0;
+}
+static void restart_game(DWORD pid)
+{
+	HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+	DWORD r = h ? WaitForSingleObject(h, 60000) : WAIT_OBJECT_0;
+	if (h)
+		CloseHandle(h);
+	if (r != WAIT_OBJECT_0) {
+		MessageBoxW(NULL, L"Rise of Nations takes very long to close. When it is gone, start it again: the new IRoN is in place.", L"IRoN",
+		            MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+		return;
+	}
+	for (int k = 0; k < 60; k++) { /* Steam refuses to start a game it takes for running */
+		DWORD on = 0, sz = sizeof on;
+		if (RegGetValueW(HKEY_CURRENT_USER, RESTART_KEY, L"Running", RRF_RT_REG_DWORD, NULL, &on, &sz) != ERROR_SUCCESS || !on)
+			break;
+		Sleep(250);
+	}
+	Sleep(500);
+	if ((INT_PTR)ShellExecuteW(NULL, L"open", RESTART_URL, NULL, NULL, SW_SHOWNORMAL) <= 32)
+		MessageBoxW(NULL, L"The new IRoN is in place. Start Rise of Nations again from Steam.", L"IRoN", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+}
+
+/* the game this app was installed into; a setup elsewhere looks for it */
+static void own_game(WCHAR *dir)
+{
+	WCHAR p[MAX_PATH], q[MAX_PATH];
+	lstrcpynW(p, selfpath, MAX_PATH);
+	for (int k = 0; k < 2; k++) {
+		WCHAR *e = wcsrchr(p, '\\');
+		if (e)
+			*e = 0;
+	}
+	if (path(q, p, L"riseofnations.exe") && exists(q))
+		lstrcpyW(dir, p);
+	else
+		find_game(dir);
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
@@ -1321,6 +1507,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 		return r;
 	}
 
+	GetModuleFileNameW(NULL, selfpath, MAX_PATH);
+	DWORD again = argc == 1 ? restart_order() : 0;
+	if (again) {
+		restart_game(again);
+		CoUninitialize();
+		return 0;
+	}
+	char order[16] = "";
+	int report = argc == 1 ? report_order(selfpath, order, sizeof order) : argc == 2 && !wcscmp(argv[1], L"--report");
+
 	/* window */
 	INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES };
 	InitCommonControlsEx(&icc);
@@ -1333,8 +1529,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 	ncm.lfMessageFont.lfWeight = FW_BOLD;
 	ncm.lfMessageFont.lfHeight = MulDiv(ncm.lfMessageFont.lfHeight, 3, 2);
 	bold = CreateFontIndirectW(&ncm.lfMessageFont);
+	if (report)
+		own_game(gamedir);
+	if (report && report_there(gamedir)) { /* only that window: the game asked for it */
+#ifdef REPORT_MARK /* the menu test (tools\menu\restart_mark.h): no window on the desktop of whoever sits here */
+		REPORT_MARK(order);
+#else
+		report_window(NULL, gamedir, !strcmp(order, "crash") ? "crash" : order[0] ? "menu" : "app", order, 0);
+#endif
+		CoUninitialize();
+		return 0;
+	}
 	find_game(gamedir);
-	GetModuleFileNameW(NULL, selfpath, MAX_PATH);
 	shortcut(selfpath, 1); /* the installed app after an update from 0.15 or older: its Start menu entry gets the new name */
 
 	WNDCLASSW wc = { 0 };
@@ -1345,7 +1551,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 	wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
 	wc.lpszClassName = L"RoNFixSetup";
 	RegisterClassW(&wc);
-	RECT r = { 0, 0, S(560), S(410) };
+	RECT r = { 0, 0, S(560), S(410 + (report_there(gamedir) ? S_REPORT : 0)) };
 	DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 	AdjustWindowRect(&r, style, FALSE);
 	WCHAR title[64];

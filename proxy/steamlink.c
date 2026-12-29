@@ -399,7 +399,7 @@ static void sl_sync_peers(void *self, DWORD now)
 		p->ptr = cur[i];
 		p->sid = v;
 		p->rtt_min = ~0u;
-		read_refstr(cur[i] + PEER_NAME, p->name, sizeof p->name);
+		read_peer_name(cur[i], p->name, sizeof p->name);
 		if (!p->name[0])
 			lstrcpyA(p->name, "?");
 		p->hello_at = now - SL_HELLO_EVERY; /* say hello now */
@@ -752,7 +752,7 @@ static void sl_player_label(int player, char *out)
 	unsigned char *peer = sl_peer_of_player(player);
 	name[0] = 0;
 	if (peer)
-		read_refstr(peer + PEER_NAME, name, sizeof name);
+		read_peer_name(peer, name, sizeof name);
 	if (name[0])
 		wsprintfA(out, "player %d (%s)", player, name);
 	else
@@ -768,7 +768,7 @@ static void sl_wait_line(int player, unsigned ms, char *out)
 	const struct sl_peer *p = sl_wpeer;
 	sl_wait_name[0] = 0;
 	if (peer)
-		read_refstr(peer + PEER_NAME, sl_wait_name, sizeof sl_wait_name);
+		read_peer_name(peer, sl_wait_name, sizeof sl_wait_name);
 	if (!sl_wait_name[0])
 		wsprintfA(sl_wait_name, "player %d", player + 1);
 	const char *hint = "";
@@ -783,7 +783,7 @@ static void sl_stall_line(int player, int n, char *out)
 	unsigned char *peer = sl_peer_of_player(player);
 	name[0] = 0;
 	if (peer)
-		read_refstr(peer + PEER_NAME, name, sizeof name);
+		read_peer_name(peer, name, sizeof name);
 	if (!name[0])
 		wsprintfA(name, "player %d", player + 1);
 	wsprintfA(out, "IRoN: the game keeps waiting for %s (%d short stalls in the last minute)", name, n);

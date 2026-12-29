@@ -1,3 +1,5 @@
 LIBRARY ronfix-update.dll
 EXPORTS
     ronfix_update
+    ronfix_check
+    ronfix_crashed

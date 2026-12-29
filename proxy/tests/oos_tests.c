@@ -24,6 +24,24 @@ static void test_oos(void)
 	mk_refstr(oos_peerD + PEER_NAME, L"Dan", 0);
 	peer[0] = peerA, peer[1] = peerB, peer[2] = oos_peerC, peer[3] = oos_peerD;
 
+	/* 0. a name is noted for the log upload as it is read, whatever line it goes into (id_note: known = not written again) */
+	{
+		char nm[48], many[24];
+		zero(id_hash, sizeof id_hash), id_count = id_next = 0;
+		read_peer_name(oos_peerC, nm, sizeof nm);
+		int noted = id_count;
+		id_note("Cleo");
+		check(!lstrcmpA(nm, "Cleo") && noted == 1 && id_count == 1, "log upload: a player's name is on the list as soon as it has been read");
+		for (int k = 0; k < 1100; k++)
+			wsprintfA(many, "Somebody %d", k), id_note(many);
+		int full = id_count, at = id_next;
+		id_note("Somebody 1099"), id_note("Somebody 200");
+		int same = id_next == at;
+		id_note("Cleo");
+		check(full == 1024 && same && id_next == (at + 1) % 1024, "log upload: more players than the memory of one run: only the oldest are written again");
+		zero(id_hash, sizeof id_hash), id_count = id_next = 0;
+	}
+
 	/* 1. one game differs from the other three */
 	cs[0] = cs[1] = cs[3] = 0x1111, cs[2] = 0x2222;
 	oos_judge(cs, peer, rep, 100000, line, log);

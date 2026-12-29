@@ -236,6 +236,8 @@ static int THISCALL nk_toggle_hook(void *self, int id)
 {
 	if (id < 0x7400 || id > 0x74ff)
 		return nk_toggle_orig(self, id);
+	if (id == 0x7408)
+		ir_click(self); /* IRoN Players Only (ironroom.c) */
 	int host = 0, single = 0;
 	unsigned bit = id == NK_ARM_ID ? NK_ARM : id == NK_NUKE_ID ? NK_NUKE : 0;
 	if (bit && nk_window(&host, &single) == (unsigned char *)self && host && nk_usable(single) && !td_countdown())

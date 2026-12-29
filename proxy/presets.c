@@ -819,7 +819,7 @@ static void pr_tick(void *self)
 static unsigned char *nk_box[2]; /* nukes.c's check boxes */
 static unsigned char *pr_iron_ctl(int id)
 {
-	return id == ML_POOL_ID ? ml_pool : id == PR_COMBO_ID ? pr_combo : id == PR_LABEL_ID ? pr_label : id == PR_BANS_ID ? pr_bans : id == 0x7406 || id == 0x7407 ? nk_box[id - 0x7406] : 0;
+	return id == ML_POOL_ID ? ml_pool : id == PR_COMBO_ID ? pr_combo : id == PR_LABEL_ID ? pr_label : id == PR_BANS_ID ? pr_bans : id == 0x7406 || id == 0x7407 ? nk_box[id - 0x7406] : id == 0x7408 ? ir_box : 0;
 }
 
 /* at start-up, after ml_install */

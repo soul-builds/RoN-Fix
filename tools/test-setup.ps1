@@ -24,6 +24,7 @@ if ($Dll) {
 		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern void setup_test_shortcut(string progs, string target, int appStart);' +
 		'[DllImport(@"' + $Dll + '")] public static extern void setup_test_refuse_loader(int on);' +
 		'[DllImport(@"' + $Dll + '")] public static extern int setup_test_game(int action);' +
+		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_report(int action, string where, int r, int kept, System.Text.StringBuilder o, int cap);' +
 		'[DllImport(@"' + $Dll + '")] public static extern int setup_test_classify(int procs, int shown, int hung);' +
 		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_packs(string dir, string dldir, byte[] key, int remove);' +
 		'[DllImport(@"' + $Dll + '", CharSet = CharSet.Unicode)] public static extern int setup_test_taunts(string dir, string zip, int cancel, System.Text.StringBuilder o, int cap);' +
@@ -118,9 +119,12 @@ try {
 	$same = 'CrossplayNetLib.dll', 'ronfix-core.dll', 'ronfix-update.dll', 'dssl.dll', 'ronfix\version.txt'
 	$before = @{}; foreach ($f in $same) { $before[$f] = (Get-Item "$g\$f").LastWriteTimeUtc.Ticks }
 	Start-Sleep -Milliseconds 1100
+	$notes = "$g\ronfix\starts.txt", "$g\ronfix\core-skip.txt", "$g\ronfix\core-loading.txt" # what keeps IRoN out of the game after crashes at the start
+	foreach ($f in $notes) { [IO.File]::WriteAllText($f, 'x') }
 	$code = Run @('--install', "`"$g`"", '--no-shortcut')
 	$touched = @($same | Where-Object { (Get-Item "$g\$_").LastWriteTimeUtc.Ticks -ne $before[$_] })
 	Check ($code -eq 0 -and $touched.Count -eq 0) "install again: identical files left untouched (written again: $($touched -join ', '))"
+	Check (@($notes | Where-Object { Test-Path $_ }).Count -eq 0) 'install again: IRoN is switched on, whatever kept it out of the game before'
 
 	# 0.13 dropped better graphics: every install removes what 0.12 put in, and nothing else
 	# ReShade 6.8.0's own ReShade32.dll, as 0.12 installed it (RONFIX_RESHADE32 = its path, if it is somewhere else)
@@ -328,6 +332,26 @@ try {
 		$code = Run @('--install', "`"$g`"", '--no-shortcut')
 		Check ($code -eq 0 -and (TauntIs 102 'A102')) 'taunts: an install over it (an update) keeps the pack'
 		Remove-Item $td -Recurse -Force
+	}
+
+	# problem reports (setup/report.c): the game's order next to the app, the switch, the sentence for each result
+	if ($Dll) {
+		$rf = "$g\ronfix\report.txt"
+		function Order($text, $age = 0) {
+			if ($null -ne $text) { [IO.File]::WriteAllText($rf, $text); (Get-Item $rf).LastWriteTimeUtc = [DateTime]::UtcNow.AddSeconds(-$age) }
+			$sb = New-Object System.Text.StringBuilder 64; $n = [S.T]::setup_test_report(0, "$g\ronfix\RoN-Fix.exe", 0, 0, $sb, 64); "$n $sb $(Test-Path $rf)"
+		}
+		$r = @('menu', "mark`r`n", 'crash' | ForEach-Object { Order $_ })
+		Check (($r -join ', ') -eq '1 menu False, 1 mark False, 1 crash False') "report: the game's order is read once and taken away ($($r -join ', '))"
+		$r = @((Order 'menu' 600), (Order 'menu' -600), (Order 'format c:'), (Order ''), (Order $null))
+		Check (@($r | Where-Object { $_ -notmatch '^0 .*False$' }).Count -eq 0) "report: an old order, one from the future, another word, an empty file, none: nothing opens ($($r -join ', '))"
+		$sb = New-Object System.Text.StringBuilder 900; $keep = [IO.File]::ReadAllBytes("$g\ronfix.ini"); $asked = @()
+		foreach ($v in "[report]`r`nEnabled=1`r`n", "[report]`r`nEnabled=0`r`n", "[net]`r`nx=1`r`n") { [IO.File]::WriteAllText("$g\ronfix.ini", $v); $asked += [S.T]::setup_test_report(1, $g, 0, 0, $sb, 900) }
+		[IO.File]::WriteAllBytes("$g\ronfix.ini", $keep)
+		$out = if ((Get-Content (Join-Path $PSScriptRoot '..\proxy\report_on.h') -Raw) -match '(?m)^#define REPORT_SHIPPED 1') { 1 } else { 0 }
+		Check (($asked -join ' ') -eq "1 0 $out") "report: the question at Restore follows [report] Enabled, and what this version ships when the key is missing ($($asked -join ' '))"
+		$words = foreach ($k in 1..4) { foreach ($kept in 0, 1) { [void][S.T]::setup_test_report(2, $g, $k, $kept, $sb, 900); $sb.ToString() } }
+		Check (@($words | Where-Object { $_.Length -lt 60 -or $_.Length -gt 420 }).Count -eq 0 -and @($words | Where-Object { $_ -match 'Nothing is lost' }).Count -ge 3) 'report: every result has its sentence, whole'
 	}
 
 	# what the interface size leaves: the art pack the player unzipped, its readme, IRoN's Options copies; plus one

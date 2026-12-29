@@ -81,7 +81,8 @@ static const char *const ml_names[ML_LAST + 1] = {
 	"Colonial Powers", "East Indies", "East Meets West", "Atlantic Sea Power", "Nile Delta", "British Isles"};
 static WCHAR ml_text[ML_NEWLAST + 1][40], ml_one_text[NM_COUNT][90];
 static WCHAR ml_sum_text[120];
-static const WCHAR ml_row_text[] = L"#ICON87Map Pool", ml_done_text[] = L"Done";
+/* what players read since 2.6 (user, 2026-12-26); up to 2.5 it was "Map Pool", the name the code and the log lines keep */
+static const WCHAR ml_row_text[] = L"#ICON87Random from Set", ml_done_text[] = L"Done";
 static unsigned char ml_gs[0x14];
 typedef unsigned char *(THISCALL *ml_find_vfn)(void *, void *, int, int);
 static unsigned char *(*ml_find)(unsigned char *win, const WCHAR *name); /* a child control by name (tests: a fake) */
@@ -99,7 +100,7 @@ static int (*pr_help_fn)(int control, char (*lines)[120], int max); /* presets.c
 
 static const char *ml_name(int m) { return m >= ML_NEW ? m <= ML_NEWLAST ? nm_name[m - ML_NEW] : 0 : m >= 0 ? ml_names[m] : 0; }
 /* the maps the Pool can hold: those Secret Random can roll, and IRoN's own while this PC can make them */
-static ml_set ml_listable(void) { return ML_ROLLABLE | (nm_ready ? ((ML_BIT(NM_COUNT) - 1) & ~ML_BIT(NM_SCARCITY)) << ML_NEW : 0); }
+static ml_set ml_listable(void) { return ML_ROLLABLE | (nm_ready ? ((ML_BIT(NM_COUNT) - 1) & ~(ml_set)NM_HELD) << ML_NEW : 0); }
 static int ml_count(ml_set set)
 {
 	int n = 0;
@@ -544,11 +545,13 @@ static int ml_help(int control, char (*lines)[120], int max)
 {
 	if (control != ML_POOL_ID) {
 		int n = nk_help(control, lines, max);
+		if (!n)
+			n = ir_help(control, lines, max);
 		return n ? n : pr_help_fn ? pr_help_fn(control, lines, max) : 0;
 	}
 	if (max < 2)
 		return 0;
-	lstrcpynA(lines[0], "IRoN's Map Pool: tick the maps this match may be played on.", 120);
+	lstrcpynA(lines[0], "Random from Set: tick the maps this match may be played on.", 120);
 	lstrcpynA(lines[1], "One of them is picked at random when the match starts; the others see Secret Random.", 120);
 	return 2;
 }
@@ -882,13 +885,20 @@ static const char pr_xml_ins[] = "\r\n      <POSITIONING x=\"170\" y=\"48\">"
 /* the switches No Armageddon and No Nukes (nukes.c): a sixth row of check boxes in the RULESWIN, one under each of the
  * game's two columns. In an online room each column has five (check0-4 right, check5-9 left: check10 is never asked for),
  * from y 584 on, 26 apart; for a sixth in the same place they go 22 apart, from 582 on (ml_xml_rows). */
-static const char nk_xml_ins[] = "\r\n      <POSITIONING y=\"692\">"
+static const char nk_xml_fmt[] = "\r\n      <POSITIONING y=\"%d\">"
                                  "\r\n        <CHECK name=\"ronfix_noarmageddon\" id=\"29702\" title=\"No Armageddon\" show=\"0\" right_inverse=\"14\" "
                                  "percent_width=\"-400\" height=\"21\"/>"
                                  "\r\n      </POSITIONING>"
-                                 "\r\n      <POSITIONING x=\"20\" y=\"692\">"
+                                 "\r\n      <POSITIONING x=\"20\" y=\"%d\">"
                                  "\r\n        <CHECK name=\"ronfix_nonukes\" id=\"29703\" title=\"No Nukes\" show=\"0\" percent_width=\"400\" height=\"21\"/>"
                                  "\r\n      </POSITIONING>";
+/* IRoN Players Only (ironroom.c), a seventh row in the left column: then all go 21 apart, their own height, and the window
+ * gets 15 pixels more (its lower edge at 760 of the 768 the smallest screen has) */
+static const char ir_xml_ins[] = "\r\n      <POSITIONING x=\"20\" y=\"708\">"
+                                 "\r\n        <CHECK name=\"ronfix_irononly\" id=\"29704\" title=\"IRoN Players Only\" show=\"0\" percent_width=\"400\" height=\"21\"/>"
+                                 "\r\n      </POSITIONING>";
+static char nk_xml_ins[sizeof nk_xml_fmt + 8]; /* with the sixth row's place: 692, or 687 when a seventh follows */
+static const char ir_xml_high[] = " height=\"725\"", ir_xml_higher[] = " height=\"740\"";
 static const char nk_xml_right[] = "<POSITIONING y=\"584\" inc_y=\"26\">", nk_xml_left[] = "<POSITIONING x=\"20\" y=\"584\" inc_y=\"26\">";
 
 /* the end of the group whose POSITIONING starts at a (past its </POSITIONING>), if it holds both controls; -1 = not */
@@ -919,10 +929,10 @@ static int ml_xml_at(const char *src, DWORD n, const char *win, const char *grou
  * is as expected; 0 = neither: nothing handed over */
 static char *ml_xml_make(const char *src, DWORD n, DWORD *out_n)
 {
-	pr_xml_ok = ml_xml_pool = nk_xml_ok = 0;
+	pr_xml_ok = ml_xml_pool = nk_xml_ok = ir_xml_ok = 0;
 	if (uis_find(src, n, "ronfix_pool") >= 0 || uis_find(src, n, "ronfix_preset") >= 0)
 		return 0;
-	int at[3] = {-1, -1, -1}, rows[2] = {-1, -1};
+	int at[3] = {-1, -1, -1}, rows[2] = {-1, -1}, high = -1; /* high: the RULESWIN's height, when a seventh row comes in */
 	const char *ins[3] = {ml_xml_ins, pr_xml_ins, nk_xml_ins};
 	if (ml_ok)
 		at[0] = ml_xml_at(src, n, "<RULESWIN ", "<POSITIONING x=\"192\" y=\"55\">", "<COMBOBOX name=\"rules1\" ", "<COMBOBOX name=\"rules6\" ");
@@ -938,10 +948,16 @@ static char *ml_xml_make(const char *src, DWORD n, DWORD *out_n)
 			}
 		if (rows[0] >= 0 && rows[1] > rows[0] && ml_xml_at(src, n, "<RULESWIN ", nk_xml_right, "<CHECK name=\"check0\" ", "<CHECK name=\"check4\" ") >= 0)
 			at[2] = ml_xml_at(src, n, "<RULESWIN ", nk_xml_left, "<CHECK name=\"check5\" ", "<CHECK name=\"check9\" ");
+		if (at[2] >= 0 && ir_ready) {
+			int end = win + uis_find(src + win, n - (DWORD)win, ">"), k = uis_find(src + win, n - (DWORD)win, ir_xml_high);
+			if (k >= 0 && end > win && win + k < end)
+				high = win + k;
+		}
 	}
 	if (at[0] < 0 && at[1] < 0 && at[2] < 0)
 		return 0;
-	DWORD extra = 0;
+	wsprintfA(nk_xml_ins, nk_xml_fmt, high >= 0 ? 687 : 692, high >= 0 ? 687 : 692);
+	DWORD extra = high >= 0 ? (DWORD)lstrlenA(ir_xml_ins) : 0;
 	for (int j = 0; j < 3; j++)
 		extra += at[j] >= 0 ? (DWORD)lstrlenA(ins[j]) : 0;
 	char *o = HeapAlloc(GetProcessHeap(), 0, n + extra + 1);
@@ -954,8 +970,16 @@ static char *ml_xml_make(const char *src, DWORD n, DWORD *out_n)
 			if (at[j] == i)
 				for (const char *c = ins[j]; *c; c++)
 					w[k++] = *c;
-		if (at[2] >= 0 && (i == rows[0] || i == rows[1])) { /* the game's two columns: from 582 on, 22 apart */
-			for (const char *c = i == rows[0] ? "<POSITIONING y=\"582\" inc_y=\"22\">" : "<POSITIONING x=\"20\" y=\"582\" inc_y=\"22\">"; *c; c++)
+		if (high >= 0 && at[2] == i)
+			for (const char *c = ir_xml_ins; *c; c++)
+				w[k++] = *c;
+		if (i == high)
+			for (const char *c = ir_xml_higher; *c; c++)
+				w[k++] = *c, i++;
+		if (at[2] >= 0 && (i == rows[0] || i == rows[1])) { /* the game's two columns: from 582 on, 22 or 21 apart */
+			char closer[48];
+			wsprintfA(closer, i == rows[0] ? "<POSITIONING y=\"582\" inc_y=\"%d\">" : "<POSITIONING x=\"20\" y=\"582\" inc_y=\"%d\">", high >= 0 ? 21 : 22);
+			for (const char *c = closer; *c; c++)
 				w[k++] = *c, i++;
 		}
 		if (i < (int)n)
@@ -963,7 +987,7 @@ static char *ml_xml_make(const char *src, DWORD n, DWORD *out_n)
 	}
 	w[k] = 0;
 	*out_n = k;
-	pr_xml_ok = at[1] >= 0, ml_xml_pool = at[0] >= 0, nk_xml_ok = at[2] >= 0;
+	pr_xml_ok = at[1] >= 0, ml_xml_pool = at[0] >= 0, nk_xml_ok = at[2] >= 0, ir_xml_ok = high >= 0;
 	return o;
 }
 static int ml_cf_redirect(DWORD *sp)

@@ -321,6 +321,7 @@ static void lt_pings(void)
 #define LT_SLOT 0x3b
 #define LT_SENT 0xa87 /* the copy of the slots as last sent */
 #define LT_READY 0x3a
+#define LT_TEAM 0x37
 #define LT_EARLY_MS 1500
 typedef void(THISCALL *lt_push_fn)(void *conn, unsigned slot, int force);
 static lt_push_fn lt_push;     /* (tests: a fake) */
@@ -364,14 +365,19 @@ static void lt_early(DWORD now)
 		return;
 	if (!safe_read(lt_conn_pp, &conn, 4) || !conn)
 		return;
-	unsigned char ready = 0, was = 0, *sent = conn + LT_SENT + slot * LT_SLOT + LT_READY;
-	if (!safe_read(conn + slot * LT_SLOT + LT_READY, &ready, 1) || ready != slots[slot].v[10] || !safe_read(sent, &was, 1))
+	unsigned char ready = 0, was = 0, team = 0, *sent = conn + LT_SENT + slot * LT_SLOT + LT_READY, *sent_team = conn + LT_SENT + slot * LT_SLOT + LT_TEAM;
+	if (!safe_read(conn + slot * LT_SLOT + LT_READY, &ready, 1) || ready != slots[slot].v[10] || !safe_read(sent, &was, 1) || !safe_read(sent_team, &team, 1))
 		return;
+	/* A team never sent or received (0xff) stays out of it: from then on the service would name it over the host's own, and Barbarians showed
+	 * "1 v 0" there (2026-12-27; autosend.c). The player's own first change sends it as in the game. */
+	int no_team = team == 0xff && safe_read(conn + slot * LT_SLOT + LT_TEAM, sent_team, 1);
 	lt_early_at = now ? now : 1, lt_early_tries++;
 	*sent = (unsigned char)~ready;
 	lt_push(conn, (unsigned)slot, 0);
 	if (*sent == (unsigned char)~ready)
 		*sent = was; /* nothing was sent */
+	if (no_team)
+		*sent_team = 0xff;
 	logline("LOBBY tag: this PC's slot %d posted, so that the others know it has " LT_PRODUCT, slot);
 }
 

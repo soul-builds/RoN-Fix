@@ -28,7 +28,7 @@
  * tag "[IRoN 2.2]" too, without the fonts), and the ping stands at the right edge of the name's box in its own colour: the
  * setup window draws its closed dropdowns itself (vtable +0x18C, 0x5C47C0), the text with CALL 0x50F6E0 at 0x5C54D1; there
  * lr_draw_c draws the ping with the same function, right-aligned. Where that call is not as expected, or the name leaves
- * no room, the ping follows the name as before, or is left to the help box. Since 2.5.2 the mark is a small Greek helmet
+ * no room, the ping follows the name as before, or is left to the help box. Since 2.6 the mark is a small Greek helmet
  * (the new logo, 2026-12-24) in the bolt head's place. */
 
 #define LR_TEXT 128   /* characters of a row's text, the tag included */
@@ -447,7 +447,7 @@ static void lr_help_iron(unsigned char *setup, unsigned control)
 	if (safe_read(ctl + 0x184, &render, 4) && render && safe_read(render, &vt, 4) && vt)
 		((lr_rect_fn)vt[0xcc / 4])(render, rect);
 	lr_screen(ctl, rect);
-	if (control != 0x7406 && control != 0x7407) /* the check boxes' help is beside them (0x005C3BF0) */
+	if (control < 0x7406 || control > 0x7408) /* the check boxes' help is beside them (0x005C3BF0) */
 		rect[0] = (short)(rect[0] - 0xaa);
 	lr_reset(box);
 	*(DWORD *)(box + 0x308) = *(DWORD *)rect, *(DWORD *)(box + 0x30c) = *(DWORD *)(rect + 2);

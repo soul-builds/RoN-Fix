@@ -25,6 +25,23 @@ __declspec(dllexport) int __stdcall setup_test_run(int action, const WCHAR *dir,
 }
 
 
+/* problem reports: 0 = the game's order next to self (the word goes to out), 1 = may the question at Restore come (dir), 2 = the sentence for a
+ * result (r; kept) */
+__declspec(dllexport) int __stdcall setup_test_report(int action, const WCHAR *where, int r, int kept, WCHAR *out, int cap)
+{
+	char word[16] = "";
+	out[0] = 0;
+	if (action == 0) {
+		int ok = report_order(where, word, sizeof word);
+		MultiByteToWideChar(CP_ACP, 0, word, -1, out, cap);
+		return ok;
+	}
+	if (action == 1)
+		return report_asked(where);
+	report_words((enum rp_sent)r, kept, out, cap);
+	return lstrlenW(out);
+}
+
 /* the game-running check: action 0 = game_running() (G_NONE 0, G_OPEN 1, G_STUCK 2), 1 = game_end() (1 = none left) */
 __declspec(dllexport) int __stdcall setup_test_game(int action)
 {

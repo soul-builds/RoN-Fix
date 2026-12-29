@@ -240,9 +240,9 @@ static void test_maplist(void)
 	*(int *)(ml_tstyle.c + 0x568) = 2; /* Random Sea */
 	ml_tick(ml_fns);
 	unsigned char *row = lf_entry(ml_tstyle.c, ML_ROW);
-	check(row && ml_tindex(&ml_tstyle, row) == 6 && *(int *)(ml_tstyle.c + 0x274) == 24 && ml_wstarts(ml_ttext(&ml_tstyle, ML_ROW), "#ICON87Map Pool") &&
+	check(row && ml_tindex(&ml_tstyle, row) == 6 && *(int *)(ml_tstyle.c + 0x274) == 24 && ml_wstarts(ml_ttext(&ml_tstyle, ML_ROW), "#ICON87Random from Set") &&
 	          lf_entry(ml_tstyle.c, 5) && ml_tindex(&ml_tstyle, lf_entry(ml_tstyle.c, 5)) == 5 && ml_tindex(&ml_tstyle, lf_entry(ml_tstyle.c, 6)) == 7,
-	      "maplist: \"Map Pool\" in the Map Style list right after Secret Random Sea, the rest moved one down");
+	      "maplist: \"Random from Set\" (the Map Pool) in the Map Style list right after Secret Random Sea, the rest moved one down");
 	ml_tick(ml_fns);
 	check(*(int *)(ml_tstyle.c + 0x274) == 24, "maplist: one Map Pool row, not one per tick");
 

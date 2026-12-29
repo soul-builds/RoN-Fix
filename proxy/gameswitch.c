@@ -59,7 +59,8 @@
 #define GS_ORIG_HASH 0xc2aa5921u  /* the game's own 13 files (Steam build of 2024-06-20) */
 #define GS_GRID_ORIG 0x1e664726u  /* damage grid, FNV-1a 32: a fresh original start (sha256 501b47ed...) */
 #define GS_GRID_PACK 0x42d62a29u  /* ... a start with pack 1 and fix F (sha256 bc3a34a4...) */
-#define GS_RULES 4                /* the rules (code fixes with the game's own data) this core carries. 4 = core v35: the
+#define GS_RULES 5                /* the rules (code fixes with the game's own data) this core carries. 5 = IRoN 2.6: also
+                                   * O1-O3, no group's way starts off the map (offmap.c). 4 = core v35: the
                                    * same fixes as 3, now loaded for every match (gs_at_setup): up to IRoN 2.3 a PC that
                                    * had played before in the same run had the game's own damage numbers again, and went
                                    * out of sync at frame 3 with one that had not (found 2026-12-23). A new number, so
@@ -99,6 +100,9 @@ enum { GS_M_ORIG = 0, GS_M_PACK = 1, GS_M_RULES = 2 };
                                    * have loaded the original game, and two PCs near the limit could even have split. The
                                    * set-up comes on every PC at the same point of the load; with other players required
                                    * (gs_needed) a later solo start never takes the decision, and a new lobby window clears it. */
+
+/* the number this PC's rules have: with [match] DropTurn=1 also "a dropped player leaves at the same turn on every PC" (dropturn.c) */
+static int gs_number(void) { return dt_ready ? GS_RULES_DROP : GS_RULES; }
 
 static int gs_switch, gs_solo;        /* [gamefix] Switch / Solo */
 static int gs_rules_on, gs_rules_ready; /* [gamefix] Rules; this PC can play the rules (code, hooks and data as they must be) */
@@ -392,8 +396,8 @@ __attribute__((naked)) static void r3_seed_thunk(void)
 
 /* ---------------------------------------------------------------- the code fixes: written for the pack, restored after */
 enum { GS_F, GS_G1, GS_G2, GS_G3, GS_G4, GS_G5, GS_G7, GS_H1, GS_M1, GS_M2, GS_M3, GS_M4,
-	   GS_R1A, GS_R1B, GS_R1C, GS_R1D, GS_R1E, GS_R1F, GS_R1G, GS_R1H, GS_R1I, GS_R2, GS_R4, GS_R3, GS_NSITES };
-#define GS_IS_CALL(i) ((i) == GS_M1 || (i) == GS_M2 || ((i) >= GS_R1A && (i) <= GS_R4)) /* stay calls: return like the game's */
+	   GS_R1A, GS_R1B, GS_R1C, GS_R1D, GS_R1E, GS_R1F, GS_R1G, GS_R1H, GS_R1I, GS_R2, GS_R4, GS_R3, GS_O1, GS_O2, GS_O3, GS_NSITES };
+#define GS_IS_CALL(i) ((i) == GS_M1 || (i) == GS_M2 || ((i) >= GS_R1A && (i) <= GS_R4) || (i) >= GS_O1) /* stay calls: return like the game's */
 struct gs_site {
 	unsigned va;
 	int n;
@@ -430,6 +434,10 @@ static const struct gs_site gs_sites[GS_NSITES] = {
 	/* R4: `push 0xffff / push 0 / call 0xA39D70 / mov ecx, eax / and ecx, 0x80000007` in C_game_setup_init */
 	{ 0x5ACDC2, 5, "e8a9cf4800", 0x5ACDBB, "68ffff00006a00e8a9cf48008bc881e107000080", "R4 start order around the map" },
 	{ 0x58C2A1, 15, "be71150000c7851cecffff71150000", 0x58C29A, "c7459cffffffff", "R3 lobby slot shuffle seed" },
+	/* O: the three calls of GroupData::get_loc 0x70E030 that decide something in a match (the others only move this PC's view) */
+	{ 0x705133, 5, "e8f88e0000", 0x70512A, "6a00508d45d08bce50e8f88e00000fb64e4a", "O1 a group's way starts on the map (move)" },
+	{ 0x7032B4, 5, "e877ad0000", 0x7032AB, "6a00508d45108bcb50e877ad000085c0", "O2 a group's way starts on the map (patrol)" },
+	{ 0x6FD3B0, 5, "e87b0c0100", 0x6FD3A5, "508d45ecc1ee025083e601e87b0c0100", "O3 a group's way starts on the map (guard)" },
 };
 static unsigned char gs_offb[GS_NSITES][16], gs_onb[GS_NSITES][16];
 
@@ -440,6 +448,7 @@ static void gs_site_bytes(void)
 	for (int i = GS_R1A; i <= GS_R4; i++)
 		thunk[i] = (void *)c_rand_hi;
 	thunk[GS_R3] = (void *)r3_seed_thunk;
+	thunk[GS_O1] = thunk[GS_O2] = thunk[GS_O3] = (void *)om_group_place;
 	for (int i = 0; i < GS_NSITES; i++) {
 		const char *h = gs_sites[i].off;
 		for (int k = 0; k < gs_sites[i].n; k++, h += 2) {
@@ -459,6 +468,7 @@ static void gs_site_bytes(void)
 	rf_sm_map = (unsigned char *const *)(void *)gs_at(0xC061D0);
 	rf_sm_count = gs_at(0x609827), rf_sm_skip = gs_at(0x60982F);
 	rf_rng_global = gs_at(0xC06184), rf_r3_back = gs_at(0x58C2B0);
+	rf_om_place = (om_place_fn)(void *)gs_at(0x70E030), rf_om_map = (const int *const *)(void *)gs_at(0xC061D0);
 	*(unsigned *)gs_offb[GS_M4] = (unsigned)(UINT_PTR)gs_at(0xCBE338); /* ring offsets within radius 2 (the game's) */
 	*(unsigned *)gs_onb[GS_M4] = (unsigned)(UINT_PTR)gs_at(0xCBE340);  /* within radius 4 */
 	gs_onb[GS_F][0] = 0x94, gs_onb[GS_F][1] = 0x48, gs_onb[GS_F][2] = 0, gs_onb[GS_F][3] = 0; /* add eax, 0x4894 */
@@ -599,6 +609,8 @@ static int gs_hooks_install(void)
 	       gs_hook_call(GS_VA_SETUP_B, (void *)gs_setup_b, &gs_setup_b_orig);
 }
 
+static int gs_in_rules(void) { return gs_loaded == GS_M_RULES; } /* dropturn.c */
+
 /* ---------------------------------------------------------------- what this PC says, and what the others say */
 /* our ronfix_ver value: "<release>:<name>", then ":g<pack>" while this PC can load the pack and ":r<rules>" while it
  * can play the rules (an empty third part when only the rules: "24:1.2::r1") */
@@ -617,7 +629,7 @@ static void gs_tag(void)
 		lt_val[i++] = ':'; /* no release name: an empty second part keeps the third in its place */
 	i += gs_ready ? wsprintfA(lt_val + i, ":g%d", GS_PACK) : wsprintfA(lt_val + i, ":");
 	if (gs_rules_ready)
-		i += wsprintfA(lt_val + i, ":r%d", GS_RULES);
+		i += wsprintfA(lt_val + i, ":r%d", gs_number());
 	if (gs_rules_ready && nm_ready)
 		i += wsprintfA(lt_val + i, ":m%d", NM_VERSION); /* IRoN's own maps (newmaps.c), a fifth part */
 	if (gs_rules_ready && nk_ready)
@@ -756,9 +768,9 @@ static int gs_decide(void *lobby, char *why, int cap)
 			pack = 0;
 			wsprintfA(why, "%s has no gameplay pack %d ready (or has not said so yet)", id, GS_PACK);
 		}
-		if (rules && r != GS_RULES) {
+		if (rules && r != gs_number()) {
 			rules = 0;
-			wsprintfA(rwhy, "%s has no IRoN gameplay fixes %d (or has not said so yet)", id, GS_RULES);
+			wsprintfA(rwhy, "%s has no IRoN gameplay fixes %d (or has not said so yet)", id, gs_number());
 		}
 		maps = maps && gs_member_maps == NM_VERSION; sw = sw && gs_member_sw == NK_VERSION;
 	}
@@ -774,9 +786,9 @@ static int gs_decide(void *lobby, char *why, int cap)
 			pack = 0;
 			wsprintfA(why, "slot %d (%s) is not a lobby member with gameplay pack %d", s, slots[s].a[0] ? slots[s].a : slots[s].b, GS_PACK);
 		}
-		if (rules && r != GS_RULES) {
+		if (rules && r != gs_number()) {
 			rules = 0;
-			wsprintfA(rwhy, "slot %d (%s) is not a lobby member with IRoN gameplay fixes %d", s, slots[s].a[0] ? slots[s].a : slots[s].b, GS_RULES);
+			wsprintfA(rwhy, "slot %d (%s) is not a lobby member with IRoN gameplay fixes %d", s, slots[s].a[0] ? slots[s].a : slots[s].b, gs_number());
 		}
 		maps = maps && gs_member_maps == NM_VERSION; sw = sw && gs_member_sw == NK_VERSION;
 	}
@@ -876,7 +888,7 @@ static void gs_do_switch(int want)
 			        GS_PACK, (unsigned long)(GetTickCount() - t0), gs_bits(gs_swapped), GS_PACK, GS_NSITES, gs_grid_seen);
 		else if (want == GS_M_RULES)
 			logline("GAMEPLAY IRoN gameplay fixes %d loaded for this session in %lu ms: the game's own data files, %d code fixes, damage grid %08x",
-			        GS_RULES, (unsigned long)(GetTickCount() - t0), GS_NSITES, gs_grid_seen);
+			        gs_number(), (unsigned long)(GetTickCount() - t0), GS_NSITES, gs_grid_seen);
 		else
 			logline("GAMEPLAY original rules loaded again in %lu ms: code fixes taken out, damage grid %08x", (unsigned long)(GetTickCount() - t0), gs_grid_seen);
 		return;
@@ -895,7 +907,7 @@ static void gs_do_switch(int want)
 			             : "The original rules could NOT be verified either: restart the game before playing with others.");
 		else
 			logline("GAMEPLAY switch FAILED: IRoN gameplay fixes %d did not load as expected (damage grid %08x, expected %08x; %d files read from the pack). %s",
-			        GS_RULES, got, gs_grid_want[GS_M_RULES], gs_bits(files),
+			        gs_number(), got, gs_grid_want[GS_M_RULES], gs_bits(files),
 			        back ? "The original rules are loaded again and this session uses them. If the lobby agreed on the fixes, expect out of sync."
 			             : "The original rules could NOT be verified either: restart the game before playing with others.");
 	} else {
@@ -964,7 +976,7 @@ static const char *gs_rec_word(int mode)
 {
 	static char w[24];
 	if (mode == GS_M_RULES)
-		wsprintfA(w, "rules %d", GS_RULES);
+		wsprintfA(w, "rules %d", gs_number());
 	else if (mode == GS_M_PACK)
 		wsprintfA(w, "pack %d", GS_PACK);
 	else
@@ -1015,16 +1027,27 @@ static int gs_rec_cf(DWORD *sp)
 	return gs_rec_next ? gs_rec_next(sp) : 0;
 }
 /* the word in a note (n characters at s) is the one for that mode */
+static int gs_rec_fixes; /* the rules number of the note last found to be GS_M_RULES */
 static int gs_rec_is(const char *s, DWORD n, int mode)
 {
 	const char *w = gs_rec_word(mode);
 	DWORD k = 0;
 	while (k < n && w[k] && s[k] == w[k])
 		k++;
-	if (k == n && !w[k])
+	if (k == n && !w[k]) {
+		if (mode == GS_M_RULES)
+			gs_rec_fixes = GS_RULES;
 		return 1;
-	/* noted by IRoN 2.2 or 2.3: the same fixes (it plays back right when it was the first match of its game run) */
-	return mode == GS_M_RULES && n == 7 && s[0] == 'r' && s[1] == 'u' && s[2] == 'l' && s[3] == 'e' && s[4] == 's' && s[5] == ' ' && s[6] == '3';
+	}
+	/* other numbers with the same fixes: 3 = noted by IRoN 2.2 or 2.3 (it plays back right when it was the first match of its game run) and 4 = by 2.4
+	 * to 2.5.4, both without O1-O3, which stay out of the playback (om_old_rules); GS_RULES and GS_RULES_DROP: whichever this PC plays with now, a
+	 * recording of the other plays back right, the drop is in it, at the turn it had; 6 = the drop turn without O1-O3, from test versions */
+	if (mode == GS_M_RULES && n == 7 && s[0] == 'r' && s[1] == 'u' && s[2] == 'l' && s[3] == 'e' && s[4] == 's' && s[5] == ' ' &&
+	    s[6] >= '3' && s[6] <= '0' + GS_RULES_DROP) {
+		gs_rec_fixes = s[6] - '0';
+		return 1;
+	}
+	return 0;
 }
 /* the rules a recording was noted with: GS_M_*, -1 = no note, -2 = other fixes than this core's */
 static int gs_rec_mode(const WCHAR *base)
@@ -1193,12 +1216,16 @@ static int gs_needed(const char **why)
 	static char buf[160];
 	int pending = gs_pending && gs_used_gen != gs_gen && gs_others() && GetTickCount() - gs_pending_at < GS_PENDING_MS;
 	gs_pending = gs_rec_new = 0;
+	gs_await = 0; /* a set-up did follow, also in a room without anybody else (pending is 0 there): no note ten minutes into the match */
+	nm_rec_old = nm_rec_ver = 0;
+	om_old_rules = 0;
 	nm_may = pending ? nm_everyone : 1; /* IRoN's own maps: everyone has them; alone, the seed says; a recording's note, below */
 	WCHAR path[MAX_PATH], rec[MAX_PATH];
 	int others = gs_others(), playing = !pending && !others && gs_rec_loading(path);
 	nk_at_setup(pending ? nk_everyone : others ? 0 : playing ? -2 : -1); /* the host's switches (nukes.c) */
+	dt_session(pending && gs_decided == GS_M_RULES && gs_rules_ready);    /* a dropped player leaves at the same turn everywhere (dropturn.c) */
 	if (pending) {
-		gs_used_gen = gs_gen, gs_await = 0; /* one lobby window starts one match */
+		gs_used_gen = gs_gen; /* one lobby window starts one match */
 		if (gs_decided == GS_M_PACK) {
 			*why = "multiplayer: every player in the lobby has the pack ready";
 			return gs_ready ? GS_M_PACK : GS_M_ORIG;
@@ -1226,15 +1253,19 @@ static int gs_needed(const char **why)
 		gs_rec_maps = 0;
 		int m = gs_rec_base(path, rec, MAX_PATH) ? gs_rec_mode(rec) : -1, noted = m != -1;
 		if (noted) /* without a note (another PC's) the seed says */
-			nm_may = gs_rec_maps == NM_VERSION;
+			nm_may = nm_rec(gs_rec_maps);
+		else
+			nm_rec_ver = NM_NO_NOTE;
 		if (gs_rec_maps && (!nm_may || !nm_ready))
 			logline("MAPS the recording is of a match on one of IRoN's maps %d, and this PC %s: it cannot play back right", gs_rec_maps,
 			        nm_ready ? "makes other ones" : "has them off");
 		if (!noted && is_short)
 			m = GS_M_RULES; /* everybody had IRoN; the short delay is on by default since 2.0, as the fixes are */
 		if (m == GS_M_RULES && gs_rules_ready)
-			*why = noted ? "a recording, noted as played with the IRoN gameplay fixes"
-			             : "a recording IRoN has no note of, but every player had IRoN: played with the gameplay fixes";
+			om_old_rules = noted && (gs_rec_fixes < 5 || gs_rec_fixes == 6), /* without a note nothing tells the version: as this IRoN plays */
+			*why = !noted       ? "a recording IRoN has no note of, but every player had IRoN: played with the gameplay fixes"
+			       : om_old_rules ? "a recording, noted as played with the IRoN gameplay fixes of an older version"
+			                      : "a recording, noted as played with the IRoN gameplay fixes";
 		else if (m == GS_M_PACK && gs_ready)
 			*why = "a recording, noted as played with the gameplay pack";
 		else {
@@ -1255,6 +1286,7 @@ void gs_at_setup(void)
 {
 	static const char *const names[3] = { "the original game", "the gameplay pack", "the IRoN gameplay fixes" };
 	const char *why = "";
+	nm_way_off(); /* what the last match's map had is over */
 	int want = gs_needed(&why);
 	gs_setups++;
 	/* The fixes are loaded for every match, not only the first: since the last load the game has put its own damage numbers
@@ -1343,7 +1375,7 @@ static void gs_log_start(void)
 {
 	if (gs_rules_ready)
 		logline("GAMEPLAY IRoN gameplay fixes %d: ready. This PC tells every lobby it has them (r%d); a match uses them when every player says the same "
-		        "(and not every player has the gameplay pack), otherwise the original game. Alone: %s.%s", GS_RULES, GS_RULES,
+		        "(and not every player has the gameplay pack), otherwise the original game. Alone: %s.%s", gs_number(), gs_number(),
 		        gs_solo ? "the fixes ([gamefix] Solo=1)" : "the original game ([gamefix] Solo=0)",
 		        lt_enabled && lt_val[0] ? "" : " BUT nothing is posted to lobbies ([lobby] Tags=0, or no release number): multiplayer stays original.");
 	else if (gs_rules_on)
@@ -1376,7 +1408,7 @@ static void gs_retake(DWORD now)
 		if (want == GS_M_PACK)
 			logline("GAMEPLAY pack %d ON for this lobby: every player has it ready (loaded when the match starts)", GS_PACK);
 		else if (want == GS_M_RULES && want != gs_decided)
-			logline("GAMEPLAY IRoN gameplay fixes %d ON for this lobby: every player has them (loaded when the match starts)", GS_RULES);
+			logline("GAMEPLAY IRoN gameplay fixes %d ON for this lobby: every player has them (loaded when the match starts)", gs_number());
 		else if (want == GS_M_ORIG)
 			logline(gs_rules_ready ? "GAMEPLAY gameplay fixes off for this lobby: %s" : "GAMEPLAY pack off for this lobby: %s", why);
 		gs_decided = want;
@@ -1411,7 +1443,7 @@ static void gs_tick(int setup_open, int setup_closed_now, int setup_opened_now, 
 			if (gs_decided == GS_M_PACK)
 				logline("GAMEPLAY for this match: gameplay pack %d (every player has it ready)", GS_PACK);
 			else if (gs_decided == GS_M_RULES)
-				logline("GAMEPLAY for this match: IRoN gameplay fixes %d (every player has them)", GS_RULES);
+				logline("GAMEPLAY for this match: IRoN gameplay fixes %d (every player has them)", gs_number());
 			else
 				logline("GAMEPLAY for this match: the original game: %s", gs_decided < 0 ? "no decision was taken" : gs_why);
 		}
