@@ -37,12 +37,15 @@ static const char *sft_gather(const char *chosen, int says)
 	return same && sft_sent.calls <= 1 ? out_ : "the group is not as it was";
 }
 
-/* the runtime's memcpy as the game calls it for the lists: it says whether all it is told to read can be read, and copies nothing when not */
-static int sft_faults;
+/* the runtime's memcpy as the game calls it for the lists: how far behind the list's end it is told to read, and whether that can be read; copies nothing when not */
+static struct { int calls, past, faults, only_past; const unsigned char *end; } sft_read;
 static void *__cdecl sft_copy(void *to, const void *from, unsigned n)
 {
-	if (IsBadReadPtr(from, n))
-		return sft_faults++, to;
+	sft_read.calls++, sft_read.past = (int)((const unsigned char *)from + n - sft_read.end);
+	if (IsBadReadPtr(from, n)) {
+		sft_read.faults++, sft_read.only_past = sft_read.past > 0 && !IsBadReadPtr(from, n - sft_read.past);
+		return to;
+	}
 	for (volatile unsigned i = 0; i < n; i++)
 		((volatile unsigned char *)to)[i] = ((const volatile unsigned char *)from)[i];
 	return to;
@@ -61,8 +64,8 @@ static void sft_image(void)
 	jf_put(sft_at(0x5f8bd4), "c74734ffffffff8bcec74738ffffffffc7471001000000");
 	jf_put(sft_at(0x5f82ac), "b8010000005f5e5b8be55dc20400");
 	jf_put(sft_at(0x6179d0), "83b9dc00000000750333c0c3");
-	jf_put(sft_at(0x90c9ab), "8b8ecc0000008d0485ffffffff508d41045051e8e916c5ff83c40c8bc3ff8ec00000005f5e5b8be55dc3");
-	jf_put(sft_at(0x90ca96), "8b8e940000008d0485ffffffff508d41045051e8fe15c5ff83c40c8bc3ff8e880000005f5e5b8be55dc3");
+	jf_put(sft_at(0x90c980), "8b86c000000083f8017520c786c000000000000000c786a400000000000000b8010000005f5e5b8be55dc38b8ecc0000008d0485ffffffff508d41045051e8e916c5ff83c40c8bc3ff8ec00000005f5e5b8be55dc3");
+	jf_put(sft_at(0x90ca6e), "8b868800000083f801751dc7868800000000000000c7466c00000000b8010000005f5e5b8be55dc38b8e940000008d0485ffffffff508d41045051e8fe15c5ff83c40c8bc3ff8e880000005f5e5b8be55dc3");
 	jf_put(sft_at(0x55e0ac), "ff25"), *(void **)sft_at(0x55e0ae) = &sft_copyp;
 }
 /* a byte changed at any of the places: refused, and the place as it was */
@@ -129,32 +132,37 @@ static int sft_run(void *site, int way)
 	sft_go();
 	return sft_way == way && sft_kept;
 }
-/* the end of the game's two loading functions, from the move on, run as it stands in the image: esi = the object, ebx = what it returns */
+/* the end of the game's two loading functions, run as it stands in the image from where they load the number of entries: esi = the object, ebx = what they return */
 __attribute__((naked, used)) static int sft_tail(void)
 {
 	__asm__ volatile("pushl %ebp\n\tmovl %esp, %ebp\n\tpushl %ebx\n\tpushl %esi\n\tpushl %edi\n\tmovl sft_esi, %esi\n\tmovl sft_ebx, %ebx\n\tjmp *sft_site\n");
 }
-/* a list of n entries that ends "gap" bytes before memory nobody may read, one step: 1 = as it must be, 0 = not, -1 = read behind the end */
-static int sft_step(unsigned site, int count_at, int list_at, int n, int gap, unsigned char *end)
+/* one step with a list of n entries that ends "gap" bytes before "wall", where memory begins that nobody may read. 1 = the game's code asks for "past" bytes from
+ * behind the list, that is a fault or not, and the number of entries, the entries and what lies behind them are as they must be */
+static int sft_step(unsigned site, int count_at, int list_at, int n, int gap, unsigned char *wall, int past, int faults)
 {
 	static unsigned char object[0x100];
-	int *list = (int *)(end - gap - 4 * n), ok;
-	for (int i = 0; i < n; i++)
+	int *list = (int *)(wall - gap - 4 * n), ok;
+	for (int i = 0; i < n + gap / 4; i++)
 		list[i] = 0x01020304 * (i + 1);
 	*(int *)(object + count_at) = n, *(int **)(object + list_at) = list;
-	sft_site = sft_at(site), sft_esi = (int)object, sft_ebx = 1, sft_faults = 0;
-	ok = sft_tail() == 1 && *(int *)(object + count_at) == n - 1;
-	if (sft_faults)
-		return -1;
-	for (int i = 0; i < n - 1; i++)
+	sft_site = sft_at(site), sft_esi = (int)object, sft_ebx = 7;
+	sft_read.calls = sft_read.past = sft_read.faults = sft_read.only_past = 0, sft_read.end = (unsigned char *)(list + n);
+	ok = sft_tail() == (n > 1 ? 7 : 1) && *(int *)(object + count_at) == n - 1;
+	if (n == 1) /* the last one: nothing to move */
+		return ok && !sft_read.calls;
+	ok &= sft_read.calls == 1 && sft_read.past == past && sft_read.faults == faults && sft_read.only_past == faults;
+	for (int i = 0; i < n - 1 && !faults; i++)
 		ok &= list[i] == 0x01020304 * (i + 2);
+	for (int i = n; i < n + gap / 4; i++)
+		ok &= list[i] == 0x01020304 * (i + 1);
 	return ok;
 }
-static int sft_steps(int gap, unsigned char *end, int want)
+static int sft_steps(int gap, unsigned char *wall, int past, int faults)
 {
 	int ok = 1;
-	for (int n = 2; n <= 64; n++)
-		ok &= sft_step(0x90c9ab, 0xc0, 0xcc, n, gap, end) == want && sft_step(0x90ca96, 0x88, 0x94, n, gap, end) == want;
+	for (int n = 1; n <= 64; n++)
+		ok &= sft_step(0x90c980, 0xc0, 0xcc, n, gap, wall, past, faults) && sft_step(0x90ca6e, 0x88, 0x94, n, gap, wall, past, faults);
 	return ok;
 }
 
@@ -251,11 +259,11 @@ static void test_smallfixes(void)
 	check(ready, "loading: the test's memory");
 	if (ready) {
 		sft_image();
-		check(sft_steps(0, two + 0x1000, -1), "loading: the game alone reads behind a list that ends where the memory does, for 2 to 64 entries, buildings and units");
-		check(sft_steps(4, two + 0x1000, 1), "loading: with room behind the list the game alone moves the entries down");
+		check(sft_steps(0, two + 0x1000, 3, 1), "loading: the game alone reads 3 bytes behind a list, no more, and only they are the fault when the memory ends there: 2 to 64 entries, buildings and units");
+		check(sft_steps(8, two + 0x1000, 3, 0), "loading: with room behind the list the game alone reads them too and moves the entries down");
 		check(sf_install_load() == 1 && *sft_at(0x90c9b4) == 0xFC && *sft_at(0x90c9b5) == 0xFF && *sft_at(0x90ca9f) == 0xFC && *sft_at(0x90caa0) == 0xFF, "loading: in place, one byte each");
-		check(sft_steps(0, two + 0x1000, 1), "loading: with the fix nothing behind the list is read, and the entries and their number are the same");
-		check(sft_steps(4, two + 0x1000, 1), "loading: with the fix and room behind the list: the same");
+		check(sft_steps(0, two + 0x1000, 0, 0), "loading: with the fix nothing behind the list is read, and the entries and their number are the same");
+		check(sft_steps(8, two + 0x1000, 0, 0), "loading: with the fix and room behind the list: the same");
 		check(sf_install_load() == 0, "loading: never put in twice");
 	}
 	VirtualFree(two, 0, MEM_RELEASE);
