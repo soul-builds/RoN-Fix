@@ -47,6 +47,7 @@ static void autosend_tests(void)
 
 	/* 1. when may something go out: the first at once, one a second, 20 a minute, then every 3 s, a pause after a refusal */
 	as_n = 0, as_quiet_until = 0;
+	as_told = 0; /* other tests have posted */
 	int a1 = as_may(t);
 	as_sent[0] = t, as_n = 1;
 	check(a1 && !as_may(t) && !as_may(t + 999) && as_may(t + 1000), "auto send: the first change at once, the next after a second");
@@ -59,6 +60,9 @@ static void autosend_tests(void)
 	as_n = 0, as_refused();
 	DWORD now = GetTickCount();
 	check(!as_may(now) && !as_may(now + 9000) && as_may(now + 11000) && !as_quiet_until, "auto send: ten seconds of quiet after the service refused");
+	as_n = 0, as_quiet_until = 0, as_told = t;
+	check(!as_may(t - 5) && !as_may(t) && !as_may(t + 999) && as_may(t + 1000), "auto send: not in the second after the room's data went out, whose echo could undo the change");
+	as_told = 0;
 	as_n = 0, as_quiet_until = 0, as_sent[0] = 0xffffff00u, as_n = 1;
 	check(!as_may(0x100) && as_may(0x400), "auto send: the clock's jump back to zero does no harm");
 

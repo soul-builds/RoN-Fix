@@ -14,10 +14,13 @@
  * own (0x005B94A0). A guest who has sent their row before is still known to the service with the old team, and the service's word goes over the
  * host's own: the host showed "1 v 0" until that guest sent something again, their ready mark at the latest (seen between copies, 2026-12-27). So a
  * guest whose own team is not the one last sent or received sends their row, as their next change would have done anyway (as_team_unsent).
+ * Nor in the second after the room's data went to the service for another reason (a player came, the map's seed): the service sends that data back,
+ * and it put a place that had just been opened back to closed for a moment. The next word to the list of rooms went out in it: the room showed the
+ * place open, the list said full, and nobody could join until the next change (seen twice between copies, 2026-12-29).
  * [lobby] AutoSend=1; 0 = only the button. */
 
 enum { AS_WAITS_AT = 0x33ac /* 8 players' bytes, then the game's: something waits */, AS_COMBOS_AT = 0x20bc, AS_COMBOS = 78, AS_GAP_MS = 1000, AS_MANY = 20, AS_MINUTE = 60000,
-       AS_LONG_MS = 3000, AS_REFUSED_MS = 10000, AS_TEAM_MS = 150, AS_TEAM_TRIES = 3 };
+       AS_LONG_MS = 3000, AS_REFUSED_MS = 10000, AS_TEAM_MS = 150, AS_TEAM_TRIES = 3, AS_ECHO_MS = 1000 };
 /* the button's code: the players' changes, the number of places, the game's changes, the two lists of what is marked as changed */
 static const char as_button[] = "8bcfe8d885feff8bcfe8c12300008bcfe89a85feff8bcfe8b35dffff8bcfe83c5dffff";
 typedef void(THISCALL *as_fn)(void *);
@@ -25,6 +28,7 @@ static as_fn as_call[5];
 static int as_on;
 static DWORD as_sent[AS_MANY], as_quiet_until; /* a ring of the last sends; after a refusal nothing goes out by itself for a while */
 static int as_n, as_logged;
+static volatile DWORD as_told; /* the room's data last went to the service (any thread); 0 = not yet */
 static void *as_kept; /* the window whose change was last kept back: one line in the log for it */
 static const unsigned char *const *as_table_pp; /* exe 0x00C0622C: -> the room's record (tests point it at their own) */
 static DWORD as_team_since; /* this guest's team has not been sent since then; 0 = it has */
@@ -37,10 +41,11 @@ static int as_may(DWORD now)
 	if (as_quiet_until && (int)(now - as_quiet_until) < 0)
 		return 0;
 	as_quiet_until = 0;
-	if (last < AS_GAP_MS)
+	if (last < AS_GAP_MS || (as_told && (int)(now - as_told) < AS_ECHO_MS))
 		return 0;
 	return as_n < AS_MANY || now - as_sent[as_n % AS_MANY] >= AS_MINUTE || last >= AS_LONG_MS;
 }
+static void as_posted(void) { as_told = GetTickCount() | 1; }
 static void as_refused(void) { as_quiet_until = (GetTickCount() + AS_REFUSED_MS) | 1; } /* the service said no (any thread) */
 
 /* Is this PC the host, or a guest whose place in the room is still theirs? What the button does writes the window's whole row over the room's
