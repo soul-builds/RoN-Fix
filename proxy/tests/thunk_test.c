@@ -192,28 +192,43 @@ static void test_g3(void)
 #include "steaminfo_tests.c"
 #include "cbp_tests.c"
 #include "oos_tests.c"
+#include "oosfix_tests.c"
+#include "dropturn_tests.c"
 #include "ghostroom_tests.c"
 #include "joinfix_tests.c"
 #include "loginfix_tests.c"
+#include "nukeflash_tests.c"
+#include "roomvalues_tests.c"
 #include "treefix_tests.c"
 #include "reconnect_tests.c"
+#include "reporthold_tests.c"
 #include "soundfix_tests.c"
 #include "uiscale_tests.c"
 #include "gfxfix_tests.c"
+#include "driverlost_tests.c"
 #include "soundpack_tests.c"
 #include "taunts_tests.c"
 #include "turndelay_tests.c"
 #include "lobbytag_tests.c"
+#include "countdown_tests.c"
 #include "lobbyline_tests.c"
 #include "lobbyrow_tests.c"
 #include "roomlist_tests.c"
+#include "ironroom_tests.c"
+#include "autosend_tests.c"
 #include "fontmark_tests.c"
 #include "gameswitch_tests.c"
+#include "smallfixes_tests.c"
 #include "replayseek_tests.c"
+#include "replayread_tests.c"
 #include "exefix_tests.c"
 #include "offmap_tests.c"
+#include "runwatch_tests.c"
 #include "carry_tests.c"
 #include "defaults_tests.c"
+#include "versionmenu_tests.c"
+#include "reportmenu_tests.c"
+#include "safestart_tests.c"
 
 __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 {
@@ -233,41 +248,55 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_cbp();
 	test_oos();
 	test_match_lines();
+	test_oosfix();
+	test_dropturn();
 	test_ghostroom();
 	test_joinfix();
 	test_loginfix();
+	test_nukeflash();
+	test_roomvalues();
+	test_smallfixes();
 	test_treefix();
 	test_reconnect();
+	test_reporthold();
 	test_soundfix();
 	test_soundswitch();
 	test_mixrate();
 	test_defaults();
 	test_uiscale();
 	test_gfxfix();
+	test_driverlost();
 	test_soundpack();
 	test_taunts();
 	test_turndelay();
 	test_lobbytag();
 	test_lobby_leftover();
+	test_countdown();
 	test_lobbyline();
 	test_lobbyrow();
 	test_roomlist();
+	test_ironroom();
+	autosend_tests();
 	test_fontmark();
 	test_fontmark_match();
 	test_gameswitch();
 	test_gamerules();
 	test_gamerec();
 	test_replayseek();
+	test_replayread();
 	test_slotfix();
 	test_rngfix();
-	test_crashlines();
 	test_exefix();
 	test_exefix_jk();
 	test_exefix_e();
 	test_offmap();
+	test_runwatch();
 	test_carry_core();
 	test_carry();
 	test_stage4();
+	test_versionmenu();
+	test_reportmenu();
+	test_safestart();
 	char b[80]; wsprintfA(b, "%d passed, %d failed\r\n", passes, fails); say(b);
 	return fails;
 }

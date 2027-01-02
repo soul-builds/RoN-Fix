@@ -202,6 +202,8 @@ static void test_lobbytag(void)
 	int r22 = !lstrcmpA(rn, "2.0");
 	lt_relname(27, rn, sizeof rn);
 	r22 = r22 && !lstrcmpA(rn, "2.4");
+	lt_relname(39, rn, sizeof rn);
+	r22 = r22 && !lstrcmpA(rn, "2.5.4");
 	lt_relname(21, rn, sizeof rn);
 	check(r20 && r19 && r22 && !rn[0], "tags: a release number from the Steam link gets its name: ours, the known ones, none for others");
 	slots[0].v[10] = 0;
@@ -256,14 +258,15 @@ static void test_lobbytag(void)
 /* the exe's connection data: the slots, and the copy of them as last sent (+0xA87); the game's call that sends one */
 static unsigned char lt_tconn[0xd00], *lt_tconn_ptr = lt_tconn;
 static unsigned short lt_th[2][20];
-static int lt_tpushes, lt_tok, lt_tsays;
+static int lt_tpushes, lt_tok, lt_tsays, lt_tteams;
 static void THISCALL lt_fake_push(void *conn, unsigned slot, int force)
 {
 	unsigned char *c = conn, *e = c + slot * LT_SLOT, *sent = c + LT_SENT + slot * LT_SLOT;
 	lt_tpushes++;
 	lt_tok += c == lt_tconn && slot == 1 && !force && sent[LT_READY] != e[LT_READY];
+	lt_tteams += sent[LT_TEAM] != e[LT_TEAM]; /* the team would go out too */
 	if (lt_tsays) { /* posted: the copy brought up to date, our key with it (lt_rewrite) */
-		sent[LT_READY] = e[LT_READY];
+		sent[LT_READY] = e[LT_READY], sent[LT_TEAM] = e[LT_TEAM];
 		lt_said = 1;
 	}
 }
@@ -322,6 +325,15 @@ static void test_lobby_leftover(void)
 		lt_tick(1, 0, t + i * 1000);
 	check(wait && one && lt_tpushes == 1 && count_of("LOBBY tag: this PC's slot 1 posted") == 1,
 	      "tags: a guest's slot is posted by the game's own call 2 s after joining, once, without a click and without the room's handle");
+	lt_tteams = 0, lt_tpushes = 0; /* the team: left out when none was sent or received before, else as the game does it */
+	unsigned char *team = lt_tconn + SLOT_SIZE + LT_TEAM, *team_sent = team + LT_SENT;
+	*team = 8, *team_sent = 0xff;
+	lt_tick(1, 1, t += 100000), lt_tick(1, 0, t + 1000), lt_tick(1, 0, t + 3000);
+	int out = lt_tpushes == 1 && !lt_tteams && *team == 8 && *team_sent == 0xff;
+	*team_sent = 2;
+	lt_tick(1, 1, t += 100000), lt_tick(1, 0, t + 1000), lt_tick(1, 0, t + 3000);
+	check(out && lt_tpushes == 2 && lt_tteams == 1 && *team_sent == 8, "tags: that first post leaves out a team nobody has chosen, so that the host's own counts");
+	*team = *team_sent = 0;
 	lt_tsays = 0, lt_tpushes = lt_tok = 0; /* nothing goes out: three tries, and the copy stays as it was */
 	lt_tick(1, 1, t += 100000);
 	for (int i = 1; i < 40; i++)

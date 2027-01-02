@@ -374,7 +374,9 @@ static int sc_env(struct sl_peer *p, const unsigned char *frame, unsigned n)
 	 * gone without a word when both left a match, until core v35; found 2026-12-23 with two copies in one room). */
 	if (!sl_ns || !p->ptr || !sc_listed(sl_ns, p->ptr))
 		return 0;
-	return ((m4)orig_vt[21])(sl_ns, (int)(UINT_PTR)sc_buf, (int)n + 1, (int)(UINT_PTR)p->ptr, 0) & 0xff;
+	int sent;
+	RQ_GAME(sent = ((m4)orig_vt[21])(sl_ns, (int)(UINT_PTR)sc_buf, (int)n + 1, (int)(UINT_PTR)p->ptr, 0) & 0xff);
+	return sent;
 }
 static void sc_resend_all(struct sl_peer *p, DWORD now)
 {
@@ -823,6 +825,16 @@ static int s4_id_is(const struct sl_peer *p, const char *id)
 	return i == p->id_len && !id[i];
 }
 
+/* the room is still open. Stage 4 is on from the start countdown on, but nobody plays yet: the game takes a lost player out of the room.
+ * Held back, his place stayed taken, the match was started with a player whose game was gone, and the host waited 30 s for him (seen in the
+ * offline rooms, 27 December). Also in the moment between the host's go and its way to the others: the proxy closes his channel in any case,
+ * so holding him helps nobody, and the others, whom the go has not reached, take him out. */
+static int s4_in_room(void)
+{
+	void *setup = 0;
+	return exe_base && safe_read(exe_base + RVA_SETUPWIN_PTR, &setup, 4) && setup;
+}
+
 /* the proxy hands the game a player's removal: 1 = hold it back (stage 4 keeps him), 0 = the game's own handler */
 int s4_hold_leave(void *const *pns, const unsigned char *dto) __asm__("s4_hold_leave");
 int s4_hold_leave(void *const *pns, const unsigned char *dto)
@@ -842,6 +854,10 @@ int s4_hold_leave(void *const *pns, const unsigned char *dto)
 		if (!p->heard_at || now - p->heard_at >= S4_FRESH_MS) {
 			logline("STAGE4 PlayFab lost %s: passed on to the game (nothing from his game over Steam for %lu ms either)", p->name,
 			        (unsigned long)(p->heard_at ? now - p->heard_at : 0));
+			return 0;
+		}
+		if (s4_in_room()) {
+			logline("STAGE4 PlayFab lost %s before the match began: passed on to the game, he leaves the room", p->name);
 			return 0;
 		}
 		p->s4_held = 1, s4_holds++;

@@ -68,9 +68,9 @@ static void ms_show(const char *line)
 	if (n < 2)
 		return;
 	w[199] = 0;
-	ls_ctor(ref, w, 0);
-	ms_add(win, ref, -1, -1, 0, ms_arg, -1, -8, -3, 0, -8); /* the window copies the text */
-	ls_free(ref);
+	RQ_GAME(ls_ctor(ref, w, 0));
+	RQ_GAME(ms_add(win, ref, -1, -1, 0, ms_arg, -1, -8, -3, 0, -8)); /* the window copies the text */
+	RQ_GAME(ls_free(ref));
 	ms_shown++;
 }
 

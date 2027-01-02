@@ -223,6 +223,76 @@ static void file_line(char *o, const char *target, const char *asset, const char
 	wsprintfA(o, "file %s %s %s %d\n", target, asset, h, lstrlenA(content));
 }
 
+/* a check from the menu may run beside the loader's thread, which fetches the taunts: both hash files at the same time */
+struct sbs { WCHAR p[MAX_PATH]; unsigned char want[32]; int wrong; };
+static DWORD WINAPI sbs_run(void *q)
+{
+	struct sbs *s = q;
+	unsigned char got[32];
+	for (int i = 0; i < 150; i++)
+		if (!sha_file(s->p, got) || !tp_same(got, s->want, 32))
+			s->wrong++;
+	return 0;
+}
+static void test_side_by_side(void)
+{
+	static struct sbs s[2];
+	static unsigned char b[100000];
+	HANDLE t[2];
+	for (int k = 0; k < 2; k++) {
+		for (unsigned i = 0; i < sizeof b; i++)
+			b[i] = (unsigned char)(i * 7 + (unsigned)k * 91 + i / 251);
+		wjoin(s[k].p, MAX_PATH, gdir, k ? L"side1.bin" : L"side0.bin", 0);
+		write_file(s[k].p, (const char *)b, sizeof b);
+		sha_buf(b, sizeof b, s[k].want);
+		s[k].wrong = 0;
+	}
+	for (int k = 0; k < 2; k++)
+		t[k] = CreateThread(NULL, 0, sbs_run, &s[k], 0, NULL);
+	for (int k = 0; k < 2; k++) {
+		WaitForSingleObject(t[k], 60000);
+		CloseHandle(t[k]);
+		DeleteFileW(s[k].p);
+	}
+	check(!s[0].wrong && !s[1].wrong, "two files hashed at the same time: both right (a check from the menu beside the taunts' download)");
+}
+
+/* every file and folder under the game folder but the updater's log: names, sizes, times and contents in one number */
+static DWORD folder_print(const WCHAR *d, DWORD h)
+{
+	WCHAR p[MAX_PATH];
+	WIN32_FIND_DATAW f;
+	unsigned char sha[32];
+	wsprintfW(p, L"%s*", d);
+	HANDLE s = FindFirstFileW(p, &f);
+	if (s == INVALID_HANDLE_VALUE)
+		return h;
+	do {
+		if (!lstrcmpW(f.cFileName, L".") || !lstrcmpW(f.cFileName, L"..") || !lstrcmpiW(f.cFileName, L"ronfix-update.log"))
+			continue;
+		for (const WCHAR *c = f.cFileName; *c; c++)
+			h = (h ^ *c) * 16777619u;
+		wsprintfW(p, L"%s%s", d, f.cFileName);
+		if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+			lstrcatW(p, L"\\");
+			h = folder_print(p, h * 31 + 1);
+			continue;
+		}
+		h = (h ^ f.nFileSizeLow) * 16777619u, h = (h ^ f.ftLastWriteTime.dwLowDateTime) * 16777619u, h = (h ^ f.ftLastWriteTime.dwHighDateTime) * 16777619u;
+		if (sha_file(p, sha))
+			for (int k = 0; k < 32; k++)
+				h = (h ^ sha[k]) * 16777619u;
+	} while (FindNextFileW(s, &f));
+	FindClose(s);
+	return h;
+}
+static void unserve(const WCHAR *name)
+{
+	WCHAR p[MAX_PATH];
+	wsprintfW(p, L"%s%s", serve, name);
+	DeleteFileW(p);
+}
+
 static void test_update(void)
 {
 	static char m[4096], l1[200], l2[200], l3[200], l4[200];
@@ -276,12 +346,12 @@ static void test_update(void)
 
 	/* bad signature first: nothing may change */
 	publish(m, 0);
-	int r = update_check();
+	int r = update_check(0);
 	check(r == 2 && file_is(gdir, L"CrossplayNetLib.dll", "old loader") && file_is(gdir, L"ronfix\\version.txt", "3 0.6\r\n"),
 	      "update: a manifest with a bad signature is refused, nothing changes");
 
 	publish(m, 1);
-	r = update_check();
+	r = update_check(0);
 	check(r == 0, "update: signed release 4 installs");
 	check(file_is(gdir, L"CrossplayNetLib.dll", "new loader 4") && file_is(gdir, L"ronfix-core.dll", "new core 4"),
 	      "update: the loader and the core are the new files");
@@ -295,7 +365,7 @@ static void test_update(void)
 	      "update: a download called IRoN-Setup.exe becomes the app under its old file name, ronfix\\RoN-Fix.exe");
 	check(file_is(gdir, L"ronfix\\version.txt", "4 0.7-test\r\n"), "update: version.txt says release 4");
 
-	r = update_check();
+	r = update_check(0);
 	check(r == 0 && file_is(gdir, L"ronfix\\version.txt", "4 0.7-test\r\n"), "update: the same release again is 'up to date'");
 
 	/* release 5 whose core does not match its hash */
@@ -303,7 +373,7 @@ static void test_update(void)
 	file_line(l2, "ronfix-core.dll", "ronfix-core.dll", "new core 5");
 	wsprintfA(m, "ronfix-manifest 1\nversion 5\nname 0.8\n%s%s%s", l1, l2, l3);
 	publish(m, 1);
-	r = update_check();
+	r = update_check(0);
 	wjoin(q, MAX_PATH, gdir, L"ronfix\\pending\\ronfix-core.dll.part", 0);
 	check(r == 4 && file_is(gdir, L"ronfix-core.dll", "new core 4") && file_is(gdir, L"ronfix\\version.txt", "4 0.7-test\r\n") &&
 	          GetFileAttributesW(q) == INVALID_FILE_ATTRIBUTES,
@@ -312,7 +382,7 @@ static void test_update(void)
 	/* release 5 for another game build */
 	wsprintfA(m, "ronfix-manifest 1\nversion 5\nname 0.8\ngame 12345678 1000\n%s", l1);
 	publish(m, 1);
-	r = update_check();
+	r = update_check(0);
 	check(r == 3 && file_is(gdir, L"ronfix\\version.txt", "4 0.7-test\r\n"), "update: a release for another game build is not installed");
 
 	/* the game has restarted since release 4: the core moved to ronfix\previous is no longer loaded */
@@ -326,23 +396,97 @@ static void test_update(void)
 	wsprintfA(m, "ronfix-manifest 1\nversion 6\nname 0.9\n%s%s%s", l1, l2, l3);
 	publish(m, 1);
 	test_day = 1000, test_refuse_image = 1, test_image_checks = 0;
-	r = update_check();
+	r = update_check(0);
 	int refused_checks = test_image_checks;
 	check(r == 6 && refused_checks == 1 && file_is(gdir, L"ronfix-core.dll", "new core 4") && file_is(gdir, L"ronfix\\version.txt", "4 0.7-test\r\n"),
 	      "update: a release Windows refuses is not installed, nothing changes");
 	test_day = 1006;
-	r = update_check();
+	r = update_check(0);
 	check(r == 6 && test_image_checks == refused_checks, "update: 6 days later the refused release is not tried again (no download, no test load)");
 	test_day = 1007, test_refuse_image = 0;
-	r = update_check();
+	r = update_check(0);
 	check(r == 0 && file_is(gdir, L"ronfix-core.dll", "new core 6") && file_is(gdir, L"ronfix\\version.txt", "6 0.9\r\n"),
 	      "update: a week later it is tried again, and installs once Windows allows it");
 	test_day = 0;
 
+	/* the menu's button and the Start menu app: a check of their own (ronfix_check) */
+	static WCHAR gd[MAX_PATH];
+	struct ronfix_checked rc = { sizeof rc, 9, 9, 9, "x" };
+	copy(gd, gdir, sizeof gd);
+	r = ronfix_check(gd, &rc);
+	check(r == 0 && rc.before == 6 && rc.now == 6 && rc.feed == 6 && !lstrcmpA(rc.name, "0.9"), "check from the menu: up to date");
+	serve_file(L"ronfix-core.dll", "new core 7", 10);
+	file_line(l2, "ronfix-core.dll", "ronfix-core.dll", "new core 7");
+	wsprintfA(m, "ronfix-manifest 1\nversion 7\nname 1.0\n%s%s%s", l1, l2, l3);
+	publish(m, 0);
+	r = ronfix_check(gd, &rc);
+	check(r == 2 && rc.now == 6 && rc.feed == 0 && !rc.name[0], "check from the menu: nothing of a manifest with a bad signature is told");
+	publish(m, 1);
+	r = ronfix_check(gd, &rc);
+	check(r == 0 && rc.before == 6 && rc.now == 7 && rc.feed == 7 && !lstrcmpA(rc.name, "1.0") && file_is(gdir, L"ronfix-core.dll", "new core 7"),
+	      "check from the menu: the new release is installed, and both numbers are told");
+	serve_file(L"ronfix-core.dll", "new core 8", 10);
+	file_line(l2, "ronfix-core.dll", "ronfix-core.dll", "new core 8");
+	wsprintfA(m, "ronfix-manifest 1\nversion 8\nname 1.1\n%s%s%s", l1, l2, l3);
+	publish(m, 1);
+	r = check_once(1, 0);
+	check(r == 0 && installed_version() == 7, "check: the loader's turn right after it does not look again");
+	rc.size = 4;
+	check(ronfix_check(gd, &rc) == 1 && ronfix_check(gd, 0) == 1 && installed_version() == 7, "check from the menu: a core of another version asks in vain, nothing happens");
+	rc.size = sizeof rc;
+	r = ronfix_check(gd, &rc);
+	check(r == 0 && rc.before == 7 && rc.now == 8, "check from the menu: a click always looks");
+
+	/* updates switched off ([update] Enabled=0): only a look (ronfix_look). The new files are not even on the server: asking for one would be an error 4 */
+	WritePrivateProfileStringW(L"update", L"Enabled", L"0", ini);
+	serve_file(L"ronfix-core.dll", "new core 9", 10);
+	file_line(l2, "ronfix-core.dll", "ronfix-core.dll", "new core 9");
+	wsprintfA(m, "ronfix-manifest 1\nversion 9\nname 1.2\n%s%s%s", l1, l2, l3);
+	publish(m, 1);
+	unserve(L"ronfix-core.dll"), unserve(L"CrossplayNetLib.dll");
+	DWORD was = folder_print(gdir, 2166136261u);
+	check(was == folder_print(gdir, 2166136261u) && was != 2166136261u, "look: the folder's print stays the same by itself");
+	r = ronfix_look(gd, &rc);
+	check(r == UPDATE_THERE && rc.before == 8 && rc.now == 8 && rc.feed == 9 && !lstrcmpA(rc.name, "1.2"), "look: a newer release is told, with its name");
+	check(folder_print(gdir, 2166136261u) == was, "look: no file downloaded, none changed, none new (updates switched off, before the player's click)");
+	r = ronfix_look(gd, &rc);
+	check(r == UPDATE_THERE && folder_print(gdir, 2166136261u) == was, "look: the same at the next start");
+	r = ronfix_check(gd, &rc);
+	check(r == 4 && rc.now == 8 && rc.feed == 9, "look: the click does fetch (here the file is missing on the server, and nothing is installed)");
+	publish(m, 0);
+	was = folder_print(gdir, 2166136261u);
+	r = ronfix_look(gd, &rc);
+	check(r == 2 && rc.feed == 0 && !rc.name[0] && folder_print(gdir, 2166136261u) == was, "look: nothing of a list with a bad signature is told");
+	wsprintfA(m, "ronfix-manifest 1\nversion 9\nname 1.2\ngame 12345678 1000\n%s", l1);
+	publish(m, 1);
+	r = ronfix_look(gd, &rc);
+	check(r == 3 && folder_print(gdir, 2166136261u) == was, "look: a release for another game build is not offered");
+	wsprintfA(m, "ronfix-manifest 1\nversion 5\nname 0.8\n%s%s%s", l1, l2, l3);
+	publish(m, 1);
+	r = ronfix_look(gd, &rc);
+	check(r == 0 && rc.now == 8 && rc.feed == 5 && folder_print(gdir, 2166136261u) == was, "look: a private build with a higher number than the newest release is never offered that one");
+	rc.size = 4;
+	check(ronfix_look(gd, &rc) == 1 && ronfix_look(gd, 0) == 1, "look: a core of another version asks in vain");
+	rc.size = sizeof rc;
+	serve_file(L"ronfix-core.dll", "new core 9", 10), serve_file(L"CrossplayNetLib.dll", "new loader 4", 12);
+	wsprintfA(m, "ronfix-manifest 1\nversion 9\nname 1.2\n%s%s%s", l1, l2, l3);
+	publish(m, 1);
+	check(ronfix_look(gd, &rc) == UPDATE_THERE && ronfix_check(gd, &rc) == 0 && rc.before == 8 && rc.now == 9 && file_is(gdir, L"ronfix-core.dll", "new core 9"),
+	      "look, then the player's click: installed the signed way, with updates still switched off");
+	check(ronfix_look(gd, &rc) == 0 && rc.feed == 9, "look: up to date after it");
+	WritePrivateProfileStringW(L"update", L"Enabled", NULL, ini);
+	test_side_by_side();
+
 	/* feed offline */
 	WritePrivateProfileStringW(L"update", L"Url", L"http://127.0.0.1:9/", ini);
-	r = update_check();
+	r = update_check(0);
 	check(r == 1, "update: no feed (offline) is reported, nothing changes");
+	r = ronfix_check(gd, &rc);
+	check(r == 1 && rc.before == 9 && rc.now == 9 && rc.feed == 0 && !rc.name[0], "check from the menu: offline: no newest release is claimed");
+	was = folder_print(gdir, 2166136261u);
+	r = ronfix_look(gd, &rc);
+	check(r == 1 && rc.feed == 0 && !rc.name[0] && folder_print(gdir, 2166136261u) == was, "look: offline: nothing told, nothing changed");
+	check_got = 0; /* the tests after this one look for themselves */
 
 	if (held_img)
 		FreeLibrary(held_img);
@@ -437,6 +581,52 @@ static void test_upload(void)
 	char off[40];
 	wsprintfA(off, "\"offset\":%lu", first_len);
 	check(r == 0 && contains(dump, "LOAD sync point 7") && contains(dump, off), "log upload: next time only the new part is sent");
+
+	/* a long list: 9,000 different names (more than fit), each written twice, and somebody new at its very end */
+	static char big[260000], one[60];
+	int bl = 0, last = 0;
+	for (int k = 0; k < 9000; k++)
+		wsprintfA(big + bl, "Filler%05d\r\nFiller%05d\r\n", k, k), bl += 26;
+	lstrcpyA(big + bl, "New Comer\r\nFiller08999\r\n"), bl += lstrlenA(big + bl);
+	wjoin(p, MAX_PATH, gdir, L"ronfix-ids.txt", 0);
+	write_file(p, big, (DWORD)bl);
+	static const char late[] = "12:06:00.000 [1] LOBBY slot 3: New Comer, slot 4: Filler08999, slot 5: Filler05000\r\n";
+	wjoin(p, MAX_PATH, gdir, L"ronfix-net.log", 0);
+	f = CreateFileW(p, FILE_APPEND_DATA, 0, NULL, OPEN_EXISTING, 0, NULL);
+	WriteFile(f, late, sizeof late - 1, &w, NULL);
+	CloseHandle(f);
+	r = upload_logs();
+	int ids = 0, again = 0, first = 1;
+	for (DWORD i = 0; i + 14 < up_len; i++)
+		if (up_buf[i] == '\n' && up_buf[i + 1] == 'i' && up_buf[i + 2] == 'd' && up_buf[i + 3] == ' ') {
+			copy(one, up_buf + i + 4, 11), one[11] = 0;
+			if (!ids)
+				first = streq(one, "Filler08999");
+			ids++, again += streq(one, "Filler08999"), last = i;
+		}
+	n = read_file(dumpw, dump, sizeof dump - 1);
+	dump[n == (DWORD)-1 ? 0 : n] = 0;
+	check(r == 0 && contains(dump, "LOBBY slot 3: P-") && !contains(dump, "New Comer") && !contains(dump, "Filler0"),
+	      "log upload: a long list of names: the newest one is replaced too");
+	check(first && again == 1 && ids > 6000 && ids < 9000 && last < (int)UP_IDS_MAX + 100, "log upload: each name goes along once, the newest first, up to 96 KB");
+	first_len += sizeof late - 1;
+
+	/* a list that is there but cannot be read: no log leaves the PC */
+	wjoin(p, MAX_PATH, gdir, L"ronfix-net.log", 0);
+	f = CreateFileW(p, FILE_APPEND_DATA, 0, NULL, OPEN_EXISTING, 0, NULL);
+	WriteFile(f, more, sizeof more - 1, &w, NULL);
+	CloseHandle(f);
+	first_len += sizeof more - 1;
+	rows = count_of(dump, "\"file\":\"ronfix-net.log\"");
+	wjoin(p, MAX_PATH, gdir, L"ronfix-ids.txt", 0);
+	f = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+	r = upload_logs();
+	CloseHandle(f);
+	n = read_file(dumpw, dump, sizeof dump - 1);
+	dump[n == (DWORD)-1 ? 0 : n] = 0;
+	int held = r == 2 && count_of(dump, "\"file\":\"ronfix-net.log\"") == rows;
+	r = upload_logs();
+	check(held && r == 0, "log upload: a list of names that cannot be read: nothing is sent, the next start sends it");
 
 	WritePrivateProfileStringW(L"upload", L"Url", L"http://127.0.0.1:9/v1/upload", ini);
 	wjoin(p, MAX_PATH, gdir, L"ronfix-net.log", 0);
@@ -632,6 +822,7 @@ done:
 	copy(gdir, gdir_was, sizeof gdir);
 }
 
+#include "crashlist_tests.c"
 #include "cbpclean_tests.c" /* the Community Balance Patch off the PC (cbp_clean.h, cbp_once) */
 
 /* ------------------------------------------------------------------ Steam's shortcuts get IRoN's icon (shortcuts.h)
@@ -710,6 +901,7 @@ static void test_shortcuts(void)
 	      "shortcuts: Restore puts Steam's icon back exactly and removes IRoN's note; the rest of the file is untouched");
 	check(sc_folder(dir, 0, moved) == 0 && sc_val_is(c, L"InternetShortcut", L"IconFile", L"D:\\My icons\\castle.ico"),
 	      "shortcuts: Restore leaves shortcuts IRoN never changed alone");
+
 	/* an update that brings a new icon: noted once, no shortcut touched (seen = 1 never reaches sc_all) */
 	static WCHAR old_gdir[MAX_PATH], old_ini[MAX_PATH], f[MAX_PATH];
 	lstrcpyW(old_gdir, gdir), lstrcpyW(old_ini, ini);
@@ -902,6 +1094,10 @@ static void test_taunts_update(void)
 	wjoin(ini, MAX_PATH, gdir, L"ronfix.ini", 0);
 }
 
+#include "../report.h"
+#include "../reportfacts.h"
+#include "report_tests.c"
+
 __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 {
 	out = buf;
@@ -911,6 +1107,7 @@ __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 	test_names();
 	test_manifest();
 	test_signature();
+	test_crashlist();
 	test_update();
 	{
 		char w[120];
@@ -922,6 +1119,7 @@ __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 	test_cbp_clean();
 	test_shortcuts();
 	test_taunts_update();
+	test_report();
 	char b[80];
 	wsprintfA(b, "updater: %d passed, %d failed\r\n", passes, fails);
 	say(b);

@@ -428,7 +428,7 @@ static void test_lobbyrow(void)
 	lr_help_hook(lw_setup, 2, 7, 8); /* the game's box for another control first */
 	*(DWORD *)(lw_setup + LR_HELPBOX + 8) = 1;
 	lr_help_hook(lw_setup, 0x7401, 7, 8);
-	int p1 = lw_helps == helps + 1 && lw_help_n() == 2 && lw_help_is(0, L"IRoN's Map Pool: tick the maps this match may be played on.");
+	int p1 = lw_helps == helps + 1 && lw_help_n() == 2 && lw_help_is(0, L"Random from Set: tick the maps this match may be played on.");
 	lr_help_hook(lw_setup, 0x7401, 7, 8);
 	lr_help_hook(lw_setup, 0x7402, 7, 8);
 	lr_help_hook(lw_setup, 0x74ff, 7, 8);
@@ -448,7 +448,7 @@ static void test_lobbyrow(void)
 	int lay = lw_layouts;
 	lr_help_hook(lw_setup, 0x7401, 7, 8);
 	check(lw_resets == 1 && lw_layouts == lay + 1 && *(int *)(lw_setup + LR_HELPBOX + 0x308) == 0x00640032 && lw_help_n() == 2 &&
-	          lw_help_is(0, L"IRoN's Map Pool: tick the maps this match may be played on.") && lw_helps == helps + 1,
+	          lw_help_is(0, L"Random from Set: tick the maps this match may be played on.") && lw_helps == helps + 1,
 	      "help box: shown for the Pool as the game shows its own: reset, the row's rect 170 to the left, IRoN's lines");
 	*(DWORD *)(lw_setup + LR_HELPBOX + 8) = 1; /* the game's layout shows it */
 	lr_help_hook(lw_setup, 0x7401, 7, 8);

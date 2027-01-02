@@ -626,6 +626,8 @@ static void test_stage4(void)
 	static unsigned char dto[0xd0], svc[0x300], fake_cp[16], fakens[0x100];
 	static unsigned char *vt[64];
 	static const char B[] = "BBBB2222BBBB2222";
+	unsigned char *save_exe = exe_base;
+	exe_base = 0; /* no room is open, whatever the tests before left behind */
 	zero(slp, sizeof slp);
 	for (int i = 0; i < 16; i++)
 		bid[i] = (unsigned char)B[i];
@@ -668,6 +670,20 @@ static void test_stage4(void)
 	*(unsigned short **)dto = bid;
 	check(h1 && h2 && h3 && h4,
 	      "stage 4: PlayFab's removal is held back while his Steam frames are fresh; passed on when they are not, when stage 4 is off, or for anyone else");
+
+	/* in the room: the game's own handling */
+	unsigned char *room = VirtualAlloc(NULL, 0x8ac000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+	check(room != 0, "stage 4: test image allocated");
+	if (room) {
+		exe_base = room, *(void **)(room + RVA_SETUPWIN_PTR) = room;
+		cap_clear(), p->s4_held = 0;
+		int r1 = s4_hold_leave(0, dto) == 0 && !p->s4_held && count_of("before the match began: passed on to the game") == 1;
+		*(void **)(room + RVA_SETUPWIN_PTR) = 0; /* the room is closed: a match */
+		int r2 = s4_hold_leave(0, dto) == 1 && p->s4_held;
+		check(r1 && r2, "stage 4: a player lost while the room is open leaves it as without IRoN; in a match he is kept");
+		exe_base = 0;
+		VirtualFree(room, 0, MEM_RELEASE);
+	}
 
 	/* the leave functor's jump, as the proxy's call arrives */
 	s4_stub_t = (void *)s4_leave_stub, s4_leave_orig = (void *)s4_t_handler;
@@ -733,5 +749,5 @@ static void test_stage4(void)
 	sc_reset(p);
 	zero(slp, sizeof slp);
 	sl_transport = sl_carry_ok = 0, s4_all_mine = 0, s4_service = 0, s4_was = 0, s4_frame_at = 0, sl_ns = 0;
-	rf_s4_cp_base = 0, s4_leave_orig = 0;
+	rf_s4_cp_base = 0, s4_leave_orig = 0, exe_base = save_exe;
 }

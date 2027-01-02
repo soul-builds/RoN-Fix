@@ -232,7 +232,7 @@ static void rl_failed(int ours)
 /* ---- 2. what the searches return */
 struct rl_room {
 	char id[64], host_id[40], host[48], value[RL_VALUE];
-	int people, max;
+	int people, max, iron; /* iron: for IRoN players only (ironroom.c) */
 	DWORD at;
 };
 static struct rl_room rl_rooms[RL_ROOMS];
@@ -278,14 +278,17 @@ static void rl_found(const unsigned char *sc, DWORD now)
 					m = &rl_rooms[j];
 		}
 		lstrcpyA(m->id, id);
-		m->at = now, m->max = (int)r[3], m->people = (int)r[4], m->host[0] = m->value[0] = 0;
+		m->at = now, m->max = (int)r[3], m->people = (int)r[4], m->host[0] = m->value[0] = 0, m->iron = 0;
 		key_strings((const void *)r[2], m->host_id, ty);
 		for (unsigned p = 0; p < r[5] && p < 32; p++) {
 			const char *kp = 0, *vp = 0;
 			if (!safe_read((const char *const *)r[6] + p, &kp, 4) || !safe_read((const char *const *)r[7] + p, &vp, 4))
 				break;
 			read_cstr(kp, k, sizeof k);
-			if (!lstrcmpA(k, "string_key7")) { /* the host: id;name;platform;his id there */
+			if (!lstrcmpA(k, "string_key6")) {
+				read_cstr(vp, owner, sizeof owner);
+				m->iron = !lstrcmpA(owner, IR_MARK);
+			} else if (!lstrcmpA(k, "string_key7")) { /* the host: id;name;platform;his id there */
 				read_cstr(vp, owner, sizeof owner);
 				rl_field(owner, 1, m->host, sizeof m->host);
 			} else if (!lstrcmpA(k, RL_KEY)) {
@@ -304,6 +307,8 @@ static int rl_lines(const struct rl_room *m, char out[RL_LINES][RL_LINE])
 	static const char *const levels[] = { "Easiest", "Easy", "Moderate", "Tough", "Tougher", "Toughest" };
 	const char *p = m->value;
 	int n = 0;
+	if (m->iron)
+		lstrcpyA(out++[0], "(for " LT_PRODUCT " players only)");
 	if (p[0] == '1' && p[1] == '|') {
 		const char *h = rl_tail(m->host_id);
 		for (p += 2; *h && *p == *h; p++, h++)
@@ -326,7 +331,7 @@ static int rl_lines(const struct rl_room *m, char out[RL_LINES][RL_LINE])
 				n++;
 			}
 		if (n)
-			return n;
+			return n + m->iron;
 	}
 	if (m->host[0])
 		wsprintfA(out[n++], "Host: %s", m->host);
@@ -334,7 +339,7 @@ static int rl_lines(const struct rl_room *m, char out[RL_LINES][RL_LINE])
 		wsprintfA(out[n++], m->people == 1 ? "%d person in the room" : "%d people in the room", m->people);
 	if (n)
 		lstrcpyA(out[n++], "(names only when the host has " LT_PRODUCT ")");
-	return n;
+	return n + m->iron;
 }
 
 /* ---- 3. the box */

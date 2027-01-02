@@ -114,14 +114,16 @@ static int lr_read(const void *ref, WCHAR *out, int cap)
 }
 static void *lr_assign(void *dst, const void *src)
 {
-	return ((assign_fn)lr_assign_orig)(dst, (void *)src);
+	void *r;
+	RQ_GAME(r = ((assign_fn)lr_assign_orig)(dst, (void *)src));
+	return r;
 }
 static void lr_put(void *dst, const WCHAR *text)
 {
 	unsigned char ref[LS_REF_SIZE];
-	ls_ctor(ref, text, 0); /* our reference; the entry takes its own */
+	RQ_GAME(ls_ctor(ref, text, 0)); /* our reference; the entry takes its own */
 	lr_assign(dst, ref);
-	ls_free(ref);
+	RQ_GAME(ls_free(ref));
 }
 
 static int lr_is_self(const char *id, const unsigned char *peer)
@@ -447,7 +449,7 @@ static void lr_help_iron(unsigned char *setup, unsigned control)
 	if (safe_read(ctl + 0x184, &render, 4) && render && safe_read(render, &vt, 4) && vt)
 		((lr_rect_fn)vt[0xcc / 4])(render, rect);
 	lr_screen(ctl, rect);
-	if (control != 0x7406 && control != 0x7407) /* the check boxes' help is beside them (0x005C3BF0) */
+	if (control < 0x7406 || control > 0x7408) /* the check boxes' help is beside them (0x005C3BF0) */
 		rect[0] = (short)(rect[0] - 0xaa);
 	lr_reset(box);
 	*(DWORD *)(box + 0x308) = *(DWORD *)rect, *(DWORD *)(box + 0x30c) = *(DWORD *)(rect + 2);

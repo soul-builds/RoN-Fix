@@ -423,6 +423,21 @@ static void test_lobbyfix(void)
 	peer_scan(ns, t);
 	lf_tick(ns, t + 10);
 	check(rm_calls == 1 && !lstrcmpA(rm_id, "BBBB2222BBBB2222"), "lobbyfix: a player banned by Steam ID is removed from the network list");
+	/* 6b. he was quicker: PlayFab has let him go, but he holds a place in the room: the game's own Boot as well, not before 1.5 s */
+	{
+		static unsigned char fsetup[16], *fsetup_ptr = fsetup;
+		unsigned char **s_pp = ml_setup_pp;
+		lf_cmd_fn s_cmd = lf_cmd_orig;
+		ml_setup_pp = &fsetup_ptr, lf_cmd_orig = lf_fake_cmd, cmd_calls = 0;
+		lf_set_slot(1, L"BBBB2222BBBB2222", L"76561198000000002", 0);
+		slot_scan(tbl, t + 20);
+		lf_tick(ns, t + 1000);
+		int early = cmd_calls;
+		lf_tick(ns, t + 1700);
+		check(!early && cmd_calls == 1 && cmd_self == fsetup && cmd_control == 1 && cmd_value == 7 && rm_calls == 1 && count_of("still has a place in the room: booted") == 1,
+		      "lobbyfix: a banned player who holds a place in the room is booted out of it");
+		ml_setup_pp = s_pp, lf_cmd_orig = s_cmd;
+	}
 
 	/* 6b. unban while the game runs: the RoN-Fix window moves a new ronfix-bans.txt over the old one (or deletes
 	 * it when no ban is left). The core sees the new time stamp at its next 5 s check; no restart. */
