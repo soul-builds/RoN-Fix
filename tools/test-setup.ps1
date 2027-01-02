@@ -362,11 +362,17 @@ try {
 	         "$g\ronfix\game-wrote-help.xml", "$g\ronfix\game-wrote-string_lookup.xml")
 	foreach ($f in $art) { [IO.File]::WriteAllText($f, 'x') }
 	[IO.File]::WriteAllText("$hi\my-notes.txt", 'mine')
+	# the new look's files: its two programs, the fetched art, its folders
+	foreach ($d in 'front', 'ui-sounds', 'match', 'pending') { New-Item -ItemType Directory "$g\ronfix\$d" -Force | Out-Null }
+	$look = @('ronfix-front.dll', 'ronfix-match.dll') + @('land.irl', 'build.irb', 'units.iru', 'units.iru.new', 'menus.irf', 'battle.irf', 'front\a b.jpg', 'ui-sounds\index.txt', 'match\list.txt', 'pending\art-0123.part' | ForEach-Object { "ronfix\$_" }) | ForEach-Object { "$g\$_" }
+	foreach ($f in $look) { [IO.File]::WriteAllText($f, 'x') }
 
 	$code = Run @('--restore', "`"$g`"", '--no-shortcut') # or the player's real Steam shortcuts get Steam's icon back
 	Check ($code -eq 0) "restore: exit 0 ($lastmsg)"
 	$left = @($art | Where-Object { Test-Path $_ })
 	Check ($left.Count -eq 0 -and -not (Test-Path "$hi\cursors") -and (Test-Path "$hi\my-notes.txt")) "restore: the art pack, its readme and IRoN's Options copies removed; the player's own file stays ($($left -join ', '))"
+	$left = @($look | Where-Object { Test-Path $_ })
+	Check ($left.Count -eq 0 -and -not (Test-Path "$g\ronfix\front") -and -not (Test-Path "$g\ronfix\match") -and -not (Test-Path "$g\ronfix\ui-sounds")) "restore: the new look's files and folders are removed ($($left -join ', '))"
 	if ($Dll) { Check ((PackFilesGone) -and -not (Test-Path "$g\ronfix\sounds")) 'restore: the packs the setup installed are removed too' }
 	if ($Dll) { Check (-not (Test-Path "$g\ronfix\taunts") -and -not (Test-Path "$g\ronfix\sound-ronfix.xml")) 'restore: the taunt pack is removed too' }
 	Remove-Item "$hi\my-notes.txt"; Remove-Item $hi

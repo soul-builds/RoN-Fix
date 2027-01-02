@@ -163,6 +163,15 @@ static void test_roomlist(void)
 	check(rq_lines("1|AA", "AA", "", 0, "") && rq_lines("1|AA|", "AA", "", 0, "") && rq_lines("1|AA|h|zq|", "AA", "", 0, "") && rq_lines("2|AA|hX", "AA", "", 0, ""),
 	      "rooms: broken or newer text: nothing, no crash");
 	check(rq_lines("1|A|ha|ha|ha|ha|ha|ha|ha|ha|ha|ha|ha", "A", "", 0, "a/a/a/a/a/a/a/a"), "rooms: never more than eight lines");
+	/* the same for our own page */
+	static char said[64];
+	zero(rl_rooms, sizeof rl_rooms), lf_strcpy(rl_rooms[0].id, "R1", 64), lf_strcpy(rl_rooms[0].host_id, "AA", 40), lf_strcpy(rl_rooms[0].value, "1|AA|hSoul|c5", 64);
+	check(ronfix_room("R1", said, sizeof said) == 1 && !lstrcmpA(said, "1|hSoul|c5"), "rooms: our own page gets the people as the host says them");
+	rl_rooms[0].iron = 1;
+	check(ronfix_room("R1", said, sizeof said) == 1 && !lstrcmpA(said, "2|hSoul|c5") && ronfix_room("R1", said, 5) == 1 && !lstrcmpA(said, "2|hS"), "rooms: ... that the room is for IRoN players only, and never more than fits");
+	rl_rooms[0].iron = 0, lf_strcpy(rl_rooms[0].host_id, "BB", 40);
+	check(ronfix_room("R1", said, sizeof said) == 1 && !lstrcmpA(said, "0") && !ronfix_room("R2", said, sizeof said) && !ronfix_room(0, said, sizeof said) && !ronfix_room("R1", said, 1), "rooms: ... an earlier host's list does not count, an unknown room gives nothing");
+	zero(rl_rooms, sizeof rl_rooms);
 
 	/* the searches */
 	static const char *own[2] = { "BBBB2222BBBB2222", "title_player_account" };

@@ -221,6 +221,10 @@ static void rm_init(void);
 static int ss_start(const char *inipath); /* a version that keeps crashing at the start stays out of the game (safestart.c) */
 static void ss_lived(void);
 static int ss_off;
+static int fl_init(const char *ini);  /* the new menus, a file of their own (frontload.c) */
+static int ml_init(const char *ini);  /* the match screen, likewise (matchload.c) */
+static int ml_there(void);
+static void nl_read(const char *ini); /* "New look (beta)" in the main menu (newlook.c) */
 static int rs_spare(const unsigned char *mgr);
 static void gs_log_start(void);
 static void bar_ours(DWORD now);
@@ -1367,6 +1371,7 @@ static void av_tick(DWORD now)
 /* slot 15 check_pulse, every tick: notices that a wait has ended */
 static void telemetry_tick(void *self);
 static void snd_tick(void); /* quit-crash fix in memory (soundfix.c) */
+static void land_between(void); /* gfxland.c */
 static void lobby_tick(void *self);
 static void rq_pass(int on);
 static void steam_tick(void *self);
@@ -1375,6 +1380,7 @@ static int THISCALL w_check_pulse(void *self)
 {
 	rw_tick(GetTickCount());
 	snd_tick();
+	land_between();
 	telemetry_tick(self);
 	if (lobby_log || lf_enabled || td_capable || gs_ready || gs_rules_ready || sc_wants_lobby()) /* the lobby fixes and the negotiations reuse these scans */
 		rq_pass(1), lobby_tick(self), rq_pass(0);
@@ -2239,6 +2245,7 @@ static pf_leave_fn pf_leave_orig;
 #include "cbpremove.c" /* the Community Balance Patch off this PC: the mod list at start, the Workshop subscription */
 #include "gfxfix.c" /* [display] Graphics: a sharper 3D picture (CAS, SMAA) in place of d3dgl's FXAA pass */
 #include "nukeflash.c" /* [display] NoNukeFlash: no white screen after a nuclear explosion */
+#include "look_glass.h" /* the Glass style of the battle screen: paused */
 #include "driverlost.c" /* [display] DriverRestart: a restarted graphics driver no longer ends the match */
 #include "uiscale.c" /* [display] UIScale: the interface drawn larger on big screens */
 #include "newmaps.c" /* IRoN's own maps: their land and water, start points and style files, named by the seed */
@@ -2917,8 +2924,11 @@ __declspec(dllexport) void *__cdecl get_netsys_object_ptr(void *arg)
 			nm_install(ini, gs_rules_ready); /* IRoN's own maps: agreed on with the rules, so after them */
 			gs_tag();                        /* and said in the same place */
 			rm_read(ini);
+			nl_read(ini);
 			vm_init(ini);                    /* the main menu: which IRoN this is, and its update button */
 			rm_init();                       /* ... and "Report a problem", there and in the menu of a match */
+			fl_init(ini);                    /* the new menus, once the game has a window */
+			ml_init(ini);                    /* the match screen, likewise */
 		}
 		gs_log_start();
 		if (dt_ready)
@@ -3379,11 +3389,16 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #include "runwatch.c"  /* [telemetry] Run: the match's settings, how the game runs, where it stops or crashes, for problem reports */
 #include "smallfixes.c" /* faults of the game: lost groups, a rally point gone on one PC, a unit without a way; a crash while a match loads */
 #include "lobbyrow.c"  /* the lobby's rows: the IRoN tag behind the names, the ping at the right edge, the rest in the help box, this PC only */
+#include "lobbylink.c" /* the connection to each player in the lobby, read by the new menus */
 #include "roomlist.c"  /* the mouse on a room of the online list shows who is in it */
 #include "ironroom.c"  /* rooms for IRoN players only: hidden from all others, who are removed if they come in */
 #include "fontmark.c"  /* that tag as a mark drawn with the game's own fonts (copies with one glyph more) */
 #include "replayseek.c" /* [replay] Seek: forward and back in a recorded game */
 #include "replayread.c" /* [replay] FastRead: a recording is unpacked once, not again for every frame */
+#include "frontload.c"   /* [interface]: the new menus, loaded from ronfix\front */
+#include "matchload.c"   /* [interface] Match: the match screen's new look, loaded from ronfix\match */
+#include "looks.c"       /* the parts of the new look, one switch each, for the new menus */
+#include "newlook.c"     /* "New look (beta)" in the main menu: fetches the art, turns all on, opens the page with the switches */
 #include "versionmenu.c" /* [update] Menu: which IRoN this is and whether a newer one is out, in the main menu */
 #include "reportmenu.c"  /* [report] Enabled: "Report a problem" there and in the menu of a match, and the question after a crash */
 #include "safestart.c"   /* [startup] SafeStart: after three crashes right after the start IRoN stays out of the game, so that an update can come */

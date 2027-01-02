@@ -263,6 +263,14 @@ static void test_uis_rule(void)
 	int e5 = uis_eff(3840, 2160) == 2 && uis_eff(5760, 3240) == 3;
 	uis_asked = 0;
 	int e6 = uis_eff(3840, 2160) == 1;
+	uis_asked = 1, uis_grow = 1; /* the match screen's new layout */
+	int e7 = uis_eff(3840, 2160) == 2 && uis_eff(5120, 2880) == 2 && uis_eff(3200, 1800) == 1.5f && uis_eff(2560, 1440) == 1 && uis_eff(1920, 1080) == 1 && uis_eff(3840, 1600) == 1 && uis_eff(0, 0) == 1;
+	uis_asked = 1.25f; /* a size of the player's own goes first */
+	int e8 = uis_eff(3840, 2160) == 1.25f;
+	uis_asked = 1, uis_grow = 2; /* "Fit my screen" */
+	int e9 = uis_eff(3840, 2160) == 2 && uis_eff(5120, 2880) == 2 && uis_eff(3200, 2000) == 1.5f && uis_eff(2560, 1440) == 1.25f && uis_eff(1920, 1080) == 1 && uis_eff(1366, 768) == 1;
+	uis_asked = 0, uis_grow = 0;
+	check(e7 && e8 && e9, "ui scale: with the match screen's new layout the interface follows a large screen by itself, unless a size was chosen");
 	check(e1 && e2 && e3 && e4 && e5 && e6,
 	      "ui scale: quarter steps while the layout stays >= 1920 x 1080, else a whole number that fits, else off");
 	struct { float s; int w, h; } want[4] = {{2, 1920, 1080}, {1.5f, 2560, 1440}, {1.25f, 3072, 1728}, {1.75f, 2194, 1234}};
@@ -1082,6 +1090,12 @@ static unsigned char *THISCALL ut_find_ctl(void *pane, void *g, int a, int b)
 static void *ut_pane_vt[0x80];
 static void *ut_pane[4];
 
+static int ut_built;
+static int ut_mode, ut_listed; /* the screen's number in the game's list; how often the list was filled */
+static void __cdecl ut_rebuilt(void) { ut_built += *(int *)UT_X(0x00cbe478) == ut_mode ? 1 : 100, uis_session = uis_due(); } /* the game's own way to build its interface anew, at the size with that number */
+static void *__attribute__((thiscall)) ut_list(void *o, int *at, int all) { return ut_listed += o == ut_sys && at && !all, (void *)0; }
+static int __attribute__((thiscall)) ut_find(void *o, int w, int h) { return o == ut_sys && ut_listed && w == *(int *)(ut_sys + 0x2f8) && h == *(int *)(ut_sys + 0x2fc) ? ut_mode : -1; }
+static void ut_jump(unsigned char *at, void *to) { at[0] = 0xE9, *(int *)(at + 1) = (int)((unsigned char *)to - (at + 5)), FlushInstructionCache(GetCurrentProcess(), at, 5); }
 static void test_uis_options(void)
 {
 	/* the layout copy and the help copy */
@@ -1172,6 +1186,7 @@ static void test_uis_options(void)
 	ut_make_d3d();
 	uis_d3d = ut_d3d;
 	*(int *)(ut_sys + 0x2f8) = 2560, *(int *)(ut_sys + 0x2fc) = 1440; /* fits 1.25 only */
+	uis_asked = uis_own = 1.25f, uis_what = uis_grow = 0, uis_msize = -1;
 	uis_session = 1.25f, uis_cursor_px = 24, ut_add_n = 0, ut_clear_n = 0;
 	uis_opt_setup_leave(&r, (DWORD)ut_pane);
 	int g1 = uis_opt_combo[0] == ut_combo[0] && uis_opt_combo[1] == ut_combo[1] && ut_clear_n == 2 && ut_add_n == 11 &&
@@ -1231,8 +1246,48 @@ static void test_uis_options(void)
 	uis_opt_ok_enter(&r, sp);
 	GetPrivateProfileStringA("display", "UIScale", "", v1, sizeof v1, ini);
 	int o6 = uis_opt_rescale == 1 && uis_asked == 1.0f && !lstrcmpA(v1, "1");
+	/* grown by itself to 2: the tab shows 2, a plain OK keeps it so, and "normal" is a choice that stays */
+	*(int *)(ut_sys + 0x2f8) = 3840, *(int *)(ut_sys + 0x2fc) = 2160;
+	uis_own = 1, uis_by_look(2), uis_session = 2, ut_add_n = 0;
+	WritePrivateProfileStringA("interface", "MatchSize", NULL, ini);
+	uis_opt_setup_leave(&r, (DWORD)ut_pane);
+	r.ecx = (DWORD)ut_pane;
+	uis_opt_ok_enter(&r, sp);
+	int w1 = *(int *)(ut_combo[0] + 0x568) == UIS_FIT && ut_add_n == 12 && ut_add_v[5] == UIS_FIT && uis_grow == 1 && uis_opt_rescale == 0 && GetPrivateProfileIntA("interface", "MatchSize", 7, ini) == 7;
+	*(int *)(ut_combo[0] + 0x568) = 100;
+	r.ecx = (DWORD)ut_pane;
+	uis_opt_ok_enter(&r, sp);
+	int w2 = uis_grow == 0 && uis_opt_rescale == 1 && uis_asked == 1.0f && uis_msize == 100 && GetPrivateProfileIntA("interface", "MatchSize", 7, ini) == 100;
+	/* the same choice for the game menu and the page "New look": kept for the new match screen, the original look keeps its own size */
+	static void *vt[0x80 / 4];
+	void *vt_was = *(void **)ut_sys;
+	ut_jump(UT_X(0x0082dab0), ut_rebuilt), ut_jump(UT_D(0x1001d3e0), ut_list), ut_jump(UT_D(0x100241f0), ut_find);
+	vt[0x74 / 4] = UT_D(0x1001d3e0), vt[0x7c / 4] = UT_D(0x100241f0), *(void **)ut_sys = vt, *(void **)UT_X(0x00e335a0) = ut_sys;
+	uis_want = 1, uis_session = 1, ut_built = 0, ut_mode = 17, uis_later = 0, *(int *)UT_X(0x00cbe478) = 0; /* Options has not been open in this run of the game */
+	int z1 = ronfix_size(-1) == (100 | 200 << 8) && ronfix_size(-2) == (100 | 200 << 8) && ut_built == 0; /* nothing is due: nothing is built */
+	int z2 = ronfix_size(150) == (150 | 200 << 8 | 1 << 16) && ut_built == 0 && uis_opt_shown[0] == 150 && ronfix_size(-2) == (150 | 200 << 8) && ut_built == 1 && uis_session == 1.5f;
+	int z3 = ronfix_size(1) == (1 | 200 << 8 | 1 << 16) && uis_opt_shown[0] == UIS_FIT && GetPrivateProfileIntA("interface", "MatchSize", 7, ini) == 1 && (ronfix_size(-2) & 255) == 1 && uis_session == 2;
+	uis_by_look(1);
+	int z4 = uis_grow == 2 && ronfix_size(-1) >> 16 == 0; /* the size is the same for both new looks */
+	uis_by_look(0);
+	int z5 = (ronfix_size(-1) & 255) == 100 && ronfix_size(-1) >> 16 == 1 && ronfix_size(1) && uis_grow == 0 && (ronfix_size(-2) & 255) == 100 && uis_session == 1 && GetPrivateProfileIntA("display", "UIScale", 7, ini) == 1;
+	int z6 = (ronfix_size(125) & 255) == 125 && uis_own == 1.25f && uis_msize == UIS_FIT && (ronfix_size(130) & 255) == 125; /* the original look's own size; no step: nothing */
+	uis_msize = -1, uis_own = 1, uis_by_look(1);
+	int z7 = uis_grow == 0 && (ronfix_size(-1) & 255) == 100;
+	uis_by_look(2);
+	int z8 = uis_grow == 1 && (ronfix_size(-1) & 255) == 1;
+	int built = ut_built;
+	ut_mode = -1, uis_session = 1, cap_clear(); /* a window whose size is not in the game's list: nothing is built, asked once, kept for the next start */
+	int z9 = ronfix_size(-1) >> 16 == 1 && ronfix_size(-2) >> 16 == 0 && ronfix_size(-2) >> 16 == 0 && ut_built == built && uis_session == 1 && count_of("comes with the next start of the game") == 1;
+	uis_want = 0, uis_later = 0, *(void **)ut_sys = vt_was;
+	check(z9 && ut_built < 100 && ut_listed, "ui scale: a new size in the middle of a match keeps the screen's own size, also when Options has never been open, or waits for the next start");
+	check(z1 && z2 && z3 && z4 && z5 && z6 && z7 && z8 && !ronfix_size(150),
+	      "ui scale: the new match screen has a size of its own, chosen in one place and seen in all, built once when due; the original look keeps its size");
+	uis_by_look(0), *(int *)(ut_sys + 0x2f8) = 2560, *(int *)(ut_sys + 0x2fc) = 1440;
+	check(w1 && w2, "ui scale Options: a size the interface took by itself can be changed back to normal, and that is kept");
+	uis_opt_rescale = 0, uis_grow = 0;
 	/* a screen too small for the asked size: the tab shows "normal"; a plain OK keeps the asked 1.5 */
-	uis_asked = 1.5f, uis_session = 1;
+	uis_asked = uis_own = 1.5f, uis_session = 1;
 	uis_opt_setup_leave(&r, (DWORD)ut_pane);
 	r.ecx = (DWORD)ut_pane;
 	uis_opt_ok_enter(&r, sp);
@@ -1247,7 +1302,7 @@ static void test_uis_options(void)
 	ut_put(UT_X(0x0082e750) + 10, "64a1");
 	int s2 = uis_seh_at(0x0082e750, 0x00a99697) && !uis_seh_at(0x0082e750, 0x00a99698);
 	check(s1 && s2, "ui scale Options: the game's functions are recognised by their prologue and relocated exception handler");
-	exe_base = save, uis_session = 1, uis_cursor_px = 0, uis_asked = 0;
+	exe_base = save, uis_session = 1, uis_cursor_px = 0, uis_asked = uis_own = 0;
 }
 
 static void test_uiscale(void)

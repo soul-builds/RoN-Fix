@@ -301,35 +301,57 @@ static void rl_found(const unsigned char *sc, DWORD now)
 		}
 	}
 }
+/* the people in the room as its present host says them, "|hName|c3...", or 0 */
+static const char *rl_people(const struct rl_room *m)
+{
+	const char *p = m->value, *h = rl_tail(m->host_id);
+	if (p[0] != '1' || p[1] != '|')
+		return 0;
+	for (p += 2; *h && *p == *h; p++, h++)
+		;
+	return !*h && *p == '|' ? p : 0;
+}
+/* for IRoN's own list of rooms (exported): "0" the host has no IRoN, "1" he has, "2" a room for IRoN players only; then the people
+ * as above. Returns 0 when this room is in no search so far. On the game's main thread, like the rest */
+int __cdecl ronfix_room(const char *id, char *out, int max)
+{
+	const struct rl_room *m = id && rl_enabled ? rl_find(id) : 0;
+	const char *p;
+	int n = 0;
+	if (!m || !out || max < 2)
+		return 0;
+	p = rl_people(m);
+	out[n++] = m->iron ? '2' : p ? '1' : '0';
+	for (; p && *p && n < max - 1; p++)
+		out[n++] = *p;
+	out[n] = 0;
+	return 1;
+}
 /* the lines of the box for a room; 0 = nothing to say */
 static int rl_lines(const struct rl_room *m, char out[RL_LINES][RL_LINE])
 {
 	static const char *const levels[] = { "Easiest", "Easy", "Moderate", "Tough", "Tougher", "Toughest" };
-	const char *p = m->value;
+	const char *p = rl_people(m);
 	int n = 0;
 	if (m->iron)
 		lstrcpyA(out++[0], "(for " LT_PRODUCT " players only)");
-	if (p[0] == '1' && p[1] == '|') {
-		const char *h = rl_tail(m->host_id);
-		for (p += 2; *h && *p == *h; p++, h++)
-			;
-		if (!*h && *p == '|') /* said by the present host */
-			while (*p == '|' && n < 8) {
-				char kind = p[1], *o = out[n];
-				int i = 0;
-				if (!kind)
-					break;
-				for (p += 2; *p && *p != '|'; p++)
-					if (i < RL_LINE - 1)
-						o[i++] = *p;
-				o[i] = 0;
-				if (kind == 'c') {
-					unsigned lv = (unsigned)rl_num(o);
-					wsprintfA(o, lv < 6 ? "Computer (%s)" : "Computer", lv < 6 ? levels[lv] : "");
-				} else if (kind != 'h' || !i)
-					continue;
-				n++;
-			}
+	if (p) {
+		while (*p == '|' && n < 8) {
+			char kind = p[1], *o = out[n];
+			int i = 0;
+			if (!kind)
+				break;
+			for (p += 2; *p && *p != '|'; p++)
+				if (i < RL_LINE - 1)
+					o[i++] = *p;
+			o[i] = 0;
+			if (kind == 'c') {
+				unsigned lv = (unsigned)rl_num(o);
+				wsprintfA(o, lv < 6 ? "Computer (%s)" : "Computer", lv < 6 ? levels[lv] : "");
+			} else if (kind != 'h' || !i)
+				continue;
+			n++;
+		}
 		if (n)
 			return n + m->iron;
 	}

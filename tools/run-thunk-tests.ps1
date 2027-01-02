@@ -1,7 +1,7 @@
 # Builds and runs the 32-bit test DLLs in 32-bit PowerShell:
 #   proxy/tests/thunk_test.dll   netproxy.c (fixes core): thunks, lobby logging, telemetry
 #   proxy/tests/update_test.dll  update.c: update targets, manifest, signatures, and an update end to end
-#                                against a local HTTP server (python http.server on 127.0.0.1, started here)
+#                                against a local HTTP server (proxy/tests/serve.py on 127.0.0.1, started here)
 #   powershell -ExecutionPolicy Bypass -File tools\run-thunk-tests.ps1
 # Exit code = number of failed tests.
 param([switch]$Inner, [string]$Dll, [string]$Fn = 'run_thunk_tests')
@@ -37,7 +37,7 @@ $port = Get-Random -Minimum 18000 -Maximum 19000
 $py = (Get-Command python -ErrorAction SilentlyContinue).Source
 $srv = $null
 if ($py) {
-	$srv = Start-Process $py -ArgumentList '-I', '-m', 'http.server', $port, '--bind', '127.0.0.1', '--directory', "`"$serve`"" -WindowStyle Hidden -PassThru
+	$srv = Start-Process $py -ArgumentList '-I', "`"$tests\serve.py`"", $port, "`"$serve`"" -WindowStyle Hidden -PassThru
 	for ($i = 0; $i -lt 40; $i++) {
 		try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', $port); $c.Close(); break } catch { Start-Sleep -Milliseconds 150 }
 	}

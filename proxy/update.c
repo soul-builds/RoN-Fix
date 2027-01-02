@@ -27,12 +27,13 @@
 
 /* v2 (RoN-Fix 0.15): a release Windows refused is tried again only after a week
  * v3: removes 0.12's better graphics (ReShade) for players who only ever update */
-#define UPDATER_VERSION 7 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once
+#define UPDATER_VERSION 8 /* 4 (IRoN 1.1): Steam's shortcuts to the game get IRoN's icon, once
                             * 5 (IRoN 2.2): the Rise of Babel taunts, fetched once
                             * 6: the Community Balance Patch's files taken off the PC, at every start (cbp_clean.h)
                             * 7 (IRoN 2.5.5): ronfix_check, for the main menu's update button and the Start menu app; ronfix_look, the
                             *    same without fetching or changing anything, for players who switched automatic updates off;
-                            *    the game's crashes from Windows' own list (crashlist.c); a log goes out with every name to hide (up_ids) */
+                            *    the game's crashes from Windows' own list (crashlist.c); a log goes out with every name to hide (up_ids)
+                            * 8: ronfix_art, the enhanced graphics' files for a player who chose them (artpack.c) */
 #define REFUSED_RETRY_DAYS 7
 #define FEED_DEFAULT L"https://github.com/soul-builds/RoN-Fix/releases/latest/download/"
 /* RoN-Fix's log server (logserver/, Cloudflare account of soul_builds, deployed 2026-11-27). Only used with
@@ -988,6 +989,7 @@ static int taunts_update(void)
 	return r;
 }
 
+#include "artpack.c"
 #include "crashlist.c"
 
 /* ------------------------------------------------------------------ one check at a time
@@ -1059,6 +1061,23 @@ __declspec(dllexport) int __cdecl ronfix_crashed(const WCHAR *gamedir, DWORD pid
 	out->hang = c->hang, out->when = c->when;
 	cl_line(c, out->line);
 	return 1;
+}
+/* The enhanced graphics' files, for the core and only when the player chose them (artpack.c says what comes back). It returns when all is in,
+ * after hours if a match goes on, so the core gives it a thread of its own. One at a time on this PC. */
+__declspec(dllexport) int __cdecl ronfix_art(const WCHAR *gamedir, struct ronfix_art *t)
+{
+	if (!t || t->size != sizeof *t || !wjoin(gdir, MAX_PATH, gamedir, 0, 0) || !wjoin(ini, MAX_PATH, gdir, L"ronfix.ini", 0))
+		return 1;
+	ulog_open();
+	HANDLE one = CreateMutexW(NULL, FALSE, L"Local\\ronfix-art");
+	DWORD w = one ? WaitForSingleObject(one, 0) : WAIT_OBJECT_0;
+	int r = w == WAIT_TIMEOUT ? 7 : art_update(t);
+	if (one) {
+		if (w != WAIT_TIMEOUT)
+			ReleaseMutex(one);
+		CloseHandle(one);
+	}
+	return r;
 }
 /* Returns 0 up to date or updated, 1 no feed, 2 manifest refused, 3 other game build, 4 download failed, 6 Windows
  * would refuse a new DLL (not installed),

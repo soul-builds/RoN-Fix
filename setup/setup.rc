@@ -6,4 +6,9 @@
 102 RCDATA "../proxy/build/ronfix-core.dll"
 103 RCDATA "../proxy/build/ronfix-update.dll"
 105 RCDATA "../release/ronfix.ini"
+#include "version.h" /* written by tools/build-setup.ps1 */
+#ifdef RONFIX_LOOK /* the new look (beta): new menus, battle screen */
+106 RCDATA "../proxy/build/ronfix-front.dll"
+107 RCDATA "../proxy/build/ronfix-match.dll"
+#endif
 #include "verinfo.rc" /* version information, written by tools/build-setup.ps1 */

@@ -197,6 +197,65 @@ static int lw_draw(int row, short right)
 	return ret == 77 && *(DWORD *)(ctx + LR_CTX_COLOR) == 0xFF000000 && *(DWORD *)(ctx + LR_CTX_COLOR + 4) == 0x1234 &&
 	       *(DWORD *)(ctx + LR_CTX_COLOR + 8) == 9 && rect[0] == 10 && rect[1] == right && lw_dr[0].len == 5 && lw_dr[0].color == 0xFF000000;
 }
+/* lobbylink.c: what the new menus are told about the connection to the player in a place */
+static int lw_link(int place, int ret, int ms, int lost, int quiet)
+{
+	int a = 9, b = 9, c = 9, r = ronfix_link(place, &a, &b, &c);
+	return r == ret && a == ms && b == lost && c == quiet;
+}
+static void lw_link_tests(const char *b)
+{
+	struct lt_member *m = 0;
+	for (int i = 0; i < LT_MEMBERS && !m; i++)
+		if (!ltm[i].id[0] || !lstrcmpA(ltm[i].id, b))
+			m = &ltm[i];
+	char had = m->id[0];
+	int state = m->state, here = m->here, posted = m->posted;
+	DWORD next = sl_next;
+	lf_strcpy(m->id, b, sizeof m->id);
+	m->here = 1, m->state = LT_UNKNOWN, m->posted = 0;
+	slp[0].ready = 1, slp[0].srtt = 67, slp[0].pong_at = 1, slp[0].seq = 0, slp[0].answered = 0, slp[0].heard_at = 0;
+	check(lw_link(0, 0, -1, -1, 0), "link: a player whose game has not posted his slot is still joining");
+	m->posted = 1;
+	check(lw_link(0, 1, 67, -1, 0), "link: then his delay; no ping counted yet");
+	slp[0].seq = 1;
+	int one = lw_link(0, 1, 67, -1, 0);
+	slp[0].seq = 5, slp[0].answered = 0x1E; /* four answered, the newest under way */
+	int all = lw_link(0, 1, 67, 0, 0);
+	slp[0].answered = 0x12;
+	int two = lw_link(0, 1, 67, 2, 0);
+	slp[0].seq = 100, slp[0].answered = ~0u << 1;
+	int many = lw_link(0, 1, 67, 0, 0);
+	slp[0].answered = 0;
+	int none = lw_link(0, 1, 67, 31, 0);
+	check(one && all && two && many && none, "link: lost pings of the last 31, the newest one not counted");
+	slp[0].answered = ~0u, slp[0].heard_at = 50000, sl_next = 50100 + 5999;
+	int q5 = lw_link(0, 1, 67, 0, 5);
+	sl_next = 50100 + 11000;
+	int q11 = lw_link(0, 1, 67, 0, 11);
+	sl_next = 50000;
+	check(q5 && q11 && lw_link(0, 1, 67, 0, 0), "link: seconds since the last sign of life, up to this PC's own last look");
+	slp[0].pong_at = 0;
+	int no_pong = lw_link(0, 1, -1, 0, 0);
+	slp[0].pong_at = 1, slp[0].srtt = 0;
+	int quick = lw_link(0, 1, 1, 0, 0);
+	slp[0].ready = 0;
+	int not_ready = lw_link(0, 1, -1, -1, 0);
+	slp[0].ready = 1, sl_broken = 1;
+	int broken = lw_link(0, 1, -1, -1, 0);
+	sl_broken = 0;
+	check(no_pong && quick && not_ready && broken, "link: nothing claimed without an answer, a link or Steam");
+	ls_thread = GetCurrentThreadId() + 1;
+	int thr = lw_link(0, 1, -1, -1, 0);
+	ls_thread = GetCurrentThreadId();
+	int z = 0;
+	check(thr && lw_link(-1, 1, -1, -1, 0) && lw_link(8, 1, -1, -1, 0) && lw_link(5, 1, -1, -1, 0) && ronfix_link(0, 0, &z, &z) == 1,
+	      "link: off the game's thread, a wrong place, an empty place, no room for the answer: not known");
+	m->state = state, m->here = here, m->posted = posted, sl_next = next;
+	if (!had)
+		m->id[0] = 0;
+	slp[0].srtt = 260, slp[0].pong_at = 1;
+}
 /* rows: 0 = Bravo, who has a Steam link here, 1 = this PC, 2 = Charlie without one */
 static void lw_ping_tests(const char *b)
 {
@@ -226,6 +285,7 @@ static void lw_ping_tests(const char *b)
 	lr_tick(1);
 	int d2 = lw_draw(0, 300) && lw_ndr == 2 && lr_weq(lw_dr[1].text, L"\xe002 260 ms") && lw_dr[1].color == 0xFF0000C0 && lw_assigns == before;
 	check(d1 && d2, "rows: 100 ms and more in amber, 200 and more in red; a new ping does not write the row again");
+	lw_link_tests(b);
 	int fit = lw_draw(0, 10 + 49 + 12 + 56 + 6) && lw_ndr == 2, tight = lw_draw(0, 10 + 49 + 12 + 56 + 5) && lw_ndr == 1;
 	check(fit && tight, "rows: no ping where it would touch the name");
 	int me = lw_draw(1, 300) && lw_ndr == 1, no = lw_draw(2, 300) && lw_ndr == 1, other = lw_draw(5, 300) && lw_ndr == 1;

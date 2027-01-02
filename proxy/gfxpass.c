@@ -41,7 +41,7 @@
 typedef HRESULT (WINAPI *gfx_compile_fn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR,
 					 LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 
-enum { GFX_OFF = 0, GFX_SHARP = 1, GFX_SMOOTH = 2 };
+enum { GFX_OFF = 0, GFX_SHARP = 1, GFX_SMOOTH = 2, GFX_LAND = 3 };
 
 /* registers no shader of the game uses (its files: b0..b6, t0..t2, t5, t6, s0, s1); t0 is the one the game's own
  * pass binds. The SMAA slots are saved and put back around the pass all the same. */
@@ -52,12 +52,10 @@ enum { GFX_OFF = 0, GFX_SHARP = 1, GFX_SMOOTH = 2 };
 
 #ifdef GFX_DEBUG_HOOKS
 /* offline measurements only (gfxtest): called after each step of the SMAA chain (1 copy, 2 edges, 3 weights,
- * 4 blending, 5 sharpening); gfx_dbg_gamma: the blending in gamma space (UNORM views), to measure the sRGB views */
+ * 4 and 5 blending and sharpening) */
 static void (*gfx_dbg_mark)(ID3D11DeviceContext *, int);
-static int gfx_dbg_gamma;
 #define GFX_MARK(n) do { if (gfx_dbg_mark) gfx_dbg_mark(cx, n); } while (0)
 #else
-#define gfx_dbg_gamma 0
 #define GFX_MARK(n) do { } while (0)
 #endif
 
@@ -67,15 +65,20 @@ struct gfx {
 	int failed; /* 1 = a shader or a resource could not be made: the caller runs the game's own pass */
 	char why[200];
 	UINT w, h; /* size of the targets below */
-	/* the intermediate: R8G8B8A8_TYPELESS, read as UNORM, written as UNORM (after the game's FXAA) or as sRGB
-	 * (SMAA's blending works in linear light) */
+	/* the intermediate, between the game's FXAA and the sharpening */
 	ID3D11Texture2D *mid;
 	ID3D11ShaderResourceView *mid_srv;
-	ID3D11RenderTargetView *mid_rtv, *mid_rtv_srgb;
+	ID3D11RenderTargetView *mid_rtv;
 	/* SMAA: the scene's copy (TYPELESS: UNORM view for the edges, sRGB view for the blending), edges, weights */
 	ID3D11Texture2D *cpy, *edges, *blend;
 	ID3D11ShaderResourceView *cpy_srv, *cpy_srv_srgb, *edges_srv, *blend_srv;
 	ID3D11RenderTargetView *edges_rtv, *blend_rtv;
+	ID3D11RenderTargetView *cpy_rtv; /* for whoever draws the scene straight into the copy (gfxfix.c gfx_tone) */
+	int in_cpy;                      /* this picture's scene is in it already */
+	/* where there are edges: only there the weights are worked out */
+	ID3D11Texture2D *mask;
+	ID3D11DepthStencilView *mask_dsv;
+	ID3D11DepthStencilState *ds_set, *ds_only;
 	ID3D11Texture2D *area, *search;
 	ID3D11ShaderResourceView *area_srv, *search_srv;
 	ID3D11SamplerState *lin, *pt;
@@ -84,8 +87,13 @@ struct gfx {
 	ID3D11Buffer *cb;
 	DWORD smaa_compile_ms;
 	float sharp; /* CAS sharpness, 0..1; below 0 = no sharpening (the CAS pass copies: for comparisons) */
+	/* the landscape (gfxland.c) draws ground and trees with soft edges and fine blades, which SMAA would take for edges and blur: its small
+	 * picture of where units and buildings are, whose fourth size says whether one is near; NULL = everywhere */
+	ID3D11ShaderResourceView *only;
+	UINT only_by; /* the side of a tile of the picture, two by two points of that fourth size */
 	float cb_sharp;
 	UINT cb_w, cb_h;
+	UINT cb_only;
 };
 
 static void gfx_zero(void *p, DWORD n)
@@ -111,9 +119,8 @@ static const char gfx_hlsl[] =
 	"}\n"
 	"float3 gfxAt(int2 p) { return gfxSrc.Load(int3(clamp(p, int2(0, 0), int2(gfxRt.zw) - 1), 0)).rgb; }\n"
 	/* CAS, the no-scaling path of AMD FidelityFX CAS (ffx_cas.h, MIT). 3x3 window a b c / d e f / g h k. */
-	"float4 PS_CAS(VOut i) : SV_Target\n"
+	"float4 gfxSharp(int2 p)\n"
 	"{\n"
-	"	int2 p = int2(i.pos.xy);\n"
 	"	float3 a = gfxAt(p + int2(-1, -1)), b = gfxAt(p + int2(0, -1)), c = gfxAt(p + int2(1, -1));\n"
 	"	float3 d = gfxAt(p + int2(-1, 0)), f = gfxAt(p + int2(1, 0));\n"
 	"	float3 g = gfxAt(p + int2(-1, 1)), h = gfxAt(p + int2(0, 1)), k = gfxAt(p + int2(1, 1));\n"
@@ -130,7 +137,8 @@ static const char gfx_hlsl[] =
 	"	float3 w = amp * gfxCas.x;\n"
 	"	float3 o = saturate((((b + d) + (f + h)) * w + e) / (1.0 + 4.0 * w));\n"
 	"	return float4(o, E.a);\n"
-	"}\n";
+	"}\n"
+	"float4 PS_CAS(VOut i) : SV_Target { return gfxSharp(int2(i.pos.xy)); }\n";
 
 /* SMAA's own samplers and texture macros (SMAA_CUSTOM_SL), so every register is ours to choose */
 static const char gfx_smaa_pre[] =
@@ -139,7 +147,9 @@ static const char gfx_smaa_pre[] =
 	"SamplerState gfxLinear : register(s14);\n"
 	"SamplerState gfxPoint : register(s15);\n"
 	"Texture2D gfxEdges : register(t8);\n"
+	"Texture2D gfxSrcLin : register(t8);\n" /* the last pass: the scene through its sRGB view */
 	"Texture2D gfxArea : register(t9);\n"
+	"Texture2D<float> gfxOnly : register(t9);\n" /* the edges: above 0 = something with hard edges is about here */
 	"Texture2D gfxSearch : register(t10);\n"
 	"Texture2D gfxBlend : register(t11);\n"
 	"#define SMAATexture2D(tex) Texture2D tex\n"
@@ -147,9 +157,10 @@ static const char gfx_smaa_pre[] =
 	"#define SMAASampleLevelZero(tex, coord) tex.SampleLevel(gfxLinear, coord, 0)\n"
 	"#define SMAASampleLevelZeroPoint(tex, coord) tex.SampleLevel(gfxPoint, coord, 0)\n"
 	"#define SMAASampleLevelZeroOffset(tex, coord, offset) tex.SampleLevel(gfxLinear, coord, 0, offset)\n"
-	"#define SMAASample(tex, coord) tex.Sample(gfxLinear, coord)\n"
-	"#define SMAASamplePoint(tex, coord) tex.Sample(gfxPoint, coord)\n"
-	"#define SMAASampleOffset(tex, coord, offset) tex.Sample(gfxLinear, coord, offset)\n"
+	/* one mip level each: without the derivatives that Sample wants, so that a branch may go around it */
+	"#define SMAASample(tex, coord) tex.SampleLevel(gfxLinear, coord, 0)\n"
+	"#define SMAASamplePoint(tex, coord) tex.SampleLevel(gfxPoint, coord, 0)\n"
+	"#define SMAASampleOffset(tex, coord, offset) tex.SampleLevel(gfxLinear, coord, 0, offset)\n"
 	"#define SMAA_FLATTEN [flatten]\n"
 	"#define SMAA_BRANCH [branch]\n"
 	/* 0.12's ReShade preset: colour edges, threshold 0.10, 32 / 16 search steps, corner rounding 25 */
@@ -162,15 +173,35 @@ static const char gfx_smaa_pre[] =
 static const char gfx_smaa_main[] =
 	"struct VE { float4 pos : SV_Position; float2 uv : TEXCOORD0; float4 o0 : TEXCOORD1; float4 o1 : TEXCOORD2;"
 	" float4 o2 : TEXCOORD3; };\n"
+	/* everything, or tiles: those without anything near them are folded up */
 	"VE VS_E(uint id : SV_VertexID)\n"
 	"{\n"
-	"	VOut v = VS(id); VE o; float4 f[3];\n"
+	"	VOut v; VE o; float4 f[3];\n"
+	"	if (gfxCas.y < 0.5) {\n"
+	"		v = VS(id);\n"
+	"	} else {\n"
+	"		uint n = id / 6, c = id % 6, across = uint(ceil(gfxRt.z / gfxCas.y));\n"
+	"		int2 t = int2(n % across, n / across);\n"
+	"		float any_ = 0;\n"
+	"		int W, H, m;\n"
+	"		gfxOnly.GetDimensions(3, W, H, m);\n"
+	"		[unroll] for (int k = 0; k < 16; k++)\n"
+	"			any_ += gfxOnly.Load(int3(clamp(t * 2 - 1 + int2(k % 4, k / 4), 0, int2(W, H) - 1), 3));\n"
+	"		v.uv = min((t + float2(c == 1 || c > 3, c == 2 || c == 3 || c == 5)) * gfxCas.y, gfxRt.zw) / gfxRt.zw;\n"
+	"		v.pos = any_ > 0 ? float4(v.uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0) : float4(2.0, 2.0, 0.0, 1.0);\n"
+	"	}\n"
 	"	SMAAEdgeDetectionVS(v.uv, f);\n"
 	"	o.pos = v.pos; o.uv = v.uv; o.o0 = f[0]; o.o1 = f[1]; o.o2 = f[2];\n"
 	"	return o;\n"
 	"}\n"
 	"float4 PS_E(VE i) : SV_Target\n"
 	"{\n"
+	"	[branch] if (gfxCas.y > 0.5) {\n"
+	"		[branch] if (gfxOnly.SampleLevel(gfxLinear, i.uv, 3) < 0.004) {\n"
+	"			discard;\n"
+	"			return 0;\n"
+	"		}\n"
+	"	}\n"
 	"	float4 f[3] = { i.o0, i.o1, i.o2 };\n"
 	"	return float4(SMAAColorEdgeDetectionPS(i.uv, f, gfxSrc), 0.0, 0.0);\n"
 	"}\n"
@@ -196,7 +227,18 @@ static const char gfx_smaa_main[] =
 	"	o.pos = v.pos; o.uv = v.uv;\n"
 	"	return o;\n"
 	"}\n"
-	"float4 PS_N(VN i) : SV_Target { return SMAANeighborhoodBlendingPS(i.uv, i.o, gfxSrc, gfxBlend); }\n";
+	/* the smoothing and the sharpening in one go (two passes over a 3840 x 2160 picture cost 2.2 ms here, this 1.2): a pixel on an
+	 * edge is blended, in linear light, and not sharpened; every other one is sharpened */
+	"float4 PS_N(VN i) : SV_Target\n"
+	"{\n"
+	"	int3 p = int3(i.pos.xy, 0);\n"
+	"	float4 a = float4(gfxBlend.Sample(gfxPoint, i.o.xy).a, gfxBlend.Sample(gfxPoint, i.o.zw).g, gfxBlend.Load(p).xz);\n"
+	"	[branch] if (dot(a, 1.0) < 1.0e-5)\n"
+	"		return gfxSharp(p.xy);\n"
+	"	float3 c = SMAANeighborhoodBlendingPS(i.uv, i.o, gfxSrcLin, gfxBlend).rgb;\n"
+	"	c = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(abs(c), 1.0 / 2.4) - 0.055;\n"
+	"	return float4(c, gfxSrc.Load(p).a);\n"
+	"}\n";
 
 static void gfx_fail(struct gfx *g, const char *what, HRESULT hr)
 {
@@ -329,15 +371,30 @@ static int gfx_smaa_shaders(struct gfx *g)
 			hr = ID3D11Device_CreateSamplerState(g->dev, &sd, &g->pt);
 		if (FAILED(hr)) { gfx_fail(g, "SMAA samplers", hr); return 0; }
 	}
+	{
+		D3D11_DEPTH_STENCIL_DESC dd;
+		HRESULT hr;
+		gfx_zero(&dd, sizeof dd);
+		dd.DepthFunc = D3D11_COMPARISON_ALWAYS, dd.StencilEnable = TRUE, dd.StencilReadMask = dd.StencilWriteMask = 0xff;
+		dd.FrontFace.StencilFailOp = dd.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+		dd.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE, dd.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+		dd.BackFace = dd.FrontFace;
+		hr = ID3D11Device_CreateDepthStencilState(g->dev, &dd, &g->ds_set);
+		dd.StencilWriteMask = 0, dd.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP, dd.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
+		dd.BackFace = dd.FrontFace;
+		if (SUCCEEDED(hr))
+			hr = ID3D11Device_CreateDepthStencilState(g->dev, &dd, &g->ds_only);
+		if (FAILED(hr)) { gfx_fail(g, "SMAA mask", hr); return 0; }
+	}
 	return 1;
 }
 
 static void gfx_free_targets(struct gfx *g)
 {
-	GFX_REL(g->mid_rtv_srgb);
 	GFX_REL(g->mid_rtv);
 	GFX_REL(g->mid_srv);
 	GFX_REL(g->mid);
+	GFX_REL(g->cpy_rtv);
 	GFX_REL(g->cpy_srv_srgb);
 	GFX_REL(g->cpy_srv);
 	GFX_REL(g->cpy);
@@ -347,6 +404,8 @@ static void gfx_free_targets(struct gfx *g)
 	GFX_REL(g->blend_rtv);
 	GFX_REL(g->blend_srv);
 	GFX_REL(g->blend);
+	GFX_REL(g->mask_dsv);
+	GFX_REL(g->mask);
 	g->w = g->h = 0;
 }
 
@@ -368,6 +427,8 @@ static void gfx_release(struct gfx *g)
 	GFX_REL(g->search);
 	GFX_REL(g->lin);
 	GFX_REL(g->pt);
+	GFX_REL(g->ds_set);
+	GFX_REL(g->ds_only);
 	g->cb_w = g->cb_h = 0;
 }
 
@@ -401,21 +462,22 @@ static int gfx_targets(struct gfx *g, UINT w, UINT h, int smaa)
 {
 	const UINT rs = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 	HRESULT hr = S_OK;
-	if (!g->mid || g->w != w || g->h != h) {
+	if (g->w != w || g->h != h)
 		gfx_free_targets(g);
+	g->w = w, g->h = h;
+	if (!smaa && !g->mid) {
 		hr = gfx_tex(g, w, h, DXGI_FORMAT_R8G8B8A8_TYPELESS, rs, &g->mid);
 		if (SUCCEEDED(hr)) hr = gfx_srv(g, g->mid, DXGI_FORMAT_R8G8B8A8_UNORM, &g->mid_srv);
 		if (SUCCEEDED(hr)) hr = gfx_rtv(g, g->mid, DXGI_FORMAT_R8G8B8A8_UNORM, &g->mid_rtv);
-		if (SUCCEEDED(hr)) hr = gfx_rtv(g, g->mid, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &g->mid_rtv_srgb);
 		if (FAILED(hr)) {
 			gfx_free_targets(g);
 			gfx_fail(g, "intermediate texture", hr);
 			return 0;
 		}
-		g->w = w, g->h = h;
 	}
 	if (smaa && !g->cpy) {
-		hr = gfx_tex(g, w, h, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_BIND_SHADER_RESOURCE, &g->cpy);
+		hr = gfx_tex(g, w, h, DXGI_FORMAT_R8G8B8A8_TYPELESS, rs, &g->cpy);
+		if (SUCCEEDED(hr)) hr = gfx_rtv(g, g->cpy, DXGI_FORMAT_R8G8B8A8_UNORM, &g->cpy_rtv);
 		if (SUCCEEDED(hr)) hr = gfx_srv(g, g->cpy, DXGI_FORMAT_R8G8B8A8_UNORM, &g->cpy_srv);
 		if (SUCCEEDED(hr)) hr = gfx_srv(g, g->cpy, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &g->cpy_srv_srgb);
 		if (SUCCEEDED(hr)) hr = gfx_tex(g, w, h, DXGI_FORMAT_R8G8_UNORM, rs, &g->edges);
@@ -424,6 +486,8 @@ static int gfx_targets(struct gfx *g, UINT w, UINT h, int smaa)
 		if (SUCCEEDED(hr)) hr = gfx_tex(g, w, h, DXGI_FORMAT_R8G8B8A8_UNORM, rs, &g->blend);
 		if (SUCCEEDED(hr)) hr = gfx_srv(g, g->blend, DXGI_FORMAT_R8G8B8A8_UNORM, &g->blend_srv);
 		if (SUCCEEDED(hr)) hr = gfx_rtv(g, g->blend, DXGI_FORMAT_R8G8B8A8_UNORM, &g->blend_rtv);
+		if (SUCCEEDED(hr)) hr = gfx_tex(g, w, h, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_BIND_DEPTH_STENCIL, &g->mask);
+		if (SUCCEEDED(hr)) hr = ID3D11Device_CreateDepthStencilView(g->dev, (ID3D11Resource *)g->mask, NULL, &g->mask_dsv);
 		if (FAILED(hr)) {
 			gfx_free_targets(g);
 			gfx_fail(g, "SMAA textures", hr);
@@ -433,23 +497,24 @@ static int gfx_targets(struct gfx *g, UINT w, UINT h, int smaa)
 	return 1;
 }
 
-/* the constant buffer: 1/w, 1/h, w, h; the CAS peak -1 / lerp(8, 5, sharpness), 0 = the picture unchanged */
-static void gfx_cb_values(float d[8], UINT w, UINT h, float s)
+/* the constant buffer: 1/w, 1/h, w, h; the CAS peak -1 / lerp(8, 5, sharpness), 0 = the picture unchanged; the side of a tile when edges are smoothed only where `only` says, else 0 */
+static void gfx_cb_values(float d[8], UINT w, UINT h, float s, UINT only)
 {
 	d[0] = 1.0f / (float)w, d[1] = 1.0f / (float)h, d[2] = (float)w, d[3] = (float)h;
 	d[4] = s < 0 ? 0.0f : -1.0f / (8.0f + (5.0f - 8.0f) * (s > 1 ? 1 : s));
-	d[5] = d[6] = d[7] = 0;
+	d[5] = (float)only, d[6] = d[7] = 0;
 }
 
 static void gfx_cb(struct gfx *g, ID3D11DeviceContext *cx, UINT w, UINT h)
 {
 	float d[8];
 	float s = g->sharp > 1 ? 1 : g->sharp;
-	if (g->cb_w == w && g->cb_h == h && g->cb_sharp == s)
+	UINT only = g->only ? g->only_by : 0;
+	if (g->cb_w == w && g->cb_h == h && g->cb_sharp == s && g->cb_only == only)
 		return;
-	gfx_cb_values(d, w, h, s);
+	gfx_cb_values(d, w, h, s, only);
 	ID3D11DeviceContext_UpdateSubresource(cx, (ID3D11Resource *)g->cb, 0, NULL, d, 0, 0);
-	g->cb_w = w, g->cb_h = h, g->cb_sharp = s;
+	g->cb_w = w, g->cb_h = h, g->cb_sharp = s, g->cb_only = only;
 }
 
 static void gfx_draw(ID3D11DeviceContext *cx, ID3D11RenderTargetView *rt, ID3D11ShaderResourceView *src,
@@ -465,27 +530,28 @@ static void gfx_draw(ID3D11DeviceContext *cx, ID3D11RenderTargetView *rt, ID3D11
 }
 
 /* one SMAA pass: t0 and t8..t11 cleared, the target set, then this pass's inputs */
-static void gfx_draw_smaa(ID3D11DeviceContext *cx, ID3D11RenderTargetView *rt, ID3D11VertexShader *vs,
+static void gfx_draw_smaa(ID3D11DeviceContext *cx, ID3D11RenderTargetView *rt, ID3D11DepthStencilView *mask, ID3D11VertexShader *vs,
 			  ID3D11PixelShader *ps, ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t8,
-			  ID3D11ShaderResourceView *t9, ID3D11ShaderResourceView *t10, ID3D11ShaderResourceView *t11)
+			  ID3D11ShaderResourceView *t9, ID3D11ShaderResourceView *t10, ID3D11ShaderResourceView *t11, UINT n)
 {
 	ID3D11ShaderResourceView *none[GFX_NT_SMAA], *in[GFX_NT_SMAA];
 	none[0] = none[1] = none[2] = none[3] = NULL;
 	in[0] = t8, in[1] = t9, in[2] = t10, in[3] = t11;
 	ID3D11DeviceContext_PSSetShaderResources(cx, 0, 1, none);
 	ID3D11DeviceContext_PSSetShaderResources(cx, GFX_T_SMAA, GFX_NT_SMAA, none);
-	ID3D11DeviceContext_OMSetRenderTargets(cx, 1, &rt, NULL);
+	ID3D11DeviceContext_OMSetRenderTargets(cx, 1, &rt, mask);
 	ID3D11DeviceContext_VSSetShader(cx, vs, NULL, 0);
 	ID3D11DeviceContext_PSSetShader(cx, ps, NULL, 0);
 	ID3D11DeviceContext_PSSetShaderResources(cx, 0, 1, &t0);
 	ID3D11DeviceContext_PSSetShaderResources(cx, GFX_T_SMAA, GFX_NT_SMAA, in);
-	ID3D11DeviceContext_Draw(cx, 3, 0);
+	ID3D11DeviceContext_Draw(cx, n, 0);
 }
 
 /*
  * One frame. dst: where the result goes (the back buffer's view). The scene comes as:
  *   scene_srv (GFX_SHARP): a view of a copy of the scene (w x h, RGBA8, not dst's texture);
- *   scene_tex (GFX_SMOOTH): any RGBA8 texture holding the scene, copied first, so it may be dst's own texture.
+ *   scene_tex (GFX_SMOOTH): any RGBA8 texture holding the scene, copied first, so it may be dst's own texture; not
+ *   looked at while g->in_cpy says that the scene is in g->cpy already.
  * game_fxaa: the game's FXAA pixel shader when the game's own Anti-Aliasing is on, else NULL; GFX_SHARP runs it
  * first (it reads gScreenSize from the game's b0 and samples through the game's s0, as in the game's own pass);
  * GFX_SMOOTH never does (SMAA takes its place).
@@ -516,23 +582,42 @@ static int gfx_frame(struct gfx *g, ID3D11DeviceContext *cx, ID3D11Texture2D *sc
 		static const float zero4[4] = { 0, 0, 0, 0 };
 		ID3D11ShaderResourceView *keep_t[GFX_NT_SMAA];
 		ID3D11SamplerState *keep_s[2], *smp[2];
+		ID3D11DepthStencilState *keep_d = NULL;
+		UINT keep_ref = 0;
 		ID3D11DeviceContext_PSGetShaderResources(cx, GFX_T_SMAA, GFX_NT_SMAA, keep_t);
 		ID3D11DeviceContext_PSGetSamplers(cx, GFX_S_SMAA, 2, keep_s);
+		ID3D11DeviceContext_OMGetDepthStencilState(cx, &keep_d, &keep_ref);
 		smp[0] = g->lin, smp[1] = g->pt;
 		ID3D11DeviceContext_PSSetSamplers(cx, GFX_S_SMAA, 2, smp);
 		ID3D11DeviceContext_VSSetConstantBuffers(cx, GFX_CB_SLOT, 1, &g->cb);
-		ID3D11DeviceContext_CopyResource(cx, (ID3D11Resource *)g->cpy, (ID3D11Resource *)scene_tex);
+		GFX_MARK(0);
+		if (!g->in_cpy)
+			ID3D11DeviceContext_CopyResource(cx, (ID3D11Resource *)g->cpy, (ID3D11Resource *)scene_tex);
 		GFX_MARK(1);
 		ID3D11DeviceContext_ClearRenderTargetView(cx, g->edges_rtv, zero4);
-		gfx_draw_smaa(cx, g->edges_rtv, g->vs_e, g->ps_e, g->cpy_srv, NULL, NULL, NULL, NULL);
+		ID3D11DeviceContext_ClearRenderTargetView(cx, g->blend_rtv, zero4);
+		ID3D11DeviceContext_ClearDepthStencilView(cx, g->mask_dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+		ID3D11DeviceContext_OMSetDepthStencilState(cx, g->ds_set, 1);
+		ID3D11ShaderResourceView *keep_v = NULL;
+		UINT tiles = 3;
+		if (g->only) {
+			tiles = ((w + g->only_by - 1) / g->only_by) * ((h + g->only_by - 1) / g->only_by) * 6;
+			ID3D11DeviceContext_VSGetShaderResources(cx, GFX_T_SMAA + 1, 1, &keep_v);
+			ID3D11DeviceContext_VSSetShaderResources(cx, GFX_T_SMAA + 1, 1, &g->only);
+		}
+		gfx_draw_smaa(cx, g->edges_rtv, g->mask_dsv, g->vs_e, g->ps_e, g->cpy_srv, NULL, g->only, NULL, NULL, tiles);
+		if (g->only) {
+			ID3D11DeviceContext_VSSetShaderResources(cx, GFX_T_SMAA + 1, 1, &keep_v);
+			GFX_REL(keep_v);
+		}
 		GFX_MARK(2);
-		gfx_draw_smaa(cx, g->blend_rtv, g->vs_w, g->ps_w, NULL, g->edges_srv, g->area_srv, g->search_srv, NULL);
+		ID3D11DeviceContext_OMSetDepthStencilState(cx, g->ds_only, 1);
+		gfx_draw_smaa(cx, g->blend_rtv, g->mask_dsv, g->vs_w, g->ps_w, NULL, g->edges_srv, g->area_srv, g->search_srv, NULL, 3);
 		GFX_MARK(3);
-		/* the blending reads the scene through its sRGB view and writes through one: in linear light */
-		gfx_draw_smaa(cx, gfx_dbg_gamma ? g->mid_rtv : g->mid_rtv_srgb, g->vs_n, g->ps_n,
-			      gfx_dbg_gamma ? g->cpy_srv : g->cpy_srv_srgb, NULL, NULL, NULL, g->blend_srv);
+		ID3D11DeviceContext_OMSetDepthStencilState(cx, keep_d, keep_ref);
+		GFX_REL(keep_d);
+		gfx_draw_smaa(cx, dst, NULL, g->vs_n, g->ps_n, g->cpy_srv, g->cpy_srv_srgb, NULL, NULL, g->blend_srv, 3);
 		GFX_MARK(4);
-		gfx_draw_smaa(cx, dst, g->vs, g->ps_cas, g->mid_srv, NULL, NULL, NULL, NULL);
 		GFX_MARK(5);
 		ID3D11DeviceContext_PSSetShaderResources(cx, GFX_T_SMAA, GFX_NT_SMAA, keep_t);
 		ID3D11DeviceContext_PSSetSamplers(cx, GFX_S_SMAA, 2, keep_s);

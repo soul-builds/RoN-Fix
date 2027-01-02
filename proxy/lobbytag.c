@@ -48,6 +48,7 @@ struct lt_member {
 	DWORD since;            /* when we first saw that member in this lobby */
 	int state, told, here;  /* told: 0 nothing said yet, -1 said "without", else the state we announced */
 	int via_steam;          /* the state came from this PC's Steam link, not from the member's keys */
+	int posted;             /* that player's game has posted its slot: he is in the lobby, not only joining (lobbylink.c) */
 };
 static struct lt_member ltm[LT_MEMBERS];
 static int lt_summed; /* the countdown's summary line is out */
@@ -426,6 +427,7 @@ static void lt_tick(int setup_open, int setup_opened_now, DWORD now)
 		}
 		m->here = 1;
 		m->state = lt_read_state(lobby, key, id, m->vname, sizeof m->vname, &m->via_steam);
+		m->posted = m->state != LT_UNKNOWN || lt_posted(lobby, key);
 		if (!lstrcmpA(id, lt_self))
 			continue; /* this PC: nothing to tell ourselves */
 		const char *name = lt_name(id);

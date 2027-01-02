@@ -229,6 +229,7 @@ static void test_g3(void)
 #include "versionmenu_tests.c"
 #include "reportmenu_tests.c"
 #include "safestart_tests.c"
+#include "frontload_tests.c"
 
 __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 {
@@ -297,6 +298,7 @@ __declspec(dllexport) int __stdcall run_thunk_tests(char *buf, int len)
 	test_versionmenu();
 	test_reportmenu();
 	test_safestart();
+	test_frontload();
 	char b[80]; wsprintfA(b, "%d passed, %d failed\r\n", passes, fails); say(b);
 	return fails;
 }

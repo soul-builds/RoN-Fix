@@ -1,0 +1,108 @@
+/* The rules, maps and rule sets the pages know. The game's own lists say what there is and what it is called (front_words.h); here is what they do not say: the order, the standard, which rules belong together. */
+#pragma once
+enum { SEG, PICK, SW, NUM, AGES, PRICE };
+struct Rule { const char *id; int ctl, check, kind, std /* -1: a goal, which has none */; const wchar_t *label; int n; const wchar_t *opt[16], *help; int where; /* 1 only in a room, 2 only without */ };
+static const Rule RULES[] = {
+  {"rules8", 56, -1, SEG, 2, L"Start With", 4, {L"Nomad", L"City centre", L"Small town", L"Large town"}, L"", 0},
+  {"rules9", 57, -1, PICK, 1, L"Resources", 13, {L"Low", L"Standard", L"Double", L"Triple", L"Five times", L"Ten times", L"Twenty times", L"Deathmatch", L"Infinite", L"Different for each: low", L"Different for each: medium", L"Different for each: high", L"Random"}, L"", 0},
+  {"rules12", 60, -1, SEG, 1, L"Reveal Map", 4, {L"Allies hidden", L"Normal", L"Explored", L"All visible"}, L"", 0},
+  {"rules16", 64, -1, AGES, 0, L"Ages", 8, {L"Ancient", L"Classical", L"Medieval", L"Gunpowder", L"Enlightenment", L"Industrial", L"Modern", L"Information"}, L"", 0},
+  {"rules5", 53, -1, SEG, 2, L"Game Speed", 4, {L"Very slow", L"Slow", L"Normal", L"Fast"}, L"", 0},
+  {"rules11", 59, -1, PRICE, 3, L"Technology", 9, {L"Cheap and Fast", L"Cheap", L"Normal and Fast", L"Normal", L"Normal and Slow", L"Expensive", L"Expensive and Slow", L"Very Expensive", L"Very Expensive and Slow"}, L"", 0},
+  {"rules13", 61, -1, SEG, 5, L"Population", 6, {L"50", L"75", L"100", L"125", L"150", L"200"}, L"", 0},
+  {"check1", -1, 1, SW, 0, L"Turbo Resources", 2, {L"Off", L"On"}, L"", 0},
+  {"rules14", 62, -1, PICK, 0, L"Rush Rules", 15, {L"None", L"Until the Classical Age", L"Until the Medieval Age", L"Until the Gunpowder Age", L"Until the Enlightenment", L"Until the Industrial Age", L"Until the Modern Age", L"Until the Information Age", L"The whole match", L"2 minutes", L"5 minutes", L"10 minutes", L"15 minutes", L"20 minutes", L"30 minutes"}, L"", 0},
+  {"rules19", 67, -1, SEG, 1, L"Elimination", 4, {L"Loses all cities", L"Loses its capital", L"Capital, at once", L"Any city"}, L"", 0},
+  {"rules15", 63, -1, SEG, 0, L"Cannon Time", 5, {L"None", L"1", L"2", L"4", L"8"}, L"", 0},
+  {"ronfix_nonukes", -1, 29703, SW, 0, L"No Nukes", 2, {L"Off", L"On"}, L"Nobody can build nuclear missiles.", 0},
+  {"ronfix_noarmageddon", -1, 29702, SW, 0, L"No Armageddon", 2, {L"Off", L"On"}, L"Nukes never end the match for everybody.", 0},
+  {"check2", -1, 2, SW, 0, L"No Nation Powers", 2, {L"Off", L"On"}, L"", 0},
+  {"check3", -1, 3, SW, 0, L"No Unique Units", 2, {L"Off", L"On"}, L"", 0},
+  {"rules20", 68, -1, PICK, 0, L"Victory", 10, {L"Standard: conquest, wonders or territory", L"Conquest only", L"Economy", L"Musical chairs", L"Score", L"Sudden death", L"Tech race", L"Territory only", L"Time limit", L"Wonders only"}, L"", 0},
+  {"rules21", 69, -1, NUM, 5, L"Wonder Victory", 13, {L"1", L"2", L"3", L"4", L"6", L"8", L"10", L"12", L"14", L"16", L"20", L"24", L"Off"}, L"", 0},
+  {"rules23", 71, -1, NUM, 8, L"Territory Goal", 13, {L"30%", L"35%", L"40%", L"45%", L"50%", L"55%", L"60%", L"65%", L"70%", L"75%", L"80%", L"90%", L"Off"}, L"", 0},
+  {"ronfix_irononly", -1, 29704, SW, 0, L"IRoN Players Only", 2, {L"Off", L"On"}, L"Only players with IRoN see this room and can come in.", 1},
+  {"check6", -1, 7, SW, 0, L"Tournament Play", 2, {L"Off", L"On"}, L"", 1},
+  {"check7", -1, 8, SW, 1, L"Lock Game Speed", 2, {L"Off", L"On"}, L"", 1},
+  {"check5", -1, 6, SW, 0, L"Free Pause", 2, {L"Off", L"On"}, L"", 1},
+  {"check8", -1, 9, SW, 0, L"Require Random Teams", 2, {L"Off", L"On"}, L"", 1},
+  {"check9", -1, 10, SW, 0, L"Require Random Nations", 2, {L"Off", L"On"}, L"", 1},
+  {"check4", -1, 5, SW, 1, L"Allow Observer Chat", 2, {L"Off", L"On"}, L"", 1},
+  {"rules28", 76, -1, PICK, 0, L"Script", 3, {L"None", L"no_nukes", L"auto_pause"}, L"", 0},
+  {"rules29", 77, -1, PICK, 0, L"Game Mods", 1, {L"None"}, L"", 0},
+  {"check4", -1, 4, SW, 0, L"Cooperative AI", 2, {L"Off", L"On"}, L"", 2},
+  {"check0", -1, 0, SW, 1, L"Save to Profile", 2, {L"Off", L"On"}, L"", 0},
+  {"rules10", 58, -1, PICK, 0, L"Defender Bonus", 5, {L"Same Resources", L"Double Resources", L"Triple Resources", L"Quadruple Resources", L"Quintuple Resources"}, L"", 0},
+  {"rules17", 65, -1, PICK, 0, L"Defender Age", 5, {L"Same Age", L"+1 Age", L"+2 Age", L"+3 Age", L"+4 Age"}, L"", 0},
+  {"rules22", 70, -1, PICK, -1, L"Score", 0, {}, L"", 0},
+  {"rules24", 72, -1, PICK, -1, L"Time Limit", 0, {}, L"", 0},
+  {"rules25", 73, -1, PICK, -1, L"Musical Chairs", 0, {}, L"", 0},
+  {"rules26", 74, -1, PICK, -1, L"Income Goal", 0, {}, L"", 0},
+};
+struct Group { const wchar_t *name; const char *of[14]; }; /* rules18 = the last age, the second line of "rules16" */
+static const Group GROUPS[] = {
+	{L"Start", {"rules8", "rules9", "rules13", "rules5", "rules14", "rules12", "rules10"}}, {L"Ages", {"rules11", "rules16", "rules18", "rules17", "rules15"}},
+	{L"Winning", {"rules20", "rules22", "rules26", "rules25", "rules24", "rules19", "rules21", "rules23"}},
+	{L"Allowed", {"ronfix_nonukes", "ronfix_noarmageddon", "check2", "check3", "check1", "check4", "check5", "check7"}},
+	{L"Room", {"ronfix_irononly", "check6", "check8", "check9", "check0", "rules28", "rules29"}}};
+struct Map { int value; const wchar_t *name, *pic, *text; int kind, iron; };
+static const Map MAPS[] = {
+  {96, L"Great Divide", L"map-divide", L"A mountain range between the sides, with a pass in the middle.", 0, 1},
+  {97, L"Hot Gates", L"map-onepass", L"One narrow gate through the mountains.", 0, 1},
+  {98, L"Twin Lakes", L"map-twinlakes", L"Water on both flanks, land in between.", 1, 1},
+  {99, L"Three Lanes", L"map-lanes", L"Three roads to the enemy.", 0, 1},
+  {100, L"Four Duels", L"map-duels", L"Everybody faces one enemy first.", 0, 1},
+  {101, L"Land Rush", L"map-rush", L"The rich land lies in the middle.", 0, 1},
+  {102, L"Scarcity", L"map-scarcity", L"Almost no wood, no mountains: hold the rare resources.", 0, 1},
+  {103, L"El Dorado", L"map-eldorado", L"A treasure behind water.", 0, 1},
+  {104, L"Mountain Fjords", L"map-rockfjords", L"Valleys like fingers.", 0, 1},
+  {105, L"Westeros", L"map-longland", L"Snow in the north, a neck of land in the middle.", 1, 1},
+  {106, L"Middle-earth", L"map-westsea", L"Rivers, forests and a coast.", 1, 1},
+  {107, L"Isthmus", L"map-isthmus", L"Two lands, one bridge.", 1, 1},
+  {108, L"Fjords", L"map-fjords", L"Long arms of the sea.", 1, 1},
+  {109, L"Ring of Fire", L"map-ring", L"A ring of land around the sea.", 1, 1},
+  {110, L"High Ground", L"map-high", L"Flat-topped hills with cliffs around them, the largest in the middle.", 0, 1},
+  {111, L"Mesa Labyrinth", L"map-labyrinth", L"Canyons that wind between long table mountains.", 0, 1},
+  {112, L"Black Forest", L"map-blackforest", L"Large, dark woods with clearings between them.", 0, 1},
+  {11, L"African Watering Hole", L"map-g11", L"Land", 0, 0},
+  {8, L"Amazon Rainforest", L"map-g8", L"Land", 0, 0},
+  {20, L"Atlantic Sea Power", L"map-g20", L"With water", 1, 0},
+  {13, L"Australian Outback", L"map-g13", L"Land", 0, 0},
+  {22, L"British Isles", L"map-g22", L"With water", 1, 0},
+  {17, L"Colonial Powers", L"map-g17", L"With water", 1, 0},
+  {18, L"East Indies", L"map-g18", L"With water", 1, 0},
+  {19, L"East Meets West", L"map-g19", L"Land", 0, 0},
+  {14, L"Great Lakes", L"map-g14", L"With water", 1, 0},
+  {7, L"Great Sahara", L"map-g7", L"Land", 0, 0},
+  {9, L"Himalayas", L"map-g9", L"Land", 0, 0},
+  {12, L"Mediterranean", L"map-g12", L"With water", 1, 0},
+  {16, L"New World", L"map-g16", L"With water", 1, 0},
+  {21, L"Nile Delta", L"map-g21", L"Land", 0, 0},
+  {6, L"Old World", L"map-g6", L"Land", 0, 0},
+  {10, L"Southwest Mesa", L"map-g10", L"Land", 0, 0},
+  {15, L"Warring States", L"map-g15", L"Land", 0, 0},
+  {0, L"Random", L"map-any", L"You see which map it became.", 2, 0},
+  {1, L"Random Land Map", L"map-land", L"You see which map it became.", 2, 0},
+  {2, L"Random Sea Map", L"map-sea", L"You see which map it became.", 2, 0},
+  {3, L"Secret Random", L"map-secret-any", L"Nobody knows before the match.", 2, 0},
+  {4, L"Secret Random Land", L"map-secret-land", L"Nobody knows before the match.", 2, 0},
+  {5, L"Secret Random Sea", L"map-secret-sea", L"Nobody knows before the match.", 2, 0},
+};
+struct Set { const char *id; int value; };
+struct Preset { const wchar_t *name; int game; Set set[8]; }; /* game: the rule set of this name in the game itself, -1 = none */
+static const Preset PRESETS[] = {
+  {L"Standard", 0, {{0, 0}}},
+  {L"NNN", -1, {{"rules8", 0}, {"rules9", 0}, {"rules11", 8}, {"rules21", 12}, {"rules23", 12}, {"ronfix_noarmageddon", 1}, {0, 0}}},
+  {L"No rush 15", -1, {{"rules14", 12}, {0, 0}}},
+  {L"Nomad", 5, {{"rules8", 0}, {"rules9", 0}, {0, 0}}},
+  {L"Deathmatch", 4, {{"rules9", 7}, {0, 0}}},
+  {L"Info Age deathmatch", 11, {{"rules9", 7}, {"rules16", 8}, {"rules18", 6}, {"rules21", 12}, {"rules23", 10}, {0, 0}}},
+  {L"Fast game", 9, {{"rules11", 2}, {0, 0}}},
+  {L"No rush", 2, {{"rules9", 3}, {"rules14", 3}, {0, 0}}},
+  {L"Peaceful tech race", 6, {{"rules14", 8}, {"rules20", 6}, {0, 0}}},
+  {L"Sudden death", 3, {{"rules19", 3}, {"rules20", 5}, {0, 0}}},
+};
+static const wchar_t *const SIZE_FOR[] = {L"1 v 1", L"1 v 1", L"2 to 3", L"4", L"5 to 6", L"7 to 8", L"8, with much room"};
+struct Mode { int value; const wchar_t *name, *text; };
+static const Mode MODES[] = {{12, L"Teams", L"You choose who plays with whom."}, {4, L"Teams of 2", L"Drawn by the game."}, {5, L"Teams of 3", L"Drawn by the game."}, {6, L"Teams of 4", L"Drawn by the game."}, {1, L"Everyone alone", L"Survival of the fittest: no alliances."}, {0, L"Diplomacy", L"Alliances are made and broken in the match."}, {11, L"Diplomacy, fixed start", L"You set who begins as an ally."}, {7, L"Teams with diplomacy", L"Teams that can still change."}, {10, L"Together, in teams", L"Two players share one nation."}, {9, L"Together, each pair alone", L"Two players share one nation."}, {8, L"Together, with diplomacy", L"Two players share one nation."}, {2, L"Assassin", L"Each hunts exactly one other nation."}, {3, L"Barbarians", L"All players against the barbarians."}, {13, L"A saved game", L"Go on with a saved match."}};
+static const unsigned COLORS[] = {0xd8392f, 0x2f6fd8, 0x8f45c9, 0x2fa84f, 0xe6c53b, 0x38bfc4, 0xe7e7e7, 0xe8853a};

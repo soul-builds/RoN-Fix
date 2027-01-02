@@ -31,6 +31,9 @@
 
 static unsigned char *uis_d3d; /* d3dgl.dll once patched */
 static float uis_asked;        /* [display] UIScale (0 = off) */
+static float uis_own;          /* what the file says; uis_asked is what counts now (uis_by_look) */
+static int uis_what;           /* the new match screen that is on: 0 none, 1 Faithful, 2 Glass */
+static int uis_grow;           /* as large as the screen allows: 1 = Glass, and nobody chose a size (from 1.5); 2 = "Fit my screen" was chosen (from 1.25) */
 static int uis_want;           /* the setting is on and the exe is the known build */
 static int uis_need_d3d;       /* d3dgl.dll gets patched as it loads (interface size or a cursor size) */
 static float uis_session = 1;  /* the scale chosen for the screen now (1 = off) */
@@ -64,11 +67,17 @@ static float uis_rf(const unsigned char *p) { return *(const float *)p; }
  * (1 = off), so below 3840 x 2160 the game runs as without IRoN unless 1.25 fits (1440p) */
 static float uis_eff(int w, int h)
 {
-	if (uis_asked <= 1 || w <= 0 || h <= 0)
+	if ((uis_asked <= 1 && !uis_grow) || w <= 0 || h <= 0)
 		return 1;
 	float fit = (float)w / 1920.0f, fy = (float)h / 1080.0f;
 	if (fy < fit)
 		fit = fy;
+	if (uis_grow == 2) {
+		float f = (float)(int)((fit + 1e-6f) * 4.0f) / 4.0f;
+		return f >= 2 ? 2 : f >= 1.25f ? f : 1;
+	}
+	if (uis_grow && uis_asked <= 1) /* 4K: 2, 3200 x 1800: 1.5; 1440p stays: its dots are as large as today's players know them */
+		return fit >= 2 ? 2 : fit >= 1.75f ? 1.75f : fit >= 1.5f ? 1.5f : 1;
 	float q = (float)(int)(uis_asked * 4.0f) / 4.0f;
 	if (q >= 1.25f && q <= fit + 1e-6f)
 		return q;
@@ -653,7 +662,7 @@ static long WINAPI uis_compile(const void *src, SIZE_T len, const char *name, co
 {
 	/* while a size above normal is in effect or asked for (a start at a screen too small for it compiles it in too,
 	 * so a later bigger screen has it); at the normal size the game's own shader */
-	if ((uis_session > 1 || uis_asked > 1) && name && src) {
+	if ((uis_session > 1 || uis_asked > 1 || uis_grow) && name && src) {
 		int n = lstrlenA(name);
 		if (n >= 14 && !lstrcmpiA(name + n - 14, "ps_global.hlsl")) {
 			int i;
@@ -1170,13 +1179,14 @@ static int uis_opt_shown[3];            /* the values they were filled with: onl
 static const int uis_ui_steps[5] = {100, 125, 150, 175, 200}, uis_cur_steps[6] = {75, 100, 125, 150, 175, 200};
 static const WCHAR *const uis_ui_text[5] = {L"Interface: normal", L"Interface: 1.25x", L"Interface: 1.5x", L"Interface: 1.75x",
                                             L"Interface: 2x"};
+#define UIS_FIT 99 /* "Fit my screen" in the list */
 static const WCHAR *const uis_cur_text[6] = {L"Cursor: small", L"Cursor: normal", L"Cursor: 1.25x", L"Cursor: 1.5x",
                                              L"Cursor: 1.75x", L"Cursor: 2x"};
-/* the Graphics levels 0..2 as the values 1000..1002 (apart from the sizes' percent values) */
+/* the Graphics lines 0..4 (gfx_choose) as the values 1000..1004 (apart from the sizes' percent values) */
 #define UIS_GFX_V 1000
-static const WCHAR *const uis_gfx_text[3] = {L"Graphics: normal", L"Graphics: sharper", L"Graphics: sharper + SMAA"};
+static const WCHAR *const uis_gfx_text[5] = {L"Graphics: normal", L"Graphics: sharper", L"Graphics: sharper + SMAA", L"Graphics: enhanced", L"Enhanced + buildings, units"};
 static unsigned char uis_gs[20][0x14]; /* game strings: [0..4] interface, [5..10] cursor, [11] / [12] / [16] the names,
-                                        * [13..15] graphics */
+                                        * [13..15], [17] and [18] graphics, [19] "fit my screen" */
 
 /* a game string (0x14 bytes) holding its text inline (flag bit 0), as the core builds them */
 static unsigned char *uis_gstr(int k, const WCHAR *text)
@@ -1248,8 +1258,9 @@ static const char uis_help_ins[] = "\r\n\t\t\t<ENTRY name=\"RONFIX_UISCALE\">\r\
                                    "are greyed out.</STRING>\r\n\t\t\t</ENTRY>\r\n\t\t\t<ENTRY name=\"RONFIX_CURSOR\">\r\n\t\t\t\t"
                                    "<STRING>IRoN: the size of the mouse pointer.</STRING>\r\n\t\t\t</ENTRY>\r\n\t\t\t"
                                    "<ENTRY name=\"RONFIX_GRAPHICS\">\r\n\t\t\t\t<STRING>IRoN: a sharper picture of the 3D world (buildings, "
-                                   "units, the land). SMAA also smooths edges, in place of the game's own Anti-Aliasing. Menus "
-                                   "and text stay as they are.</STRING>\r\n\t\t\t</ENTRY>";
+                                   "units, the land). SMAA also smooths edges, in place of the game's own Anti-Aliasing. "
+                                   "Enhanced adds new trees, ground, light and shadows, and a closer camera on the mouse wheel; it needs a "
+                                   "good graphics card. The last line has new buildings and units of the Ancient Age as well. Menus and text stay as they are.</STRING>\r\n\t\t\t</ENTRY>";
 /* presets.c's name box in the lobby (an EDITBOX: the game looks its help up by name, SETUPWIN/EDITBOX/<name>, and
  * without an entry shows "Text needed ..."; live 2026-12-20). Put in the same help copy, whether presets are on or not
  * (an entry for a control that is not there is never read). */
@@ -1355,6 +1366,10 @@ static unsigned char *uis_opt_find(unsigned char *pane, int which)
 	                   uis_gstr(11, L"ronfix_uiscale");
 	return ((uis_find_fn)vt[0x68 / 4])(pane, g, -1, 0);
 }
+static int uis_is_gfx(int v) /* a value of the Graphics dropdown: a click is taken and read at OK by this one rule */
+{
+	return v >= UIS_GFX_V && v < UIS_GFX_V + GFX_LINES;
+}
 static int uis_nearest(const int *steps, int n, int x)
 {
 	int b = 100;
@@ -1371,16 +1386,56 @@ static float uis_fit(void)
 	float fx = (float)*(int *)(s0 + 0x2f8) / 1920.0f, fy = (float)*(int *)(s0 + 0x2fc) / 1080.0f;
 	return fx < fy ? fx : fy;
 }
+/* ---- one size for the player, kept in two places: the game's own screen has [display] UIScale, as in every IRoN; the new match screen has [interface] MatchSize, so that the way back to the original look
+ * brings its size back, too. -1 (nobody chose): Faithful as UIScale says, Glass as large as the screen allows. 1: "Fit my screen". 100 to 200: a step. The player sees one setting, in Options, on the
+ * page "New look" and in the game menu (F10); each shows and changes the one that counts now. */
+static int uis_msize = -1;
+static void uis_by_look(int what)
+{
+	uis_what = what;
+	if (uis_own < 1)
+		return;
+	uis_asked = uis_own, uis_grow = 0;
+	if (what && uis_msize == UIS_FIT)
+		uis_asked = 1, uis_grow = 2;
+	else if (what && uis_msize >= 100)
+		uis_asked = (float)uis_msize / 100.0f;
+	else if (what == 2 && uis_own == 1)
+		uis_grow = 1;
+}
+static float uis_due(void) /* the size there should be on this screen */
+{
+	unsigned char *s0 = uis_sys();
+	int w = s0 ? *(int *)(s0 + 0x2f8) : 0, h = s0 ? *(int *)(s0 + 0x2fc) : 0;
+	return w > 0 && h > 0 ? uis_eff(w, h) : uis_session > 1 ? uis_session : 1;
+}
+static int uis_choice(void) /* the line of the list; at a screen too small for the asked size, "normal" */
+{
+	float s = uis_due();
+	return uis_grow == 2 || (uis_grow && s > 1) ? UIS_FIT : uis_nearest(uis_ui_steps, 5, (int)(s * 100.0f + 0.5f));
+}
+static void uis_size_set(int v)
+{
+	char t[8];
+	if (uis_what) {
+		uis_msize = v;
+		wsprintfA(t, "%d", v == UIS_FIT ? 1 : v);
+		if (uis_ini[0])
+			WritePrivateProfileStringA("interface", "MatchSize", t, uis_ini);
+	} else if (v >= 100)
+		uis_own = (float)v / 100.0f;
+	uis_by_look(uis_what);
+}
 static void uis_opt_fill(unsigned char *combo, int cursor, int cur, float fit)
 {
 	typedef void(__attribute__((fastcall)) * clear_fn)(void *);
 	typedef int(THISCALL * add_fn)(void *, void *, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
 	((clear_fn)UIS_EX(0x00526cd0))(combo);
 	const DWORD *col = (const DWORD *)UIS_EX(0x00ebea04);
-	int n = cursor ? 6 : 5;
+	int n = cursor || uis_what ? 6 : 5; /* "fit my screen" is the last line, for the new match screen only */
 	for (int i = 0; i < n; i++) {
-		unsigned char *g = cursor ? uis_gstr(5 + i, uis_cur_text[i]) : uis_gstr(i, uis_ui_text[i]);
-		((add_fn)UIS_EX(0x00526fa0))(combo, g, cursor ? uis_cur_steps[i] : uis_ui_steps[i], col[0], col[1], col[2], col[0], col[1],
+		unsigned char *g = cursor ? uis_gstr(5 + i, uis_cur_text[i]) : i == 5 ? uis_gstr(19, L"Interface: fit my screen") : uis_gstr(i, uis_ui_text[i]);
+		((add_fn)UIS_EX(0x00526fa0))(combo, g, cursor ? uis_cur_steps[i] : i == 5 ? UIS_FIT : uis_ui_steps[i], col[0], col[1], col[2], col[0], col[1],
 		                             col[2], 0, 0);
 	}
 	int have = *(int *)(combo + 0x274);
@@ -1390,16 +1445,16 @@ static void uis_opt_fill(unsigned char *combo, int cursor, int cur, float fit)
 			*(DWORD *)(arr[i] + 0x38) |= 4; /* greyed, as the resolution list greys modes */
 	*(int *)(combo + 0x568) = cur;
 }
-/* the Graphics dropdown: its three levels (only "normal" when d3dgl.dll is not the known build) */
+/* the Graphics dropdown: its levels (only "normal" when d3dgl.dll is not the known build, "enhanced" only with its files or where they can be fetched: gfxfetch.c) */
 static void uis_opt_fill_gfx(unsigned char *combo, int cur)
 {
 	typedef void(__attribute__((fastcall)) * clear_fn)(void *);
 	typedef int(THISCALL * add_fn)(void *, void *, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
 	((clear_fn)UIS_EX(0x00526cd0))(combo);
 	const DWORD *col = (const DWORD *)UIS_EX(0x00ebea04);
-	int n = gfx_available() ? 3 : 1;
+	int n = !gfx_available() ? 1 : land_there() || ga_possible() ? GFX_LAND + 1 + (PART_BUILD || PART_UNITS) : 3;
 	for (int i = 0; i < n; i++)
-		((add_fn)UIS_EX(0x00526fa0))(combo, uis_gstr(13 + i, uis_gfx_text[i]), UIS_GFX_V + i, col[0], col[1], col[2], col[0],
+		((add_fn)UIS_EX(0x00526fa0))(combo, uis_gstr(i < 3 ? 13 + i : 14 + i, i >= GFX_LAND ? ga_label(i - GFX_LAND) : uis_gfx_text[i]), UIS_GFX_V + i, col[0], col[1], col[2], col[0],
 		                             col[1], col[2], 0, 0);
 	*(int *)(combo + 0x568) = n > 1 ? cur : UIS_GFX_V;
 }
@@ -1414,16 +1469,15 @@ static void uis_opt_setup_leave(struct uis_regs *r, DWORD pane)
 	unsigned char *ui = uis_opt_find((unsigned char *)pane, 0), *cu = uis_opt_find((unsigned char *)pane, 1),
 	              *gx = uis_opt_find((unsigned char *)pane, 2);
 	uis_opt_combo[0] = ui, uis_opt_combo[1] = cu, uis_opt_combo[2] = gx;
-	float s = uis_session > 1 ? uis_session : 1;
 	/* the size in effect is shown (at a screen too small for the asked one, "normal"); a plain OK must not turn that
 	 * into the setting (2026-12-03: at 1920 x 1080 an OK saved the asked 1.25 as 1) */
-	uis_opt_shown[0] = uis_nearest(uis_ui_steps, 5, (int)(s * 100.0f + 0.5f));
+	uis_opt_shown[0] = uis_choice();
 	uis_opt_shown[1] = uis_nearest(uis_cur_steps, 6, uis_cursor_px ? uis_cursor_px * 100 / 32 : 100);
 	if (ui)
 		uis_opt_fill(ui, 0, uis_opt_shown[0], uis_fit());
 	if (cu)
 		uis_opt_fill(cu, 1, uis_opt_shown[1], 99);
-	uis_opt_shown[2] = UIS_GFX_V + gfx_level;
+	uis_opt_shown[2] = UIS_GFX_V + gfx_line();
 	if (gx)
 		uis_opt_fill_gfx(gx, uis_opt_shown[2]);
 	if (++uis_opt_filled <= 3)
@@ -1436,7 +1490,7 @@ static void uis_opt_save(void)
 	char v[16];
 	if (!uis_ini[0])
 		return;
-	uis_fmt(v, uis_asked >= 1 ? uis_asked : 1);
+	uis_fmt(v, uis_own >= 1 ? uis_own : 1);
 	WritePrivateProfileStringA("display", "UIScale", v, uis_ini);
 	if (uis_cursor_px)
 		uis_fmt(v, (float)uis_cursor_px / 32.0f);
@@ -1447,19 +1501,20 @@ static int uis_opt_read(unsigned char *pane)
 {
 	unsigned char *ui = uis_opt_find(pane, 0), *cu = uis_opt_find(pane, 1), *gx = uis_opt_find(pane, 2);
 	int changed = 0, rescale = 0;
+	int now = uis_grow ? uis_opt_shown[0] : uis_asked >= 1 ? (int)(uis_asked * 100.0f + 0.5f) : 100; /* grown by itself: "normal" is a choice, too */
 	if (gx) { /* the Graphics level: at once, saved by gfxfix.c */
 		int v = *(int *)(gx + 0x568);
-		if (v >= UIS_GFX_V && v <= UIS_GFX_V + 2 && v != uis_opt_shown[2]) {
+		if (uis_is_gfx(v) && v != uis_opt_shown[2]) {
 			uis_opt_shown[2] = v;
-			gfx_set_level(v - UIS_GFX_V);
+			gfx_choose(v - UIS_GFX_V);
 		}
 	}
 	char a[16], b[16];
 	if (ui) {
 		int v = *(int *)(ui + 0x568);
-		for (int i = 0; i < 5; i++)
-			if (v == uis_ui_steps[i] && v != uis_opt_shown[0] && (float)v / 100.0f != (uis_asked >= 1 ? uis_asked : 1)) {
-				uis_asked = (float)v / 100.0f;
+		for (int i = 0; i < 6; i++)
+			if (v == (i < 5 ? uis_ui_steps[i] : uis_what ? UIS_FIT : -1) && v != uis_opt_shown[0] && v != now) {
+				uis_size_set(v);
 				uis_opt_shown[0] = v; /* a second read (Change to Resolution, then OK) sees it as done */
 				rescale = changed = 1;
 			}
@@ -1535,7 +1590,7 @@ static DWORD uis_commit_enter(struct uis_regs *r, DWORD *sp)
 	if (i >= 0 && i < rows) {
 		int v = *(int *)(*(unsigned char **)(c + 0x510) + 0x34 + i * 0x40);
 		for (int k = 0; k < 6; k++)
-			if (v == uis_cur_steps[k] || (k < 5 && v == uis_ui_steps[k]) || (k < 3 && v == UIS_GFX_V + k))
+			if (v == uis_cur_steps[k] || (k < 5 && v == uis_ui_steps[k]) || (uis_what && v == UIS_FIT) || uis_is_gfx(v))
 				uis_commit_v = v;
 	}
 	return 1;
@@ -1958,6 +2013,50 @@ static int uis_cursor_setting(const char *v)
 	int px = (int)(32.0f * c + 0.5f);
 	return px == 24 || px == 32 || px == 40 || px == 48 || px == 56 || px == 64 ? px : -1;
 }
+/* The game builds its interface anew at the screen size with the number OptionsWinGraphics::current_resolution. That number is only right once its page Options > Graphics has been open: before, it is 0, the first
+ * of the list, and the whole screen went down to 1024 x 768 (2026-12-29). So the same as that page does at 0x0082D7D2: fill the list, ask it for the size in use. 0 = not on the list (a window of another size). */
+static int uis_mode(void)
+{
+	unsigned char *s0 = uis_sys(), *g = 0, *vt = 0, *f[3] = {0, 0, 0};
+	int start = 0;
+	if (!s0 || !safe_read(UIS_EX(0x00e335a0), &g, 4) || g != s0 || !safe_read(s0, &vt, 4) || !safe_read(vt + 0x74, f, 12) || f[0] != UIS_D3(0x1001d3e0) || f[2] != UIS_D3(0x100241f0))
+		return 0;
+	((void *(__attribute__((thiscall)) *)(void *, int *, int))(void *)f[0])(s0, &start, 0);
+	int i = ((int(__attribute__((thiscall)) *)(void *, int, int))(void *)f[2])(s0, *(int *)(s0 + 0x2f8), *(int *)(s0 + 0x2fc));
+	if (i < 0)
+		return 0;
+	*(int *)UIS_EX(0x00cbe478) = i;
+	return 1;
+}
+static int uis_later; /* this screen size is not on the game's list: a new size of the interface waits for the next start of the game */
+/* the size, for the new match screen's game menu and the page "New look" (both on the game's main thread). -1 asks; 1 = fit, 100 to 200 = a step: chosen, kept and in effect with the next -2, which
+ * lets the game build its interface anew if that is due (its own way after Options, 0x0082DAB0 without a page: about two seconds, the match goes on after it). No page of the game may be open then.
+ * Returns the line the list stands on (1 or 100 to 200) and, << 8, the largest step this screen has room for, 1 << 16: a new size waits for the next -2; 0 = no sizes here. */
+int __cdecl ronfix_size(int v)
+{
+	if (!uis_want || uis_own < 1)
+		return 0;
+	if (v == 1 || (v >= 100 && uis_nearest(uis_ui_steps, 5, v) == v))
+		uis_size_set(v == 1 ? UIS_FIT : v), uis_opt_save(), logline("UISCALE size %d chosen for %s", v, uis_what ? "the new match screen" : "the game's own");
+	uis_opt_shown[0] = uis_choice(); /* Options, if it is open, has nothing to put back */
+	if (v == -2 && !uis_later && uis_sys() && uis_due() != uis_session && !uis_mode())
+		uis_later = 1, logline("UISCALE this window's size is not in the game's list: the new size of the interface comes with the next start of the game");
+	if (v == -2 && !uis_later && uis_sys() && uis_due() != uis_session) {
+		DWORD t = GetTickCount();
+		float was = uis_session;
+		void *f = UIS_EX(0x0082dab0);
+		int page = 0, ask = 0;
+		__asm__ volatile("pushl $0\n\tcall *%%eax\n\taddl $4, %%esp" : "+a"(f), "+c"(page), "+d"(ask) : : "memory", "cc", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7");
+		char a[16], b[16];
+		uis_fmt(a, was), uis_fmt(b, uis_session);
+		logline("UISCALE the interface was built anew: %s -> %s in %lu ms", a, b, GetTickCount() - t);
+	}
+	int c = uis_choice(), most = 100, fit = (int)(uis_fit() * 100.0f + 0.01f);
+	for (int i = 0; i < 5; i++)
+		if (uis_ui_steps[i] <= fit)
+			most = uis_ui_steps[i];
+	return (c == UIS_FIT ? 1 : c) | most << 8 | (!uis_later && uis_sys() && uis_due() != uis_session) << 16;
+}
 static void uis_init(const char *ini)
 {
 	char v[32], t[16];
@@ -1969,6 +2068,10 @@ static void uis_init(const char *ini)
 		logline("UISCALE [display] UIScale=%s is not a size from 1 to 4: off", v);
 	if (uis_asked < 1)
 		uis_asked = 0;
+	uis_own = uis_asked;
+	int size = GetPrivateProfileIntA("interface", "MatchSize", -1, ini), what = look_kind(GetPrivateProfileIntA("interface", "Match", 0, ini));
+	uis_msize = size == 1 ? UIS_FIT : size >= 100 && uis_nearest(uis_ui_steps, 5, size) == size ? size : -1;
+	uis_by_look(what >= 0 && what <= 2 && GetPrivateProfileIntA("interface", "MatchLoad", 1, ini) == 1 && ml_there() ? what : 0);
 	GetPrivateProfileStringA("display", "Cursor", "", v, sizeof v, ini);
 	uis_cursor_px = uis_cursor_setting(v);
 	if (uis_cursor_px < 0) {
@@ -1979,12 +2082,12 @@ static void uis_init(const char *ini)
 		return;
 	if (!exe_ok) {
 		logline("UISCALE the game exe is not the known build: interface size and cursor size off");
-		uis_asked = 0, uis_cursor_px = 0;
+		uis_asked = uis_own = 0, uis_cursor_px = 0, uis_grow = 0;
 		return;
 	}
 	if (GetModuleHandleA("d3dgl.dll")) {
 		logline("UISCALE the game had loaded d3dgl.dll already: interface size from the next start");
-		uis_asked = 0, uis_cursor_px = 0;
+		uis_asked = uis_own = 0, uis_cursor_px = 0, uis_grow = 0;
 		return;
 	}
 	uis_need_d3d = 1;
@@ -1992,7 +2095,9 @@ static void uis_init(const char *ini)
 		return;
 	uis_want = 1;
 	uis_fmt(t, uis_asked);
-	if (uis_asked > 1)
+	if (uis_grow)
+		logline("UISCALE the new match screen is on: the interface as large as the screen allows ([interface] MatchSize)");
+	else if (uis_asked > 1)
 		logline("UISCALE [display] UIScale=%s: interface size asked (it applies when the screen is big enough)", t);
 	else
 		logline("UISCALE [display] UIScale=1: the normal size, with the interface and cursor sizes in Options > Graphics");

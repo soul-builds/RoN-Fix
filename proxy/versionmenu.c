@@ -48,6 +48,13 @@ static int rm_click(const WCHAR *name);
 static const WCHAR *rm_label(const WCHAR *has);
 static int rm_waits(DWORD now);
 static int rm_round(DWORD now);
+/* newlook.c, likewise */
+static int nl_enabled, nl_page_on;
+static char *nl_xml_make(const char *src, DWORD n, DWORD *out_n);
+static int nl_click(const WCHAR *name);
+static int nl_label(const WCHAR *has, WCHAR *want);
+static int nl_round(void);
+static void nl_match_over(void);
 
 static int vm_on, vm_auto;            /* the button is in the menu; [update] Enabled */
 static int vm_look;                   /* updates are off, and IRoN looks by itself whether there is a newer version */
@@ -227,6 +234,11 @@ static int vm_files(void)
 	if (with) {
 		HeapFree(GetProcessHeap(), 0, o);
 		o = with, on = rn, rm_page_on = 1;
+	}
+	with = o && nl_enabled ? nl_xml_make(o, on, &rn) : 0; /* "New look (beta)" above it */
+	if (with) {
+		HeapFree(GetProcessHeap(), 0, o);
+		o = with, on = rn, nl_page_on = 1;
 	}
 	wsprintfA(q, "%sronfix", dir);
 	CreateDirectoryA(q, NULL);
@@ -428,14 +440,14 @@ static int __cdecl vm_quit_asked(void)
 {
 	int yes = vm_quitting ? 1 : ((unsigned char(__cdecl *)(void))vm_quit_orig)();
 	if (yes)
-		ss_lived(); /* whatever happens on the way out was no crash at the start */
+		ss_lived(), nl_match_over(); /* whatever happens on the way out was no crash at the start */
 	return yes;
 }
 static void THISCALL vm_click(unsigned char *win, void *name)
 {
 	WCHAR w[32];
 	int known = lr_read(name, w, 32);
-	if (known && rm_click(w))
+	if (known && (rm_click(w) || nl_click(w)))
 		return;
 	if (!known || lstrcmpW(w, VM_BUTTON)) {
 		((void(THISCALL *)(void *, void *))vm_click_orig)(win, name);
@@ -457,6 +469,17 @@ static int THISCALL vm_draw(unsigned char *win, unsigned char *button, int state
 	typedef int(THISCALL *fn)(void *, void *, int);
 	if (!lr_read(button + 0x2c4, w, 80))
 		return ((fn)vm_draw_orig)(win, button, state);
+	WCHAR look[80];
+	int ours = nl_label(w, look);
+	if (ours) {
+		int *lit = (int *)(button + 0x2b0), was = *lit;
+		if (lstrcmpW(w, look))
+			lr_put(button + 0x2c4, look);
+		*lit |= ours == 2;
+		int r = ((fn)vm_draw_orig)(win, button, state);
+		*lit = was;
+		return r;
+	}
 	const WCHAR *report = rm_label(w);
 	if (report)
 		lr_put(button + 0x2c4, report);
@@ -472,6 +495,7 @@ static int THISCALL vm_draw(unsigned char *win, unsigned char *button, int state
 	if (win != vm_win || now - vm_drawn_at > 1000)
 		vm_since = now;
 	vm_win = win, vm_drawn_at = now;
+	nl_match_over(); /* the main menu: a match before it is over */
 	int *lit = (int *)(button + 0x2b0), was = *lit;
 	if ((s == VM_READY || s == VM_OFFER) && now / VM_BLINK_MS % 2)
 		*lit = 1;
@@ -509,6 +533,10 @@ static void vm_round(void)
 	}
 	if (rm_round(now)) { /* the question about the last run's crash was there: no second box by itself in this start */
 		vm_asked = 1, vm_since = GetTickCount();
+		return;
+	}
+	if (nl_round()) { /* the new look comes up: no box over it */
+		vm_since = GetTickCount();
 		return;
 	}
 	if (vm_busy)

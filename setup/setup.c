@@ -51,7 +51,7 @@
 #define SND_STAMP 0x667485aeu
 #define SND_SIZE 0x121000u
 
-enum { R_LOADER = 101, R_CORE, R_UPDATE, R_INI = 105 }; /* 104 was the dssl.dll stand-in, until 0.14 */
+enum { R_LOADER = 101, R_CORE, R_UPDATE, R_INI = 105, R_FRONT, R_MATCH }; /* 104 was the dssl.dll stand-in, until 0.14 */
 #define LAST_RONFIX_RELEASE 15 /* releases up to 0.15 were called RoN-Fix, later ones IRoN */
 
 static WCHAR msg[2048]; /* result of the last action, shown to the player */
@@ -702,6 +702,10 @@ static int do_install(const WCHAR *dir, int updates, int logs)
 	 *    last: it is the file that switches RoN-Fix on. */
 	if (!put_res(dir, L"ronfix-core.dll", R_CORE) || !put_res(dir, L"ronfix-update.dll", R_UPDATE))
 		return fail_io(L"copy IRoN's files into the game folder");
+#ifdef RONFIX_LOOK /* the new look's two programs: the core loads them only when the player has turned it on */
+	if (!put_res(dir, L"ronfix-front.dll", R_FRONT) || !put_res(dir, L"ronfix-match.dll", R_MATCH))
+		return fail_io(L"copy IRoN's files into the game folder");
+#endif
 	path(p, dir, L"CrossplayNetLib.dll");
 	path(o, dir, L"CrossplayNetLib_orig.dll");
 	if (move_orig && !MoveFileExW(p, o, MOVEFILE_REPLACE_EXISTING))
@@ -805,6 +809,38 @@ static void art_remove(const WCHAR *dir)
 		RemoveDirectoryW(p);
 }
 
+/* the enhanced graphics' files, fetched by the game for a player who chose them (proxy/artpack.c) */
+static void enhanced_remove(const WCHAR *dir)
+{
+	static const WCHAR *const f[] = { L"ronfix\\land.irl", L"ronfix\\land.irl.new", L"ronfix\\land.irl.part", L"ronfix\\build.irb",
+	                                  L"ronfix\\build.irb.new", L"ronfix\\build.irb.part", L"ronfix\\units.iru", L"ronfix\\units.iru.new",
+	                                  L"ronfix\\units.iru.part", L"ronfix\\menus.irf", L"ronfix\\battle.irf", L"ronfix\\menus.irf.part",
+	                                  L"ronfix\\battle.irf.part", L"ronfix\\art.ini", L"ronfix-front.dll", L"ronfix-match.dll" };
+	/* the new look's folders and what a download left behind */
+	static const WCHAR *const d[] = { L"ronfix\\front", L"ronfix\\ui-sounds", L"ronfix\\match", L"ronfix\\pending" };
+	WCHAR p[MAX_PATH], leaf[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	for (int k = 0; k < (int)(sizeof f / sizeof *f); k++)
+		if (path(p, dir, f[k]))
+			DeleteFileW(p);
+	for (int k = 0; k < 4; k++) {
+		_snwprintf(leaf, MAX_PATH - 1, k < 3 ? L"%ls\\*" : L"%ls\\art-*.part", d[k]);
+		path(p, dir, leaf);
+		HANDLE h = FindFirstFileW(p, &fd);
+		if (h == INVALID_HANDLE_VALUE)
+			continue;
+		do {
+			_snwprintf(leaf, MAX_PATH - 1, L"%ls\\%ls", d[k], fd.cFileName);
+			leaf[MAX_PATH - 1] = 0;
+			if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && path(p, dir, leaf))
+				DeleteFileW(p);
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+		if (k < 3 && path(p, dir, d[k]))
+			RemoveDirectoryW(p);
+	}
+}
+
 static int do_restore(const WCHAR *dir)
 {
 	WCHAR p[MAX_PATH], o[MAX_PATH];
@@ -842,6 +878,7 @@ static int do_restore(const WCHAR *dir)
 	packs_remove_all(dir); /* the packs the setup installed (each one's own list of files) */
 	tp_remove(dir);        /* the taunts (proxy/taunt_pack.h) */
 	art_remove(dir);       /* and an art pack unzipped by hand */
+	enhanced_remove(dir);  /* and the enhanced graphics */
 	int laa = set_laa(dir, L"riseofnations.exe", 0) && set_laa(dir, L"patriots.exe", 0);
 	path(p, dir, L"ronfix.ini");
 	int pack = GetPrivateProfileIntW(L"gamefix", L"Version", 0, p);

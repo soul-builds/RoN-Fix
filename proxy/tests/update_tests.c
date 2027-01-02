@@ -1097,6 +1097,7 @@ static void test_taunts_update(void)
 #include "../report.h"
 #include "../reportfacts.h"
 #include "report_tests.c"
+#include "art_tests.c"
 
 __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 {
@@ -1120,6 +1121,7 @@ __declspec(dllexport) int __stdcall run_update_tests(char *buf, int len)
 	test_shortcuts();
 	test_taunts_update();
 	test_report();
+	test_art_update();
 	char b[80];
 	wsprintfA(b, "updater: %d passed, %d failed\r\n", passes, fails);
 	say(b);

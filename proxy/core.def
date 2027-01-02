@@ -1,3 +1,7 @@
 LIBRARY ronfix-core.dll
 EXPORTS
     get_netsys_object_ptr
+    ronfix_room
+    ronfix_link
+    ronfix_look
+    ronfix_size

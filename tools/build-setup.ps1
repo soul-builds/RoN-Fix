@@ -32,6 +32,8 @@ $cc = "$bin\i686-w64-mingw32-clang.exe"; $rc = "$bin\i686-w64-mingw32-windres.ex
 $proxy = Join-Path $root 'proxy'; $build = Join-Path $proxy 'build'; $setup = Join-Path $root 'setup'
 $out = Join-Path $root "dist\release-$Release"
 New-Item -ItemType Directory -Force $build | Out-Null
+$look = Test-Path (Join-Path $root 'tools\ui\newfront.cpp')  # the new look's sources are here
+$mine = @('CrossplayNetLib.dll', 'ronfix-core.dll', 'ronfix-update.dll') + @(if ($look) { 'ronfix-front.dll', 'ronfix-match.dll' })
 
 # The loader (CrossplayNetLib.dll) is the one file the game cannot start without, and Windows' Smart App Control judges
 # every new build of an unsigned file afresh: a refused loader means the game does not start. So its version
@@ -93,20 +95,30 @@ if ($Stage -in 'all', 'dlls') {
 		Invoke-Rc "$build\$base.rc" "$build\$base.res"
 		Invoke-Cc @dll -o "$build\$($d[0])" "$proxy\$($d[1])" "$proxy\$($d[2])" "$build\$base.res" @($d[4])
 	}
+	# the new look (beta): the menus and the battle screen, loaded by the core only when a player has turned them on. Their art is no part of a release (tools/ui/packlook.py)
+	if ($look) {
+		Write-VersionRc "$build\ronfix-front.rc" 'ronfix-front.dll' 'IRoN new menus'; Invoke-Rc "$build\ronfix-front.rc" "$build\ronfix-front.res"
+		Write-VersionRc "$build\ronfix-match.rc" 'ronfix-match.dll' 'IRoN battle screen'; Invoke-Rc "$build\ronfix-match.rc" "$build\ronfix-match.res"
+		$ui = "$root\tools\ui"; $f = @('-O2', '-Wall', '-Wno-unused-parameter', '-Wno-unused-function', '-msse2', '-mstackrealign')
+		& ($cc -replace 'clang(\.exe)?$', 'clang++$1') @f -DFRONT_SHIP -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -c -o "$build\front.o" "$ui\newfront.cpp"; if ($LASTEXITCODE) { throw 'the new menus do not compile' }
+		$link = @('-shared', '-static', '-s', '-Wl,--kill-at', '-Wl,--no-insert-timestamp')
+		Invoke-Cc @f @link -DFRONT_SHIP -o "$build\ronfix-front.dll" "$ui\frontdll.c" "$build\front.o" "$build\ronfix-front.res" -luser32 -ld2d1 -ldwrite -lwindowscodecs -lole32 -luuid
+		Invoke-Cc @f @link -DSHIP -masm=intel -o "$build\ronfix-match.dll" "$ui\match\match.c" "$build\ronfix-match.res" -luser32 -lgdi32
+	}
 }
 
 if ($Stage -in 'all', 'setup') {
-	foreach ($f in 'CrossplayNetLib.dll', 'ronfix-core.dll', 'ronfix-update.dll') {
+	foreach ($f in $mine) {
 		if (-not (Test-Path "$build\$f")) { throw "$f is not built yet (-Stage dlls)" }
 	}
-	Set-Content -Encoding ascii "$setup\version.h" @("#define RONFIX_RELEASE $Release", "#define RONFIX_NAME L`"$Name`"")
+	Set-Content -Encoding ascii "$setup\version.h" (@("#define RONFIX_RELEASE $Release", "#define RONFIX_NAME L`"$Name`"") + @(if ($look) { '#define RONFIX_LOOK 1' }))
 	Write-VersionRc "$setup\verinfo.rc" 'IRoN-Setup.exe' 'IRoN setup' -App
 	Push-Location $setup
 	try { Invoke-Rc setup.rc setup.res } finally { Pop-Location }
 	if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 	New-Item -ItemType Directory -Force $out | Out-Null
 	Invoke-Cc -O2 -Wall -municode -mwindows '-Wl,--no-insert-timestamp' -o "$out\IRoN-Setup.exe" "$setup\setup.c" "$setup\setup.res" -lcomctl32 -lole32 -luuid -lshell32 -limagehlp -ladvapi32 -lbcrypt -lurlmon -lwinhttp
-	foreach ($f in 'CrossplayNetLib.dll', 'ronfix-core.dll', 'ronfix-update.dll') { Copy-Item "$build\$f" "$out\$f" }
+	foreach ($f in $mine) { Copy-Item "$build\$f" "$out\$f" }
 }
 
 if ($Stage -in 'all', 'manifest') {
@@ -118,6 +130,7 @@ if ($Stage -in 'all', 'manifest') {
 		'ronfix\RoN-Fix.exe'  = 'IRoN-Setup.exe'
 		'CrossplayNetLib.dll' = 'CrossplayNetLib.dll'
 	}
+	if ($look) { $files['ronfix-front.dll'] = 'ronfix-front.dll'; $files['ronfix-match.dll'] = 'ronfix-match.dll' } # every updater so far takes such names
 	$lines = @('ronfix-manifest 1', "version $Release", "name $Name", 'game 6674863f bb4000')
 	foreach ($t in $files.Keys) {
 		$asset = "$out\$($files[$t])"
